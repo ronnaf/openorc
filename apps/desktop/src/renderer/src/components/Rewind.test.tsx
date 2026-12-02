@@ -40,12 +40,12 @@ afterEach(() => {
 const asked = (method: string) => calls.filter((call) => call.method === method).map((call) => call.params);
 
 function Markers({ turns }: { turns: { blocks: Block[] }[] }) {
-  const markers = useRewindMarkers(turns, undefined);
+  const markers = useRewindMarkers(turns);
   return (
     <>
       {markers.top}
       {turns.map((turn, index) => (
-        <div key={index}>{markers.trailing?.(turn.blocks)}</div>
+        <div key={index}>{markers.after(turn.blocks)}</div>
       ))}
     </>
   );
@@ -157,4 +157,14 @@ it("marks where the conversation was rewound, offers Undo or Redo on the latest 
   const redo = screen.getByRole<HTMLButtonElement>("button", { name: "Redo rewind" });
   expect(redo.disabled).toBe(true);
   expect(redo.parentElement?.getAttribute("data-tip")).toBe("Wait for Claude to finish before switching back.");
+});
+
+it("shows a marker once, after its own run, though every finished run ends in a block of the same id", () => {
+  const end = (runId: string): Block => ({ id: "status-end", kind: "status", tone: "muted", text: "Session ended", runId });
+  const turns = [{ blocks: [end("first-run")] }, { blocks: [end("own-run")] }, { blocks: [end("later-run")] }];
+  show({ ...claude, rewinds: [{ id: "latest", afterRunId: "own-run", branch: "rewound", undoable: true }] }, <Markers turns={turns} />);
+  const [note, ...others] = screen.getAllByRole("note");
+  expect(others).toHaveLength(0);
+  const turn = note!.parentElement!;
+  expect([...turn.parentElement!.children].indexOf(turn)).toBe(1);
 });

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps, type RefObject } from "react";
+import { Fragment, lazy, memo, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps, type RefObject } from "react";
 import { useVisited } from "../lib/use-visited";
 import { harnessCatalog, type ActivityRecovery } from "@openorc/protocol";
 import { WorkMessage, WorkAgent, ChevronDown, ChevronRight, Lightbulb } from "./icons";
@@ -403,7 +403,7 @@ function ConversationBody(props: WorkTranscriptProps) {
 
 export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props }: WorkTranscriptProps) {
   const turns = useSteadyTurns(blocks);
-  const rewound = useRewindMarkers(turns, props.trailing);
+  const rewound = useRewindMarkers(turns);
   const voiced = useVoicedTurns(turns, props.runId, props.author);
   const topNotes = useTopNotes();
   // A message sent while a call runs is read once that call ends: until then the newest turn has nothing of its own.
@@ -415,18 +415,19 @@ export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props 
       <NoteList notes={topNotes} />
       {rewound.top}
       {turns.map((turn, index) => (
-        <WorkTurn
-          key={turn.id}
-          id={turn.id}
-          {...props}
-          trailing={rewound.trailing}
-          onFork={index === forkTurn ? onFork : undefined}
-          reveal={reveal && turn.blocks.some((block) => block.id === reveal.messageId) ? reveal : undefined}
-          blocks={turn.blocks}
-          voiced={voiced[index]}
-          live={live && index === turns.length - 1}
-          carried={index === turns.length - 1 ? carried : undefined}
-        />
+        <Fragment key={turn.id}>
+          <WorkTurn
+            id={turn.id}
+            {...props}
+            onFork={index === forkTurn ? onFork : undefined}
+            reveal={reveal && turn.blocks.some((block) => block.id === reveal.messageId) ? reveal : undefined}
+            blocks={turn.blocks}
+            voiced={voiced[index]}
+            live={live && index === turns.length - 1}
+            carried={index === turns.length - 1 ? carried : undefined}
+          />
+          {rewound.after(turn.blocks)}
+        </Fragment>
       ))}
     </>
   );

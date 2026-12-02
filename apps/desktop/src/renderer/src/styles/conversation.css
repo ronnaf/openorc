@@ -894,6 +894,10 @@ button.system-notice-name:focus-visible {
     filter var(--duration-arrive) var(--ease-out),
     translate var(--duration-arrive) var(--ease-out);
 }
+/* A prompt's copy, fork and rewind hang below its box, where skipping its paint would clip them. */
+.transcript-block:has(> .journal-prompt) {
+  content-visibility: visible;
+}
 @starting-style {
   [data-transcript][data-arrivals] .transcript-block {
     opacity: 0;

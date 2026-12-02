@@ -99,6 +99,16 @@ describe("a rewind", () => {
     expect(rewinds.switch(db, rewind.id, null)).toMatchObject({ branch: "rewound", rewoundSession: "fork", originalSession: "original" });
   });
 
+  it("marks an undo made before anything was said after the rewind at the end of what came back, not at the top", () => {
+    const { db, run, rewindTo } = conversation();
+    run("first", exchange("first", 10, "APPLE"));
+    run("second", exchange("second", 20, "BANANA"));
+    const rewind = rewindTo("BANANA");
+    rewinds.switch(db, rewind.id, null);
+
+    expect(rewinds.markerRun(db, rewind.id)).toBe("second");
+  });
+
   it("marks where the conversation was rewound: after the run that still shows, or at the top", () => {
     const { db, run, rewindTo } = conversation();
     run("first", exchange("first", 10, "APPLE"));

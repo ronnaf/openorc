@@ -123,12 +123,17 @@ export const rewinds = {
     return rewinds.list(db, threadId).at(-1) ?? null;
   },
 
-  /** The run whose shown events come last before the first one the rewind leaves out, where its marker goes; null at the top. */
+  /**
+   * The run whose shown events come last before the first one the rewind leaves out, where its marker goes; null at the
+   * top. A branch undone before anything was said on it leaves nothing out, so its marker follows what it had set aside.
+   */
   markerRun(db: Db, rewindId: string): string | null {
     const row = db
       .stmt(
         `SELECT e.run_id AS runId FROM thread_rewinds rw JOIN runs r ON r.thread_id = rw.thread_id JOIN events e ON e.run_id = r.id
-         WHERE rw.id = ? AND e.id < (SELECT MIN(rr.from_event_id) FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id AND rr.branch <> rw.branch)
+         WHERE rw.id = ? AND e.id < COALESCE(
+             (SELECT MIN(rr.from_event_id) FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id AND rr.branch <> rw.branch),
+             (SELECT MAX(rr.to_event_id) + 1 FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id))
            AND NOT ${rewoundEvent("e.id", "e.run_id")}
          ORDER BY e.id DESC LIMIT 1`,
       )

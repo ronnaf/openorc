@@ -215,34 +215,22 @@ export function RewindMarker({ marker }: { marker: Marker }) {
 
 /**
  * The rewind markers among a conversation's turns: one at the top leads them, and one after a run follows that run's
- * last loaded turn, after the turn's own footer. Without markers the turns keep their footer as it was.
+ * last loaded turn, below the turn's own end.
  */
-export function useRewindMarkers(turns: readonly { blocks: Block[] }[], trailing: ((blocks: Block[]) => ReactNode) | undefined) {
+export function useRewindMarkers(turns: readonly { blocks: Block[] }[]) {
   const markers = useContext(ConversationRewind)?.markers ?? NO_MARKERS;
   const anchors = markerAnchors(turns, markers);
   const placed = useMemo(() => {
     const byBlock = new Map<string, Marker[]>();
-    for (const [index, blockId] of (JSON.parse(anchors) as (string | null)[]).entries()) if (blockId) byBlock.set(blockId, [...(byBlock.get(blockId) ?? []), markers[index]!]);
+    for (const [index, anchor] of (JSON.parse(anchors) as (string | null)[]).entries()) if (anchor) byBlock.set(anchor, [...(byBlock.get(anchor) ?? []), markers[index]!]);
     return byBlock;
   }, [anchors, markers]);
-  const withMarkers = useMemo(() => {
-    if (!placed.size) return trailing;
-    return (blocks: Block[]) => {
-      const footer = trailing?.(blocks);
-      const here = placed.get(blocks.at(-1)?.id ?? "");
-      if (!here) return footer;
-      return (
-        <>
-          {footer}
-          {here.map((marker) => (
-            <RewindMarker key={marker.id} marker={marker} />
-          ))}
-        </>
-      );
-    };
-  }, [placed, trailing]);
+  const after = (blocks: Block[]) => {
+    const last = blocks.at(-1);
+    return (last ? placed.get(anchorOf(last)) : undefined)?.map((marker) => <RewindMarker key={marker.id} marker={marker} />);
+  };
   const top = markers.filter((marker) => marker.afterRunId === null).map((marker) => <RewindMarker key={marker.id} marker={marker} />);
-  return { top, trailing: withMarkers };
+  return { top, after };
 }
 
 /** Each marker's anchor, the last block of the last loaded turn of its run, as text so turns that stream keep it equal. */
@@ -250,7 +238,11 @@ function markerAnchors(turns: readonly { blocks: Block[] }[], markers: readonly 
   return JSON.stringify(
     markers.map((marker) => {
       const turn = marker.afterRunId ? turns.findLast((each) => each.blocks.some((block) => block.runId === marker.afterRunId)) : undefined;
-      return turn?.blocks.at(-1)?.id ?? null;
+      const last = turn?.blocks.at(-1);
+      return last ? anchorOf(last) : null;
     }),
   );
 }
+
+/** Block ids repeat across runs (each closed run ends in "status-end"), so an anchor names the run too. */
+const anchorOf = (block: Block): string => `${block.runId ?? ""}/${block.id}`;
