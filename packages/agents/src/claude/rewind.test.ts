@@ -42,10 +42,11 @@ class Session {
     return id;
   }
 
-  compact(): string {
+  /** Claude's summary quotes the user's messages word for word. */
+  compact(quoted = ""): string {
     const previous = this.parent;
     this.add({ type: "system", subtype: "compact_boundary", logicalParentUuid: previous }, null);
-    this.add({ type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued from a previous conversation." } });
+    this.add({ type: "user", isCompactSummary: true, message: { role: "user", content: `This session is being continued from a previous conversation. ${quoted}` } });
     this.add({ type: "user", message: { role: "user", content: "<command-name>/compact</command-name>" } });
     const stdout = this.add({ type: "user", message: { role: "user", content: "<local-command-stdout>Compacted</local-command-stdout>" } });
     this.add({ type: "attachment" });
@@ -136,12 +137,26 @@ describe("claudeCutPoint", () => {
     session.reply("OK");
     session.user("Remember BANANA", claudeMessageUuid("m2"));
     session.reply("OK");
-    session.compact();
+    session.compact("The user said: Remember APPLE. Remember BANANA.");
     session.user("Remember DATE", claudeMessageUuid("m3"));
     session.reply("OK");
     const folder = session.write("s1");
 
     await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m2", text: "Remember BANANA" })).rejects.toThrow(
+      "Claude compacted this conversation after this message, so it can't go back to it.",
+    );
+  });
+
+  it("never takes the summary of a compaction for a message from before it, named or not", async () => {
+    const session = new Session();
+    session.user("Remember APPLE");
+    session.reply("OK");
+    session.compact("The user said: Remember APPLE.");
+    session.user("Remember DATE");
+    session.reply("OK");
+    const folder = session.write("s1");
+
+    await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m1", text: "Remember APPLE" })).rejects.toThrow(
       "Claude compacted this conversation after this message, so it can't go back to it.",
     );
   });

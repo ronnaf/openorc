@@ -35,6 +35,8 @@ interface SessionLine {
   parentUuid: string | null;
   type: string;
   compactBoundary: boolean;
+  /** Claude's own line in the user's place, such as a compaction's summary. */
+  meta: boolean;
   text: string;
 }
 
@@ -47,7 +49,7 @@ export async function claudeCutPoint(input: RewindCutInput): Promise<RewindCut> 
   const lines = await sessionLines(input.folder, input.sessionId);
   if (!lines) throw new Error(SESSION_GONE);
   const chain = currentChain(lines);
-  const target = targetIndex(chain, input);
+  const target = targetIndex(lines, chain, input);
   if (target < 0) throw new Error(chain.some((line) => line.compactBoundary) ? COMPACTED : NOT_FOUND);
   return cutAbove(chain.slice(target + 1));
 }
@@ -66,12 +68,16 @@ function cutAbove(ancestors: SessionLine[]): RewindCut {
   return { fresh: true };
 }
 
-/** The message by the uuid OpenOrc gave it, else the one user line on the chain that holds its text. */
-function targetIndex(chain: SessionLine[], input: RewindCutInput): number {
+/**
+ * The message by the uuid OpenOrc gave it, else, for one sent before OpenOrc named its messages, the one line the user
+ * wrote on the chain that holds its text. A named message off the chain is gone from it, and a compaction's summary,
+ * which quotes the user's messages, never stands in for one.
+ */
+function targetIndex(lines: SessionLine[], chain: SessionLine[], input: RewindCutInput): number {
   const uuid = claudeMessageUuid(input.messageId);
   const named = chain.findIndex((line) => line.uuid === uuid);
-  if (named >= 0 || !input.text) return named;
-  const matches = chain.flatMap((line, index) => (line.type === "user" && line.text.includes(input.text) ? [index] : []));
+  if (named >= 0 || !input.text || lines.some((line) => line.uuid === uuid)) return named;
+  const matches = chain.flatMap((line, index) => (line.type === "user" && !line.meta && line.text.includes(input.text) ? [index] : []));
   return matches.length === 1 ? matches[0]! : -1;
 }
 
@@ -116,6 +122,7 @@ function sessionLine(raw: string): SessionLine[] {
       parentUuid: typeof line["parentUuid"] === "string" ? line["parentUuid"] : null,
       type: typeof line["type"] === "string" ? line["type"] : "",
       compactBoundary: line["type"] === "system" && line["subtype"] === "compact_boundary",
+      meta: line["isCompactSummary"] === true || line["isMeta"] === true,
       text: messageText(line["message"]),
     },
   ];
