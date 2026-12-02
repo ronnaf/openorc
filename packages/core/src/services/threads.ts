@@ -1,4 +1,4 @@
-import { audit, checkpoints, messages, plans, retiredTeams, runs as runRepo, settings, tasks, threads, type Db } from "@openorc/db";
+import { audit, checkpoints, messages, plans, retiredTeams, rewinds, runs as runRepo, settings, tasks, threads, type Db } from "@openorc/db";
 import { diffStat, git, pinObject, switchFiles, treeHash, workspaceTransfer } from "@openorc/git";
 import {
   THREAD_EXISTS,
@@ -34,6 +34,7 @@ import { nameThread } from "./thread-naming.js";
 import { ThreadMoves, fileChanges } from "./thread-moves.js";
 import { assertMutableThread } from "./thread-mutations.js";
 import { applyRequestedPolicy } from "./thread-policy-requests.js";
+import { ThreadRewinds } from "./thread-rewind.js";
 import { ThreadSessions, switchedClaudeAccount, type ClaudeFolder } from "./thread-session.js";
 import { summarizeThread } from "./thread-summary.js";
 import { ThreadTaskExecution } from "./thread-task-execution.js";
@@ -59,6 +60,7 @@ export class ThreadService {
   private readonly taskExecution: ThreadTaskExecution;
   private readonly agentTools: ThreadAgentTools;
   private readonly sessions: ThreadSessions;
+  readonly rewinds: ThreadRewinds;
 
   constructor(
     private readonly db: Db,
@@ -70,6 +72,7 @@ export class ThreadService {
     private readonly writers: WorkspaceWriters = workspaceWriters,
     private readonly onDeleted?: (threadId: string) => void,
     claudeFolder?: ClaudeFolder,
+    reload: (runIds: string[]) => void = () => {},
   ) {
     this.messageQueue = new ThreadMessageQueue(
       db,
@@ -99,6 +102,17 @@ export class ThreadService {
       start: (input, internal) => this.start(input, internal),
     });
     this.sessions = new ThreadSessions({ db, runs, log, claudeFolder, handoffFor: (...args) => this.agentTools.handoffFor(...args) });
+    this.rewinds = new ThreadRewinds({
+      db,
+      runs,
+      invalidate,
+      reload,
+      claudeFolder,
+      queue: this.messageQueue,
+      thread: (id) => this.thread(id),
+      restorePreview: (id, checkpointId) => this.restorePreview(id, checkpointId),
+      restore: (id, checkpointId) => this.restore(id, checkpointId),
+    });
   }
 
   resolvedCount({ projectIds, quietBefore }: RpcParams<"threads.resolvedCount">): number {
@@ -536,7 +550,8 @@ export class ThreadService {
   conversationRuns(id: string): Run[] {
     if (retiredTeams.isHidden(this.db, id)) return [];
     const thread = this.thread(id);
-    const own = runRepo.listForThread(this.db, id);
+    const rewound = rewinds.rewoundRuns(this.db, id);
+    const own = runRepo.listForThread(this.db, id).filter((run) => !rewound.has(run.id));
     if (!thread.forkedFromId) return own;
     const parent = threads.get(this.db, thread.forkedFromId) ? this.conversationRuns(thread.forkedFromId) : [];
     const cut = thread.forkedAtRunId ? parent.findIndex((r) => r.id === thread.forkedAtRunId) : -1;

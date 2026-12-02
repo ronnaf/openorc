@@ -135,7 +135,7 @@ export class RunService {
   private readonly cursor: AcpAdapter;
   private readonly pi: PiAdapter;
   private readonly antigravity: AcpAdapter;
-  private readonly adapters: RunAdapterRegistry;
+  readonly adapters: RunAdapterRegistry;
   private readonly catalog: RunCatalog;
   private readonly startingAccounts = new Map<string, number>();
 
@@ -161,7 +161,7 @@ export class RunService {
 
   constructor(
     private readonly db: Db,
-    private readonly ledger: LedgerWriter,
+    readonly ledger: LedgerWriter,
     private readonly frames: FrameCoalescer,
     private readonly mcp: () => Promise<OpenOrcMcpServer>,
     private readonly invalidate: (keys: string[]) => void,

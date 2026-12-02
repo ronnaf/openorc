@@ -7,10 +7,14 @@ import type { ThreadService } from "./threads.js";
 
 type ContinueThreadInput = Parameters<ThreadService["continueThread"]>[1];
 
+/** How long queued messages wait for a rewind dialog a window may have forgotten before they go out anyway. */
+const REWIND_HOLD_MS = 10 * 60_000;
+
 /** Owns durable messages, one drain per thread, and the task-start reservation that pauses draining. */
 export class ThreadMessageQueue {
   private readonly draining = new Map<string, Promise<void>>();
   private readonly reservedTaskThreads = new Set<string>();
+  private readonly rewindHolds = new Map<string, ReturnType<typeof setTimeout>>();
   private closing = false;
 
   constructor(
@@ -35,6 +39,10 @@ export class ThreadMessageQueue {
     return this.draining.size > 0;
   }
 
+  private held(id: string): boolean {
+    return this.reservedTaskThreads.has(id) || this.rewindHolds.has(id);
+  }
+
   hasTaskThreadReservation(id: string): boolean {
     return this.reservedTaskThreads.has(id);
   }
@@ -47,6 +55,19 @@ export class ThreadMessageQueue {
   releaseTaskThread(id: string): void {
     this.reservedTaskThreads.delete(id);
     void this.drainQueue(id);
+  }
+
+  /** Queued messages stay queued while the rewind dialog is open, since stopping its turn would otherwise send the next. */
+  holdForRewind(id: string, hold: boolean): void {
+    clearTimeout(this.rewindHolds.get(id));
+    this.rewindHolds.delete(id);
+    if (!hold) {
+      void this.drainQueue(id);
+      return;
+    }
+    const timer = setTimeout(() => this.holdForRewind(id, false), REWIND_HOLD_MS);
+    timer.unref();
+    this.rewindHolds.set(id, timer);
   }
 
   recordMessage(threadId: string, message: ThreadMessage): void {
@@ -155,7 +176,7 @@ export class ThreadMessageQueue {
     if (this.closing) return Promise.resolve();
     const next = threadQueue.list(this.db, id)[0];
     const thread = threads.get(this.db, id);
-    if (!next || next.state !== "pending" || !thread || thread.archivedAt !== null || this.reservedTaskThreads.has(id) || !this.runs.threadTakesQueued(thread)) return Promise.resolve();
+    if (!next || next.state !== "pending" || !thread || thread.archivedAt !== null || this.held(id) || !this.runs.threadTakesQueued(thread)) return Promise.resolve();
     const operation = (async () => {
       threadQueue.update(this.db, next.id, "delivering");
       try {

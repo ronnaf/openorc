@@ -158,7 +158,7 @@ export class ThreadAgentTools {
   handoffBrief(thread: Thread, own: Run[]): string {
     const conversation = this.context.messages(thread.id);
     for (const run of own.slice(-6)) {
-      for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000 })) {
+      for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000, shown: true })) {
         if (ev.type !== "message.completed") continue;
         conversation.push({ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts });
       }
@@ -329,7 +329,7 @@ export class ThreadAgentTools {
     if (!thread || !target || !reachesThread(this.db, runId, thread, target) || retiredTeams.isHidden(this.db, id)) return null;
     const out = this.context.messages(id);
     for (const run of runRepo.listForThread(this.db, id).slice(-4)) {
-      for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000 })) {
+      for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000, shown: true })) {
         if (ev.type === "message.completed" && ev.text.trim()) out.push({ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts });
       }
     }

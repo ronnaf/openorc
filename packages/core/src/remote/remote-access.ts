@@ -297,6 +297,8 @@ export class RemoteAccess {
   }
 
   private deliver(push: Broadcast): void {
+    // Runs that show something else now, as after a rewind: a phone that follows one loads it again.
+    if (push.type === "gap") for (const session of this.sessions) session.gap(push.runIds);
     const remote = remotePush(push);
     if (!remote) return;
     if (remote.type !== "frame") {

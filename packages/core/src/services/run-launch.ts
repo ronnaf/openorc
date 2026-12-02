@@ -295,6 +295,7 @@ export class RunLaunch {
       ...(resumeSessionId ? { resumeSessionId } : {}),
       resumedSubagents: this.resumedSubagents(prepared),
       ...(forkSession ? { forkSession: true } : {}),
+      ...rewindCut(prepared),
       ...(input.agent === "claude" && this.deps.hooks.claudeUserMcpServers?.() === false ? { strictMcp: true } : {}),
       ...(input.agent === "claude" && this.deps.hooks.claudeConnectorsOff?.().length ? { connectorsOff: this.deps.hooks.claudeConnectorsOff() } : {}),
       ...this.offLimits(input),
@@ -448,6 +449,11 @@ export class RunLaunch {
       throw new Error("Only a read-only session of this task on the same model and account can be resumed.");
     }
   }
+}
+
+/** A rewind's fork keeps the conversation only up to the line its session was cut at. */
+function rewindCut({ input, forkSession }: PreparedSession): Pick<RunSpec, "resumeSessionAt"> {
+  return forkSession && input.resumeFrom?.at ? { resumeSessionAt: input.resumeFrom.at } : {};
 }
 
 /** The provider can record the prompt under this id, so it is fixed before the spec is built. */

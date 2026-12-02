@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { claudeAccounts, runs, threads, type Db } from "@openorc/db";
+import { claudeAccounts, rewinds, runs, threads, type Db, type ThreadRewind } from "@openorc/db";
 import { DEFAULT_CLAUDE_ACCOUNT, type AgentKind, type Run, type Thread } from "@openorc/protocol";
 import type { Logger } from "../transport.js";
 import { accountsSeparate, STAYS_ON_ITS_ACCOUNT } from "./claude-account-separation.js";
@@ -53,6 +53,8 @@ export class ThreadSessions {
   async next(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined, account: string | null): Promise<Pick<StartRunInput, "resume" | "resumeFrom" | "handoff">> {
     await this.closeIdle(thread);
     if (account) thread = threads.update(this.deps.db, thread.id, { claudeAccountId: account });
+    const rewound = agent === "claude" && !fresh ? rewindStart(this.deps.db, thread) : null;
+    if (rewound) return rewound;
     const moved = agent === "claude" && !thread.orclingId ? movedSession(thread, own) : null;
     const carried = moved && !fresh ? await this.carry(thread, moved) : null;
     if (carried) return { resume: false, resumeFrom: carried };
@@ -99,6 +101,40 @@ export class ThreadSessions {
       return null;
     }
   }
+}
+
+/**
+ * The Claude session the branch a conversation shows now carries on in, once a run on it recorded one: since the
+ * latest rewind, undo or redo, or ever when there is none. Null while the branch has none of its own yet.
+ */
+export function shownBranchSession(db: Db, thread: Thread): string | null {
+  const since = rewinds.latest(db, thread.id)?.branchSince ?? 0;
+  const own = runs.listForThread(db, thread.id).filter((run) => run.agent === "claude" && (run.orclingId ?? null) === (thread.orclingId ?? null));
+  return own.findLast((run) => run.startedAt >= since && run.externalSessionId)?.externalSessionId ?? null;
+}
+
+type SessionStart = Pick<StartRunInput, "resume" | "resumeFrom">;
+
+/** After a rewind, undo or redo, the shown branch's first run picks up the session the rewind keeps for it. */
+function rewindStart(db: Db, thread: Thread): SessionStart | null {
+  const all = rewinds.list(db, thread.id);
+  if (!all.length || shownBranchSession(db, thread)) return null;
+  return branchStart(all, all.length - 1);
+}
+
+/**
+ * Where a rewind's shown branch carries on. An original branch without a session of its own was itself a rewound branch
+ * with none yet when the rewind was made, so it carries on as the rewind before it says.
+ */
+function branchStart(all: ThreadRewind[], index: number): SessionStart {
+  const rewind = all[index]!;
+  if (rewind.branch === "original") {
+    if (rewind.originalSession) return { resume: false, resumeFrom: { sessionId: rewind.originalSession, fork: false } };
+    return index > 0 ? branchStart(all, index - 1) : { resume: false };
+  }
+  if (rewind.rewoundSession) return { resume: false, resumeFrom: { sessionId: rewind.rewoundSession, fork: false } };
+  if (rewind.forkFromSession && rewind.forkAt) return { resume: false, resumeFrom: { sessionId: rewind.forkFromSession, fork: true, at: rewind.forkAt } };
+  return { resume: false };
 }
 
 type MovedSession = { sessionId: string; from: string };

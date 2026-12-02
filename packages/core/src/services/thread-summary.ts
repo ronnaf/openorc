@@ -1,4 +1,4 @@
-import { cloudMoves, subagents, tasks, threadQueue, type Db } from "@openorc/db";
+import { cloudMoves, rewinds, subagents, tasks, threadQueue, type Db } from "@openorc/db";
 import type { Thread, ThreadSummary } from "@openorc/protocol";
 import type { RunService } from "./runs.js";
 
@@ -29,7 +29,15 @@ export function summarizeThread({ db, runs }: SummaryDeps, t: Thread): ThreadSum
     liveRunId: liveRunId(db, runs, t.id),
     taskCount: own.filter((x) => x.status !== "archived").length,
     openTaskCount: own.filter((x) => x.status === "proposed" || x.status === "backlog" || x.status === "in_progress" || x.status === "review").length,
+    ...rewindMarkers(db, t.id),
   };
+}
+
+/** Where the conversation was rewound, for its transcript's markers. Only the latest can be undone or redone. */
+function rewindMarkers(db: Db, threadId: string): Pick<ThreadSummary, "rewinds"> {
+  const all = rewinds.list(db, threadId);
+  if (!all.length) return {};
+  return { rewinds: all.map((rewind, index) => ({ id: rewind.id, afterRunId: rewinds.markerRun(db, rewind.id), branch: rewind.branch, undoable: index === all.length - 1 })) };
 }
 
 /** A hosted child's run belongs to its parent provider session. */

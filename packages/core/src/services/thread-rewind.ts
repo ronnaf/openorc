@@ -1,0 +1,188 @@
+import type { RewindCut } from "@openorc/agents";
+import { checkpoints, listEvents, rewinds, runs as runRepo, threadQueue, type Db } from "@openorc/db";
+import { treeHash } from "@openorc/git";
+import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type ChangePreview, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
+import { executionFolder } from "./conversation-folder.js";
+import type { RunService } from "./runs.js";
+import type { ThreadMessageQueue } from "./thread-message-queue.js";
+import { shownBranchSession, type ClaudeFolder } from "./thread-session.js";
+import { treeChanges } from "./tree-changes.js";
+import { executionProject } from "./workspace-home.js";
+
+const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
+const BUSY = "Wait for Claude to finish before rewinding.";
+
+type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
+
+interface ThreadRewindDependencies {
+  db: Db;
+  runs: Pick<RunService, "adapters" | "ledger" | "liveRunForThread" | "threadActivity" | "threadBackgroundCommands" | "stopBackgroundCommand" | "closeAndWait">;
+  queue: Pick<ThreadMessageQueue, "holdForRewind">;
+  /** The conversation, or an error when it is gone. */
+  thread(id: string): Thread;
+  restorePreview(id: string, checkpointId: string): Promise<ChangePreview>;
+  restore(id: string, checkpointId: string): Promise<void>;
+  invalidate(keys: string[]): void;
+  /** These runs show something else now: windows and phones that hold them load them again. */
+  reload(runIds: string[]): void;
+  claudeFolder?: ClaudeFolder | undefined;
+}
+
+/**
+ * Takes a conversation back to one of the user's messages: what came after it is set aside, the files can go back to
+ * how they were, and the message returns as a draft. A rewind can be undone and redone; files never change then.
+ */
+export class ThreadRewinds {
+  constructor(private readonly deps: ThreadRewindDependencies) {}
+
+  async preview({ id, messageId }: RpcParams<"threads.rewindPreview">): Promise<RewindPreview> {
+    const thread = this.rewindable(id);
+    const message = this.message(thread, messageId);
+    const checkpoint = checkpointBefore(this.deps.db, thread.id, message, messageId);
+    return {
+      message: { text: message.text, attachments: message.attachments },
+      checkpointId: checkpoint?.id ?? null,
+      ...(await this.files(thread, checkpoint)),
+      commands: this.deps.runs.threadBackgroundCommands(id),
+    };
+  }
+
+  hold({ id, hold }: RpcParams<"threads.rewindHold">): null {
+    this.rewindable(id);
+    this.deps.queue.holdForRewind(id, hold);
+    return null;
+  }
+
+  /**
+   * All or nothing: the conversation's cut is found before anything changes, and the files go back before the
+   * conversation does, so a failure in either leaves both as they were. Commands the agent left running stop first.
+   */
+  async rewind({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
+    const thread = this.rewindable(id);
+    this.assertIdle(id);
+    this.deps.runs.ledger.flush();
+    const message = this.message(thread, messageId);
+    const conversation = restore === "files" ? null : await this.cut(message, messageId);
+    const checkpoint = restore === "conversation" ? null : checkpointBefore(this.deps.db, id, message, messageId);
+    if (restore !== "conversation" && !checkpoint) throw new Error(NO_CHECKPOINT);
+    await this.stopAgent(id);
+    if (checkpoint) await this.deps.restore(id, checkpoint.id);
+    if (!conversation) {
+      this.deps.queue.holdForRewind(id, false);
+      return { draft: null };
+    }
+    this.deps.runs.ledger.flush();
+    const { cut, sessionId } = conversation;
+    const queued = this.deps.db.transaction(() => {
+      rewinds.rewind(this.deps.db, {
+        threadId: id,
+        messageId,
+        eventId: message.eventId,
+        originalSession: shownBranchSession(this.deps.db, thread),
+        forkFromSession: "at" in cut ? sessionId : null,
+        forkAt: "at" in cut ? cut.at : null,
+      });
+      return threadQueue.drain(this.deps.db, id);
+    });
+    this.deps.queue.holdForRewind(id, false);
+    this.changed(id);
+    const parts = [message, ...queued];
+    return { draft: { text: parts.flatMap((part) => (part.text.trim() ? [part.text] : [])).join("\n\n"), attachments: parts.flatMap((part) => part.attachments) } };
+  }
+
+  /** Undo or redo the conversation's latest rewind: the other branch shows, and the next message carries it on. */
+  async switch({ id, rewindId }: RpcParams<"threads.rewindSwitch">): Promise<null> {
+    const thread = this.rewindable(id);
+    if (rewinds.latest(this.deps.db, id)?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
+    this.assertIdle(id);
+    await this.stopAgent(id);
+    this.deps.runs.ledger.flush();
+    rewinds.switch(this.deps.db, rewindId, shownBranchSession(this.deps.db, thread));
+    this.changed(id);
+    return null;
+  }
+
+  /** Only a local Claude conversation can rewind. */
+  private rewindable(id: string): Thread {
+    const thread = this.deps.thread(id);
+    const unavailable = rewindUnavailable(thread.agent);
+    if (unavailable) throw new Error(unavailable);
+    return thread;
+  }
+
+  private assertIdle(id: string): void {
+    if (this.deps.runs.threadActivity(id) !== "idle") throw new Error(BUSY);
+  }
+
+  private message(thread: Thread, messageId: string): ShownMessage {
+    const message = rewinds.userMessage(this.deps.db, thread.id, messageId);
+    if (!message) throw new Error("This message is no longer in the conversation.");
+    return message;
+  }
+
+  /** Where the agent's session is cut, read from the session of the run that holds the message. A run without one starts over. */
+  private async cut(message: ShownMessage, messageId: string): Promise<{ cut: RewindCut; sessionId: string | null }> {
+    const run = runRepo.get(this.deps.db, message.runId);
+    const sessionId = run?.externalSessionId ?? null;
+    if (!run || !sessionId) return { cut: { fresh: true }, sessionId: null };
+    const cutPoint = isHarnessId(run.agent) ? this.deps.runs.adapters[run.agent].rewind?.cutPoint : undefined;
+    const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
+    if (!cutPoint || !folder) throw new Error(rewindUnavailable(run.agent) ?? "OpenOrc can't find this message in Claude's session.");
+    return { cut: await cutPoint({ folder, sessionId, messageId, text: message.text }), sessionId };
+  }
+
+  /** Commands the agent left running stop, and its idle process closes, so the next message starts a run of its own. */
+  private async stopAgent(id: string): Promise<void> {
+    for (const command of this.deps.runs.threadBackgroundCommands(id)) await this.deps.runs.stopBackgroundCommand(id, command.id);
+    const live = this.deps.runs.liveRunForThread(id);
+    if (live) await this.deps.runs.closeAndWait(live.id);
+  }
+
+  private async files(thread: Thread, checkpoint: ThreadCheckpoint | null): Promise<Pick<RewindPreview, "files" | "filesBlocked">> {
+    if (!checkpoint) return { files: [], filesBlocked: NO_CHECKPOINT };
+    const restore = await this.deps.restorePreview(thread.id, checkpoint.id);
+    if (restore.blocked) return { files: [], filesBlocked: restore.blocked };
+    const project = executionProject(this.deps.db, thread);
+    const cwd = executionFolder({ thread, task: null }, project);
+    return { files: (await treeChanges(project.rootPath, await treeHash(cwd), checkpoint.treeSha)).files, filesBlocked: null };
+  }
+
+  private changed(id: string): void {
+    this.deps.invalidate(["threads", `thread:${id}`, `runs:thread:${id}`, `checkpoints:${id}`]);
+    this.deps.reload(runRepo.listForThread(this.deps.db, id).map((run) => run.id));
+  }
+}
+
+/**
+ * The checkpoint of the files just before a message: the newest saved before its turn ended, other than the one that
+ * turn saved itself. The first message's is the conversation's "Starting files". A message sent while a turn was running
+ * started no turn, so it has none.
+ */
+function checkpointBefore(db: Db, threadId: string, message: ShownMessage, messageId: string): ThreadCheckpoint | null {
+  const turn = messageTurn(db, message.runId, messageId);
+  if (!turn) return null;
+  const history = checkpoints.listForThread(db, threadId).filter((row) => row.createdAt <= turn.endedAt && !(row.runId === message.runId && row.turn === turn.index + 1));
+  return history.at(-1) ?? null;
+}
+
+/** The turn of its run a message opened, and when it ended; null for a message that joined a turn already under way. */
+function messageTurn(db: Db, runId: string, messageId: string): { index: number; endedAt: number } | null {
+  let index = 0;
+  let opened = false;
+  let found = false;
+  for (const event of listEvents(db, runId, { kinds: ["message.completed", "turn.completed"], limit: Number.MAX_SAFE_INTEGER })) {
+    if (event.type === "turn.completed") {
+      if (found) return { index, endedAt: event.ts };
+      index += 1;
+      opened = false;
+      continue;
+    }
+    if (event.type !== "message.completed") continue;
+    if (!found && event.role === "user" && event.messageId === messageId) {
+      if (opened) return null;
+      found = true;
+    }
+    opened = true;
+  }
+  return found ? { index, endedAt: Number.MAX_SAFE_INTEGER } : null;
+}
