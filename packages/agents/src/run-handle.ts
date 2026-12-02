@@ -22,8 +22,8 @@ export interface RunControls {
   interrupt: () => void | Promise<void>;
   /** End the process. */
   close: () => void;
-  /** Send a user message: steer an active turn when supported, or start the next turn between replies. */
-  send: (text: string, attachments?: string[]) => Promise<void>;
+  /** Send a user message: steer an active turn when supported, or start the next turn between replies. `messageId` is OpenOrc's id for it. */
+  send: (text: string, attachments?: string[], messageId?: string) => Promise<void>;
   /** Stop one command the agent left running in the background, such as a dev server. One that already ended is left alone. */
   stopCommand?: (commandId: string) => Promise<void>;
   /** Whole-parent cancellation skips child-specific notices and parent wakeups. */
@@ -65,8 +65,8 @@ export class RunHandle extends EventEmitter<RunHandleEvents> {
     this.closed = true;
     this.controls.close();
   }
-  send(text: string, attachments?: string[]): Promise<void> {
-    return this.controls.send(text, attachments);
+  send(text: string, attachments?: string[], messageId?: string): Promise<void> {
+    return this.controls.send(text, attachments, messageId);
   }
   /** Only agents that report background commands can stop one. */
   stopCommand(commandId: string): Promise<void> {

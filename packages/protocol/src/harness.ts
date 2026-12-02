@@ -58,6 +58,8 @@ export interface HarnessCatalogEntry {
   liveInput: boolean;
   /** Whether a new conversation can continue an independent copy of this harness's native session. */
   forks: boolean;
+  /** Whether a conversation can go back to an earlier user message, leaving out what came after it. */
+  rewind: boolean;
   /** The CLI's npm package, or null for a native-only installation, and its binary on PATH. */
   cli: { npm: string | null; bin: string };
 }
@@ -78,6 +80,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: false,
     liveInput: true,
     forks: false,
+    rewind: false,
     cli: { npm: null, bin: "fx" },
   },
   antigravity: {
@@ -95,6 +98,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: false,
     liveInput: true,
     forks: false,
+    rewind: false,
     cli: { npm: null, bin: "agy" },
   },
   pi: {
@@ -112,6 +116,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: false,
     liveInput: true,
     forks: true,
+    rewind: false,
     cli: { npm: "@earendil-works/pi-coding-agent", bin: "pi" },
   },
   codex: {
@@ -129,6 +134,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: true,
     liveInput: true,
     forks: true,
+    rewind: false,
     cli: { npm: "@openai/codex", bin: "codex" },
   },
   claude: {
@@ -146,6 +152,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: true,
     liveInput: true,
     forks: true,
+    rewind: true,
     cli: { npm: "@anthropic-ai/claude-code", bin: "claude" },
   },
   opencode: {
@@ -164,6 +171,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: false,
     liveInput: true,
     forks: true,
+    rewind: false,
     cli: { npm: "@opencode/cli", bin: "opencode" },
   },
   omp: {
@@ -182,6 +190,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: true,
     liveInput: true,
     forks: true,
+    rewind: false,
     cli: { npm: "@oh-my-pi/pi-coding-agent", bin: "omp" },
   },
   cursor: {
@@ -199,6 +208,7 @@ export const harnessCatalog: Record<HarnessId, HarnessCatalogEntry> = {
     nativePlans: true,
     liveInput: false,
     forks: false,
+    rewind: false,
     cli: { npm: null, bin: "cursor-agent" },
   },
 };
@@ -215,6 +225,11 @@ export const harnessShortName = (agent: string): string => (isHarnessId(agent) ?
 /** Shared by the menus and the write boundary, so an unavailable fork never creates a broken thread. */
 export function forkUnavailable(agent: string): string | null {
   return isHarnessId(agent) && !harnessCatalog[agent].forks ? `${harnessName(agent)} does not support forking conversations. Start a new conversation instead.` : null;
+}
+
+/** Shared by the transcript and the write boundary: only some agents can take a conversation back to an earlier message. */
+export function rewindUnavailable(agent: string): string | null {
+  return isHarnessId(agent) && harnessCatalog[agent].rewind ? null : `${harnessName(agent)} conversations can't be rewound yet.`;
 }
 
 /** "Codex or Claude Code", for messages that name several harnesses; every harness unless told which. */

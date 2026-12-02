@@ -7,6 +7,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fileBoundaryUrl, type AgentEvent, type RunSpec } from "@openorc/protocol";
 import { ClaudeAdapter, ultracodeFallbackNotice } from "./adapter.js";
+import { claudeMessageUuid } from "./rewind.js";
 import { SHARED_CLAUDE_CONFIG_DIR } from "./config-dir.js";
 import type { AgentHost } from "../agent-host.js";
 
@@ -214,6 +215,37 @@ describe("Claude stream-json process", () => {
       await handle.send("Second");
       expect(handle.canSteer).toBe(true);
       expect(written(proc)).toEqual([expect.objectContaining({ type: "user", message: { role: "user", content: [{ type: "text", text: "Second" }] } })]);
+    } finally {
+      handle.close();
+      await handle.wait();
+    }
+  });
+
+  it("names each message to Claude by a uuid derived from OpenOrc's message id", async () => {
+    const proc = mockProcess();
+    const handle = new ClaudeAdapter().start({ runId: "fixture", agent: "claude", cwd: process.cwd(), prompt: "First", promptMessageId: "user-first", permissionMode: "trusted" }, launch);
+    try {
+      await tick();
+      expect(written(proc)).toEqual([expect.objectContaining({ type: "user", uuid: claudeMessageUuid("user-first") })]);
+      proc.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", result: "One", num_turns: 1, duration_ms: 1 })}\n`);
+      await tick();
+      await handle.send("Second", undefined, "user-second");
+      expect(written(proc)).toEqual([expect.objectContaining({ type: "user", uuid: claudeMessageUuid("user-second") })]);
+    } finally {
+      handle.close();
+      await handle.wait();
+    }
+  });
+
+  it("continues a fork of the session from the line a rewind cut at", async () => {
+    mockProcess();
+    const handle = new ClaudeAdapter().start(
+      { runId: "fixture", agent: "claude", cwd: process.cwd(), prompt: "Again", permissionMode: "trusted", resumeSessionId: "original", forkSession: true, resumeSessionAt: "reply-uuid" },
+      launch,
+    );
+    try {
+      const args = vi.mocked(spawn).mock.lastCall?.[1] as string[];
+      expect(args.slice(args.indexOf("--resume"), args.indexOf("--resume") + 5)).toEqual(["--resume", "original", "--fork-session", "--resume-session-at", "reply-uuid"]);
     } finally {
       handle.close();
       await handle.wait();

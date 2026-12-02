@@ -115,9 +115,11 @@ export class RunTurns {
     }
     markUnprompted(entry, startsTurn, options.unprompted);
     this.deps.invalidate(this.deps.keysFor(entry.scope));
+    // The provider can record the message under this id, so the id exists before the provider has the message.
+    const messageId = options.messageId ?? `${role}-${randomUUID()}`;
     try {
       const outside = startsTurn ? await this.captureTurnStart(entry) : null;
-      await entry.handle.send(withOutsideNote(this.withTurnNote(entry, text), outside), attachments);
+      await entry.handle.send(withOutsideNote(this.withTurnNote(entry, text), outside), attachments, messageId);
     } catch (error) {
       this.restoreRejectedSend(entry, previous);
       throw error;
@@ -132,7 +134,6 @@ export class RunTurns {
       }
     }
     if (recordPrompt) {
-      const messageId = options.messageId ?? `${role}-${randomUUID()}`;
       this.deps.emit({ type: "message.completed", runId, ts: Date.now(), messageId, role, text, ...(attachments?.length ? { attachments } : {}) });
     }
     if (entry.scope.thread) touchUnlessUnprompted(this.deps.db, entry, entry.scope.thread.id);

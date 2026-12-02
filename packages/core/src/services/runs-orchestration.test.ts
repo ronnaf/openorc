@@ -38,7 +38,7 @@ let steerable: boolean;
 let liveSettings: boolean;
 const steerTransport = vi.fn<(text: string, attachments?: string[]) => Promise<"accepted" | "unavailable">>();
 const settingsTransport = vi.fn<(settings: LiveSettings) => Promise<void>>();
-const followupTransport = vi.fn<(text: string, attachments?: string[]) => Promise<void>>();
+const followupTransport = vi.fn<(text: string, attachments?: string[], messageId?: string) => Promise<void>>();
 const stopTransport = vi.fn<(commandId: string) => Promise<void>>();
 const invalidations = vi.fn<(keys: string[]) => void>();
 let scripted: Map<string, { handle: RunHandle; finish: () => void }>;
@@ -227,7 +227,7 @@ describe("live settings", () => {
     threads.update(db, thread.id, { model: "gpt-6-astra", effort: "high" });
     await service.send(run.id, "Carry on");
     expect(settingsTransport).toHaveBeenCalledExactlyOnceWith({ model: "gpt-6-astra", effort: "high" });
-    expect(followupTransport).toHaveBeenCalledExactlyOnceWith("Carry on", undefined);
+    expect(followupTransport).toHaveBeenCalledExactlyOnceWith("Carry on", undefined, expect.any(String));
     expect(adapters.codex.start).toHaveBeenCalledOnce();
     expect(runs.listForThread(db, thread.id)).toHaveLength(1);
     expect(runs.get(db, run.id)).toMatchObject({ model: "gpt-6-astra", effort: "high" });
@@ -915,7 +915,7 @@ describe("agent updates", () => {
     const release = service.reserveAgentUpdate("codex");
     for (const run of [other, own]) {
       await service.send(run.id, `During the update, to ${run.agent}`);
-      expect(followupTransport).toHaveBeenLastCalledWith(`During the update, to ${run.agent}`, undefined);
+      expect(followupTransport).toHaveBeenLastCalledWith(`During the update, to ${run.agent}`, undefined, expect.any(String));
       expect(service.isBusy(run.id)).toBe(true);
     }
     release();
@@ -986,7 +986,7 @@ describe("agent updates", () => {
     emit(run.id, { type: "background.updated", runId: run.id, ts: Date.now(), running: 0, commands: [{ id: "b1", description: "Serve the preview" }] });
     await endTurn(run.id, "first");
     await service.send(run.id, "With the server up");
-    expect(followupTransport).toHaveBeenLastCalledWith("With the server up", undefined);
+    expect(followupTransport).toHaveBeenLastCalledWith("With the server up", undefined, expect.any(String));
     expect(adapters.codex.start).toHaveBeenCalledOnce();
 
     emit(run.id, { type: "background.updated", runId: run.id, ts: Date.now(), running: 0, commands: [] });
@@ -1002,7 +1002,7 @@ describe("agent updates", () => {
     await endTurn(replacement.id, "third");
     await service.send(replacement.id, "On the new version");
     expect(adapters.codex.start).toHaveBeenCalledTimes(2);
-    expect(followupTransport).toHaveBeenLastCalledWith("On the new version", undefined);
+    expect(followupTransport).toHaveBeenLastCalledWith("On the new version", undefined, expect.any(String));
   });
 
   it("leaves another agent's conversation on its process after an update", async () => {
@@ -1011,7 +1011,7 @@ describe("agent updates", () => {
     await endTurn(run.id, "first");
     await service.send(run.id, "Carry on");
     expect(adapters.claude.start).toHaveBeenCalledOnce();
-    expect(followupTransport).toHaveBeenLastCalledWith("Carry on", undefined);
+    expect(followupTransport).toHaveBeenLastCalledWith("Carry on", undefined, expect.any(String));
   });
 });
 
@@ -1076,5 +1076,33 @@ describe("disabled agents", () => {
     hooks.enabledHarnesses = () => ["claude"];
     await expect(service.send(run.id, "Continue")).rejects.toThrow("Codex is disabled");
     expect(followupTransport).not.toHaveBeenCalled();
+  });
+});
+
+describe("message ids", () => {
+  const userMessageIds = (runId: string) => {
+    ledger.flush();
+    return (
+      db
+        .stmt("SELECT COALESCE(a.content, e.payload) AS payload FROM events e LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload' WHERE e.run_id = ? AND e.kind = 'message.completed'")
+        .all(runId) as { payload: string }[]
+    )
+      .map((row) => JSON.parse(row.payload) as { role: string; messageId: string })
+      .filter((message) => message.role === "user")
+      .map((message) => message.messageId);
+  };
+
+  it("hands the agent each message under the id the transcript records it by", async () => {
+    const thread = threads.insert(db, { projectId: project.id, title: "Named", agent: "codex", model: "fixture", mode: "act", permissionMode: "trusted" });
+    const run = await service.start({ scope: { task: null, thread }, project, agent: "codex", model: "fixture", mode: "act", permissionMode: "trusted", prompt: "Begin", resume: false });
+    emit(run.id, { type: "turn.completed", runId: run.id, ts: Date.now(), turnId: "first", status: "success", durationMs: 1 });
+    await vi.waitFor(() => expect(hooks.onTurnSettled).toHaveBeenCalledOnce());
+    await service.send(run.id, "Next");
+
+    const prompt = vi.mocked(adapters.codex.start).mock.lastCall![0].promptMessageId;
+    const next = followupTransport.mock.lastCall![2];
+    expect(prompt).toBeTruthy();
+    expect(next).toBeTruthy();
+    expect(userMessageIds(run.id)).toEqual([prompt, next]);
   });
 });

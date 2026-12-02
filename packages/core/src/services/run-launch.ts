@@ -233,7 +233,7 @@ export class RunLaunch {
         type: "message.completed",
         runId,
         ts: Date.now(),
-        messageId: input.promptMessageId ?? `${input.promptRole ?? "user"}-${Date.now()}`,
+        messageId: input.promptMessageId!,
         role: input.promptRole ?? "user",
         text: input.prompt,
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
@@ -285,6 +285,7 @@ export class RunLaunch {
       fastMode: input.fastMode ?? false,
       cwd: lease.paths[0]!,
       prompt: withOutsideNote(this.withTurnNote(input), outside),
+      ...(input.promptMessageId ? { promptMessageId: input.promptMessageId } : {}),
       permissionMode: input.mode === "plan" ? "review" : input.permissionMode,
       systemPromptAppendix: this.systemPrompt(input, taskImages),
       internalMcp,
@@ -395,7 +396,7 @@ export class RunLaunch {
     const cwd = executionFolder(input.scope, input.project);
     const runId = randomUUID();
     const model = input.model ?? (await this.deps.models(agent, environment, launch).catch(() => [] as ModelOption[])).find((item) => item.isDefault)?.id;
-    input = { ...input, effort: normalizeModelEffort(agent, model, input.effort) };
+    input = withPromptMessageId({ ...input, effort: normalizeModelEffort(agent, model, input.effort) });
     input = this.deps.hooks.orclings?.prepare(input) ?? input;
     phase("model");
     const { resumeSessionId, forkSession } = this.resumeTarget(input, model);
@@ -447,6 +448,11 @@ export class RunLaunch {
       throw new Error("Only a read-only session of this task on the same model and account can be resumed.");
     }
   }
+}
+
+/** The provider can record the prompt under this id, so it is fixed before the spec is built. */
+function withPromptMessageId(input: StartRunInput): StartRunInput {
+  return input.promptMessageId ? input : { ...input, promptMessageId: `${input.promptRole ?? "user"}-${Date.now()}` };
 }
 
 /** A comment reply records its intent; a Refine only hands back its suggestion. Neither can change the task itself. */
