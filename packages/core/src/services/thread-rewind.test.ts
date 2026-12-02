@@ -212,6 +212,31 @@ describe("rewinding a Claude conversation", () => {
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("There's no checkpoint from just before this message.");
   });
 
+  it("greys out the files for a message that arrived after the agent had started its turn", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Steered late", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    const run = await core.threads.continueThread(thread.id, {
+      agent: "claude",
+      model: undefined,
+      effort: undefined,
+      attachments: undefined,
+      mode: "act",
+      permissionMode: "trusted",
+      prompt: "Slow work",
+      promptMessageId: "m1",
+    });
+    const { spec, handle } = live();
+    // As Claude Code does: a turn that ends at once, then the turn that does the work, which the message joins.
+    for (const type of ["turn.started", "turn.completed", "turn.started"] as const)
+      handle.emit(
+        "event",
+        type === "turn.started" ? { type, runId: spec.runId, ts: Date.now(), turnId: "t" } : { type, runId: spec.runId, ts: Date.now(), turnId: "t", status: "success", durationMs: 1 },
+      );
+    await core.runs.send(run.id, "Also this", { messageId: "m2" });
+    await turn(thread, "steered\n");
+
+    expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({ checkpointId: null, filesBlocked: "There's no checkpoint from just before this message." });
+  });
+
   it("refuses conversations on other agents", async () => {
     const thread = threads.insert(core.db, { projectId: project.id, title: "Codex", agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
     await expect(core.threads.rewinds.preview({ id: thread.id, messageId: "m1" })).rejects.toThrow("Codex conversations can't be rewound yet.");

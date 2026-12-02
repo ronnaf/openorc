@@ -165,24 +165,30 @@ function checkpointBefore(db: Db, threadId: string, message: ShownMessage, messa
   return history.at(-1) ?? null;
 }
 
-/** The turn of its run a message opened, and when it ended; null for a message that joined a turn already under way. */
+/**
+ * The turn of its run a message opened, and when it ended; null for a message that joined a turn already under way:
+ * one the agent had started, or one an earlier message had opened before the agent started it.
+ */
 function messageTurn(db: Db, runId: string, messageId: string): { index: number; endedAt: number } | null {
   let index = 0;
-  let opened = false;
+  let busy = false;
   let found = false;
-  for (const event of listEvents(db, runId, { kinds: ["message.completed", "turn.completed"], limit: Number.MAX_SAFE_INTEGER })) {
+  for (const event of listEvents(db, runId, { kinds: ["message.completed", "turn.started", "turn.completed"], limit: Number.MAX_SAFE_INTEGER })) {
     if (event.type === "turn.completed") {
       if (found) return { index, endedAt: event.ts };
       index += 1;
-      opened = false;
+      busy = false;
       continue;
     }
-    if (event.type !== "message.completed") continue;
+    if (event.type !== "message.completed") {
+      busy = true;
+      continue;
+    }
     if (!found && event.role === "user" && event.messageId === messageId) {
-      if (opened) return null;
+      if (busy) return null;
       found = true;
     }
-    opened = true;
+    busy = true;
   }
   return found ? { index, endedAt: Number.MAX_SAFE_INTEGER } : null;
 }
