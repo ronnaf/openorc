@@ -31,7 +31,7 @@ import {
   type WorkspaceMode,
   type HostedFileScope,
 } from "@openorc/protocol";
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useConversationSettings, useConversationTranscript, useRpc, useRpcMutation, useSubmit } from "../lib/client";
 import { useThreadAccounts } from "../lib/use-thread-accounts";
 import { MessageMarks, useMessageMarks } from "./MarkedText";
@@ -58,6 +58,7 @@ import { useTurnFooters } from "../lib/turn-footers";
 import { AnswersBlocked, AsksDocked } from "./ask-answer";
 import { useHostedComposer } from "./HostedSendNotice";
 import { HostedConversationBoundary } from "./HostedConversationBoundary";
+import { RewindProvider } from "./Rewind";
 import { Composer, type ComposerHandle, type SlashCommand } from "./Composer";
 import { QuotableMessages } from "./QuotableMessages";
 import { ComposerChoice } from "./ComposerChoice";
@@ -182,28 +183,35 @@ function TranscriptContext({
   voice,
   marks,
   footers,
-  threadId,
   answersBlocked = null,
   together = null,
   notes,
+  thread,
+  composer,
   children,
 }: {
+  /** The conversation, which rewind works in too, and the composer a rewound message goes back to. */
+  thread: ThreadSummary | null;
+  composer: RefObject<ComposerHandle | null>;
   answersBlocked?: string | null;
   notes?: ThreadNotesValue | undefined;
   together?: ComponentProps<typeof ThreadVoicesContext.Provider>["value"];
   voice: ComponentProps<typeof ConversationVoice.Provider>["value"];
   marks: ComponentProps<typeof MessageMarks.Provider>["value"];
   footers: ComponentProps<typeof TurnChangesProvider>["footers"];
-  threadId: ComponentProps<typeof TurnChangesProvider>["threadId"];
   children: ReactNode;
 }) {
   return (
     <ConversationVoice.Provider value={voice}>
       <MessageMarks.Provider value={marks}>
-        <TurnChangesProvider footers={footers} threadId={threadId}>
+        <TurnChangesProvider footers={footers} threadId={thread?.id}>
           <AnswersBlocked.Provider value={answersBlocked}>
             <ThreadVoicesContext.Provider value={together}>
-              <AsksDocked.Provider value>{notes ? <ThreadNotesContext.Provider value={notes}>{children}</ThreadNotesContext.Provider> : children}</AsksDocked.Provider>
+              <AsksDocked.Provider value>
+                <RewindProvider thread={thread} composer={composer}>
+                  {notes ? <ThreadNotesContext.Provider value={notes}>{children}</ThreadNotesContext.Provider> : children}
+                </RewindProvider>
+              </AsksDocked.Provider>
             </ThreadVoicesContext.Provider>
           </AnswersBlocked.Provider>
         </TurnChangesProvider>
@@ -313,7 +321,7 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   function renderTranscript() {
     if (heard && heard.blocks.length > 0)
       return (
-        <TranscriptContext voice={voice} marks={marks} footers={footers} threadId={threadId} answersBlocked={answersBlocked} together={together.voices} notes={notes}>
+        <TranscriptContext voice={voice} marks={marks} footers={footers} answersBlocked={answersBlocked} together={together.voices} notes={notes} thread={thread} composer={composer}>
           <Transcript
             working={working}
             media={{ ...(links ? { basePath: links, fileScope: conversation } : { fileLinks: "cite" }), commits }}

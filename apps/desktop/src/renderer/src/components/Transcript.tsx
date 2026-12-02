@@ -49,6 +49,7 @@ import { ImageGenerationRow, ImageViewRow, ThreadImage, ThreadMedia, ThreadRichT
 import { CopyMessage, MessageTime, TurnEnd } from "./MessageActions";
 import { useMessageReveal, type Reveal } from "../lib/message-reveal";
 import { UserMessage } from "./UserMessage";
+import { useRewindMarkers } from "./Rewind";
 import { OrclingChat } from "./OrclingChat";
 
 const InlineDiff = lazy(() => import("./InlineDiff").then((m) => ({ default: m.InlineDiff })));
@@ -402,6 +403,7 @@ function ConversationBody(props: WorkTranscriptProps) {
 
 export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props }: WorkTranscriptProps) {
   const turns = useSteadyTurns(blocks);
+  const rewound = useRewindMarkers(turns, props.trailing);
   const voiced = useVoicedTurns(turns, props.runId, props.author);
   const topNotes = useTopNotes();
   // A message sent while a call runs is read once that call ends: until then the newest turn has nothing of its own.
@@ -411,11 +413,13 @@ export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props 
   return (
     <>
       <NoteList notes={topNotes} />
+      {rewound.top}
       {turns.map((turn, index) => (
         <WorkTurn
           key={turn.id}
           id={turn.id}
           {...props}
+          trailing={rewound.trailing}
           onFork={index === forkTurn ? onFork : undefined}
           reveal={reveal && turn.blocks.some((block) => block.id === reveal.messageId) ? reveal : undefined}
           blocks={turn.blocks}
@@ -654,7 +658,8 @@ export const BlockView = memo(function BlockView({
 }) {
   switch (block.kind) {
     case "message":
-      if (block.role === "user") return block.text || block.attachments?.length ? <UserMessage id={block.id} text={block.text} at={block.at} attachments={block.attachments} onFork={onFork} /> : null;
+      if (block.role === "user")
+        return block.text || block.attachments?.length ? <UserMessage id={block.id} runId={block.runId} text={block.text} at={block.at} attachments={block.attachments} onFork={onFork} /> : null;
       if (block.role === "system")
         return (
           <div>
