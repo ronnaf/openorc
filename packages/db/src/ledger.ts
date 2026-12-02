@@ -4,6 +4,7 @@ import type { Db } from "./database.js";
 import { FragmentTracker, factsOf } from "./fragments.js";
 import { redactValue } from "./redact.js";
 import { messages } from "./search.js";
+import { rewoundEvent } from "./rewinds.js";
 
 export interface LedgerOptions {
   /** How long to wait before flushing a partial batch. */
@@ -155,6 +156,8 @@ export interface ListEventsOptions {
   kinds?: readonly AgentEvent["type"][];
   /** When `limit` cuts the run short, keep its newest events instead of its first. They still come back oldest first. */
   newest?: boolean;
+  /** Only what the conversation still shows: events a rewind took out of it are left out. */
+  shown?: boolean;
 }
 
 /** Read events back as AgentEvents, re-inflating artifact payloads. */
@@ -166,7 +169,7 @@ export function listEvents(db: Db, runId: string, options: ListEventsOptions = {
     .stmt(
       `SELECT e.id, e.run_id, e.seq, e.ts, e.kind, COALESCE(a.content, e.payload) AS payload
        FROM events e LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
-       WHERE e.run_id = ? AND e.seq > ? ${kinds}
+       WHERE e.run_id = ? AND e.seq > ? ${kinds} ${options.shown ? `AND NOT ${rewoundEvent("e.id", "e.run_id")}` : ""}
        ORDER BY e.seq ${options.newest ? "DESC" : ""} LIMIT ?`,
     )
     .all(runId, afterSeq, ...(options.kinds ?? []), limit) as unknown as EventRow[];

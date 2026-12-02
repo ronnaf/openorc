@@ -35,6 +35,7 @@ import { cloudBrainMigrations } from "./cloud-brain-schema.js";
 import { relocationFolderMigration } from "./relocation-schema.js";
 import { usageHistoryMigration } from "./usage-history-schema.js";
 import { threadsMigration } from "./thread-schema.js";
+import { threadRewindMigration } from "./thread-rewind-schema.js";
 /**
  * Migrations run in order; `PRAGMA user_version` records how many applied.
  * Never edit a shipped migration. Append a new one.
@@ -751,4 +752,5 @@ export const migrations: Migration[] = [
   taskChoiceMigration,
   teamTaskThreadsMigration,
   teamTaskRunMigration,
+  threadRewindMigration,
 ];

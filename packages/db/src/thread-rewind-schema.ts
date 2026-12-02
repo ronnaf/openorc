@@ -1,0 +1,28 @@
+/**
+ * A conversation's rewinds. Events stay append-only: each rewind records which event ids belong to which of its two
+ * branches, and the conversation leaves out the branch that isn't shown now. `branch_from_event_id` is the first event
+ * of the shown branch. The session columns say where Claude carries each branch on.
+ */
+export const threadRewindMigration = `
+CREATE TABLE thread_rewinds (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  branch TEXT NOT NULL CHECK (branch IN ('rewound', 'original')),
+  branch_from_event_id INTEGER NOT NULL,
+  branch_since INTEGER NOT NULL,
+  original_session TEXT,
+  rewound_session TEXT,
+  fork_from_session TEXT,
+  fork_at TEXT
+);
+CREATE INDEX thread_rewinds_thread ON thread_rewinds(thread_id, created_at);
+CREATE TABLE thread_rewind_ranges (
+  rewind_id TEXT NOT NULL REFERENCES thread_rewinds(id) ON DELETE CASCADE,
+  branch TEXT NOT NULL CHECK (branch IN ('rewound', 'original')),
+  from_event_id INTEGER NOT NULL,
+  to_event_id INTEGER NOT NULL
+);
+CREATE INDEX thread_rewind_ranges_rewind ON thread_rewind_ranges(rewind_id);
+`;

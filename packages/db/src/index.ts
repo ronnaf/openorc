@@ -31,3 +31,4 @@ export { remoteDevices, type RemoteDeviceRecord } from "./remote-devices.js";
 export { remotePushTargets, type PushRecipient } from "./remote-push-targets.js";
 
 export { retiredTeams } from "./retired-teams.js";
+export { rewinds, rewoundEvent, type RewindBranch, type ThreadRewind } from "./rewinds.js";

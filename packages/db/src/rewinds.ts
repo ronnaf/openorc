@@ -1,0 +1,166 @@
+import { randomUUID } from "node:crypto";
+import type { Db } from "./database.js";
+
+export type RewindBranch = "rewound" | "original";
+
+/** A conversation gone back to an earlier user message, and which of its two branches shows now. */
+export interface ThreadRewind {
+  id: string;
+  threadId: string;
+  /** OpenOrc's id of the user message the conversation went back to. */
+  messageId: string;
+  createdAt: number;
+  branch: RewindBranch;
+  /** The first event of the branch shown now. */
+  branchFromEventId: number;
+  /** When the branch shown now became the shown one. */
+  branchSince: number;
+  /** The Claude session the original branch carries on in. */
+  originalSession: string | null;
+  /** The rewound branch's own Claude session, once a run on it recorded one. */
+  rewoundSession: string | null;
+  /** The rewound branch's first run continues a fork of this session from `forkAt`; neither means a fresh session. */
+  forkFromSession: string | null;
+  forkAt: string | null;
+}
+
+interface RewindRow {
+  id: string;
+  thread_id: string;
+  message_id: string;
+  created_at: number;
+  branch: RewindBranch;
+  branch_from_event_id: number;
+  branch_since: number;
+  original_session: string | null;
+  rewound_session: string | null;
+  fork_from_session: string | null;
+  fork_at: string | null;
+}
+
+const rewind = (row: RewindRow): ThreadRewind => ({
+  id: row.id,
+  threadId: row.thread_id,
+  messageId: row.message_id,
+  createdAt: row.created_at,
+  branch: row.branch,
+  branchFromEventId: row.branch_from_event_id,
+  branchSince: row.branch_since,
+  originalSession: row.original_session,
+  rewoundSession: row.rewound_session,
+  forkFromSession: row.fork_from_session,
+  forkAt: row.fork_at,
+});
+
+/**
+ * SQL that is true for an event a rewind took out of its conversation: its id falls in a range of a branch its rewind
+ * doesn't show now. Ranges only hide their own conversation's events. Every reader that leaves rewound events out uses
+ * this, given SQL for the event's id and its run's id.
+ */
+export function rewoundEvent(eventId: string, runId: string): string {
+  return `EXISTS (SELECT 1 FROM runs rewound_run
+    JOIN thread_rewinds rw ON rw.thread_id = rewound_run.thread_id
+    JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id AND rr.branch <> rw.branch
+    WHERE rewound_run.id = ${runId} AND ${eventId} BETWEEN rr.from_event_id AND rr.to_event_id)`;
+}
+
+const BODY = "COALESCE(a.content, e.payload)";
+const newestEvent = (db: Db): number => (db.stmt("SELECT COALESCE(MAX(id), 0) AS id FROM events").get() as { id: number }).id;
+
+export const rewinds = {
+  /**
+   * The conversation goes back to the user message recorded as event `eventId`: that message and everything after it
+   * so far become the original branch, which stops showing. What comes next is the rewound branch.
+   */
+  rewind(db: Db, input: { threadId: string; messageId: string; eventId: number; originalSession: string | null; forkFromSession: string | null; forkAt: string | null }): ThreadRewind {
+    return db.transaction(() => {
+      const newest = newestEvent(db);
+      const now = Date.now();
+      const id = randomUUID();
+      db.stmt(
+        `INSERT INTO thread_rewinds (id, thread_id, message_id, created_at, branch, branch_from_event_id, branch_since, original_session, rewound_session, fork_from_session, fork_at)
+         VALUES (?, ?, ?, ?, 'rewound', ?, ?, ?, NULL, ?, ?)`,
+      ).run(id, input.threadId, input.messageId, now, newest + 1, now, input.originalSession, input.forkFromSession, input.forkAt);
+      db.stmt("INSERT INTO thread_rewind_ranges (rewind_id, branch, from_event_id, to_event_id) VALUES (?, 'original', ?, ?)").run(id, input.eventId, newest);
+      return rewinds.get(db, id)!;
+    });
+  },
+
+  /**
+   * Undo or redo the conversation's newest rewind: the other branch shows. What the branch shown until now gained since
+   * it became current joins it, and `leavingSession`, when a run on it recorded one, is where it carries on later.
+   */
+  switch(db: Db, rewindId: string, leavingSession: string | null): ThreadRewind {
+    return db.transaction(() => {
+      const current = rewinds.get(db, rewindId);
+      if (!current || rewinds.latest(db, current.threadId)?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
+      const newest = newestEvent(db);
+      if (current.branchFromEventId <= newest)
+        db.stmt("INSERT INTO thread_rewind_ranges (rewind_id, branch, from_event_id, to_event_id) VALUES (?, ?, ?, ?)").run(rewindId, current.branch, current.branchFromEventId, newest);
+      const column = current.branch === "original" ? "original_session" : "rewound_session";
+      db.stmt(`UPDATE thread_rewinds SET branch = ?, branch_from_event_id = ?, branch_since = ?, ${column} = COALESCE(?, ${column}) WHERE id = ?`).run(
+        current.branch === "rewound" ? "original" : "rewound",
+        newest + 1,
+        Date.now(),
+        leavingSession,
+        rewindId,
+      );
+      return rewinds.get(db, rewindId)!;
+    });
+  },
+
+  get(db: Db, id: string): ThreadRewind | null {
+    const row = db.stmt("SELECT * FROM thread_rewinds WHERE id = ?").get(id) as unknown as RewindRow | undefined;
+    return row ? rewind(row) : null;
+  },
+
+  /** A conversation's rewinds, oldest first. Only the last one can be undone or redone. */
+  list(db: Db, threadId: string): ThreadRewind[] {
+    return (db.stmt("SELECT * FROM thread_rewinds WHERE thread_id = ? ORDER BY created_at, rowid").all(threadId) as unknown as RewindRow[]).map(rewind);
+  },
+
+  latest(db: Db, threadId: string): ThreadRewind | null {
+    return rewinds.list(db, threadId).at(-1) ?? null;
+  },
+
+  /** The run whose shown events come last before the first one the rewind leaves out, where its marker goes; null at the top. */
+  markerRun(db: Db, rewindId: string): string | null {
+    const row = db
+      .stmt(
+        `SELECT e.run_id AS runId FROM thread_rewinds rw JOIN runs r ON r.thread_id = rw.thread_id JOIN events e ON e.run_id = r.id
+         WHERE rw.id = ? AND e.id < (SELECT MIN(rr.from_event_id) FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id AND rr.branch <> rw.branch)
+           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+         ORDER BY e.id DESC LIMIT 1`,
+      )
+      .get(rewindId) as { runId: string } | undefined;
+    return row?.runId ?? null;
+  },
+
+  /** Runs of the conversation whose every event a rewind left out, so they show nothing at all. */
+  rewoundRuns(db: Db, threadId: string): Set<string> {
+    const rows = db
+      .stmt(
+        `SELECT r.id FROM runs r WHERE r.thread_id = ?
+           AND EXISTS (SELECT 1 FROM thread_rewinds WHERE thread_id = r.thread_id)
+           AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id)
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND NOT ${rewoundEvent("e.id", "e.run_id")})`,
+      )
+      .all(threadId) as { id: string }[];
+    return new Set(rows.map((row) => row.id));
+  },
+
+  /** A user message the conversation still shows, by OpenOrc's id for it. */
+  userMessage(db: Db, threadId: string, messageId: string): { eventId: number; runId: string; text: string; attachments: string[] } | null {
+    const row = db
+      .stmt(
+        `SELECT e.id, e.run_id AS runId, ${BODY} AS body FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
+         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND json_extract(${BODY}, '$.messageId') = ? AND json_extract(${BODY}, '$.role') = 'user'
+           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+         ORDER BY e.id DESC LIMIT 1`,
+      )
+      .get(threadId, messageId) as { id: number; runId: string; body: string } | undefined;
+    if (!row) return null;
+    const message = JSON.parse(row.body) as { text?: string; attachments?: string[] };
+    return { eventId: row.id, runId: row.runId, text: message.text ?? "", attachments: message.attachments ?? [] };
+  },
+};
