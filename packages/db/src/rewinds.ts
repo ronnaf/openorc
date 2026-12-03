@@ -67,6 +67,22 @@ export function rewoundEvent(eventId: string, runId: string): string {
 const BODY = "COALESCE(a.content, e.payload)";
 const newestEvent = (db: Db): number => (db.stmt("SELECT COALESCE(MAX(id), 0) AS id FROM events").get() as { id: number }).id;
 
+/** Where a fork of a rewound conversation carries on: a fork of the session its parent showed, cut at `at` when given, or a fresh one. */
+export type ForkStart = { fresh: true } | { sessionId: string; at?: string };
+
+/** What a fork shows of the conversation it was made from, fixed when it was made so the parent's later rewinds leave it be. */
+export const forkViews = {
+  record(db: Db, threadId: string, view: { runIds: string[]; start: ForkStart | null }): void {
+    db.stmt("INSERT INTO thread_fork_views (thread_id, run_ids, start) VALUES (?, ?, ?)").run(threadId, JSON.stringify(view.runIds), view.start ? JSON.stringify(view.start) : null);
+  },
+
+  /** The parent's runs the fork shows, oldest first, and where a fork of a rewound parent carries on. Null for a fork made before forks kept this. */
+  get(db: Db, threadId: string): { runIds: string[]; start: ForkStart | null } | null {
+    const row = db.stmt("SELECT run_ids, start FROM thread_fork_views WHERE thread_id = ?").get(threadId) as { run_ids: string; start: string | null } | undefined;
+    return row ? { runIds: JSON.parse(row.run_ids) as string[], start: row.start ? (JSON.parse(row.start) as ForkStart) : null } : null;
+  },
+};
+
 export const rewinds = {
   /**
    * The conversation goes back to the user message recorded as event `eventId`: that message and everything after it

@@ -746,14 +746,22 @@ export const runs = {
   },
   /** The most recent session id for a task or thread, so a new run can resume it. */
   /** The newest session of this provider in a task or thread, spoken by the same Orcling or, without one, by no Orcling. */
-  lastSession(db: Db, scope: { taskId: string } | { threadId: string }, agent: Run["agent"], orclingId: string | null = null, claudeAccountId = DEFAULT_CLAUDE_ACCOUNT): string | null {
+  lastSession(
+    db: Db,
+    scope: { taskId: string } | { threadId: string },
+    agent: Run["agent"],
+    orclingId: string | null = null,
+    claudeAccountId = DEFAULT_CLAUDE_ACCOUNT,
+    /** Only runs started by then, as a fork of the scope sees it. */
+    { until = Number.MAX_SAFE_INTEGER }: { until?: number } = {},
+  ): string | null {
     const column = "taskId" in scope ? "task_id" : "thread_id";
     const id = "taskId" in scope ? scope.taskId : scope.threadId;
     const r = db
       .stmt(
-        `SELECT external_session_id FROM runs WHERE ${column} = ? AND agent = ? AND orcling_id IS ? AND (agent != 'claude' OR claude_account_id = ?) AND external_session_id IS NOT NULL ORDER BY started_at DESC LIMIT 1`,
+        `SELECT external_session_id FROM runs WHERE ${column} = ? AND agent = ? AND orcling_id IS ? AND (agent != 'claude' OR claude_account_id = ?) AND external_session_id IS NOT NULL AND started_at <= ? ORDER BY started_at DESC LIMIT 1`,
       )
-      .get(id, agent, orclingId, claudeAccountId) as { external_session_id: string } | undefined;
+      .get(id, agent, orclingId, claudeAccountId, until) as { external_session_id: string } | undefined;
     return r?.external_session_id ?? null;
   },
 };

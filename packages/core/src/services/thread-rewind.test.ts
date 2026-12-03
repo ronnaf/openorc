@@ -269,6 +269,37 @@ describe("rewinding a Claude conversation", () => {
     expect(spec.resumeSessionAt).toBeUndefined();
   });
 
+  it("keeps a fork on what its parent showed when it was made, after the parent rewinds", async () => {
+    const { thread, run } = await conversation();
+    const third = await nextMessage(thread, "Third", "m3");
+    await turn(thread, "three\n");
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "conversation" });
+    await nextMessage(thread, "Elsewhere", "m4");
+    await turn(thread, "elsewhere\n", "rewound-session");
+
+    expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id, third.runId]);
+    const spec = await nextMessage(fork, "From the fork", "f1");
+    expect(spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("keeps a fork made after an undo on the branch it showed, after the parent redoes", async () => {
+    const { thread, run } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    await nextMessage(thread, "hi", "m3");
+    await turn(thread, "hi\n", "fork-session");
+    const rewind = rewinds.latest(core.db, thread.id)!;
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
+
+    expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id]);
+    expect(await nextMessage(fork, "From the fork", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+  });
+
   it("records one rewind when the same rewind is asked for twice at once, as a double click does", async () => {
     const { thread } = await conversation();
     const both = await Promise.allSettled([

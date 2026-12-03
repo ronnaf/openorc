@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { claudeAccounts, rewinds, runs, threads, type Db, type ThreadRewind } from "@openorc/db";
+import { claudeAccounts, forkViews, rewinds, runs, threads, type Db, type ForkStart, type ThreadRewind } from "@openorc/db";
 import { DEFAULT_CLAUDE_ACCOUNT, type AgentKind, type Run, type Thread } from "@openorc/protocol";
 import type { Logger } from "../transport.js";
 import { accountsSeparate, STAYS_ON_ITS_ACCOUNT } from "./claude-account-separation.js";
@@ -72,21 +72,23 @@ export class ThreadSessions {
   }
 
   /**
-   * A fork's first run continues its parent's session as a new one; the parent keeps its own history. A rewound parent
-   * is forked from the branch it shows, not its newest session. A fork on another Claude account than its parent's, as
-   * its project's default once the project stopped using the parent's, takes a copy of the parent's newest session along.
+   * A fork's first run continues its parent's session, as the parent had it when the fork was made, as a new one; the
+   * parent keeps its own history. A rewound parent is forked from the branch it showed then. A fork on another Claude
+   * account than its parent's, as its project's default once the project stopped using the parent's, takes a copy of
+   * the parent's newest session along.
    */
   private async forkSource(thread: Thread, agent: AgentKind): Promise<Pick<StartRunInput, "resumeFrom"> | null> {
     const { db } = this.deps;
     if (!thread.forkedFromId || runs.lastSession(db, { threadId: thread.id }, agent, null, thread.claudeAccountId ?? undefined)) return null;
-    const parent = agent === "claude" ? threads.get(db, thread.forkedFromId) : null;
-    if (parent && rewinds.latest(db, parent.id)) return shownBranchFork(db, parent);
-    const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined);
+    const start = agent === "claude" ? forkViews.get(db, thread.id)?.start : null;
+    if (start) return "fresh" in start ? null : { resumeFrom: { ...start, fork: true } };
+    const until = thread.createdAt;
+    const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined, { until });
     if (parentSession) return { resumeFrom: { sessionId: parentSession, fork: true } };
     if (agent !== "claude") return null;
     const moved = movedSession(
       thread,
-      runs.listForThread(db, thread.forkedFromId).filter((run) => !run.orclingId),
+      runs.listForThread(db, thread.forkedFromId).filter((run) => !run.orclingId && run.startedAt <= until),
     );
     const carried = moved ? await this.carry(thread, moved) : null;
     return carried ? { resumeFrom: carried } : null;
@@ -117,12 +119,17 @@ export function shownBranchSession(db: Db, thread: Thread): string | null {
 
 type SessionStart = Pick<StartRunInput, "resume" | "resumeFrom">;
 
-/** How a fork carries on the branch a rewound conversation shows: a fork of its session, or of where its cut starts. */
-function shownBranchFork(db: Db, thread: Thread): Pick<StartRunInput, "resumeFrom"> | null {
-  const session = shownBranchSession(db, thread);
-  if (session) return { resumeFrom: { sessionId: session, fork: true } };
-  const start = rewindStart(db, thread)?.resumeFrom;
-  return start ? { resumeFrom: { ...start, fork: true } } : null;
+/**
+ * Where a fork made now carries on the branch a rewound conversation shows: a fork of its session, or of where its cut
+ * starts, or a fresh session. Null for a conversation never rewound, whose fork carries on its newest session.
+ */
+export function forkStart(db: Db, parent: Thread): ForkStart | null {
+  if (!rewinds.latest(db, parent.id)) return null;
+  const session = shownBranchSession(db, parent);
+  if (session) return { sessionId: session };
+  const from = rewindStart(db, parent)?.resumeFrom;
+  if (!from) return { fresh: true };
+  return { sessionId: from.sessionId, ...(from.at ? { at: from.at } : {}) };
 }
 
 /** After a rewind, undo or redo, the shown branch's first run picks up the session the rewind keeps for it. */
