@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { OpenOrc } from "../openorc.js";
+import { WorkspaceInUseError } from "./workspace-writers.js";
 
 let root: string;
 let dataDir: string;
@@ -179,7 +180,7 @@ describe("rewinding a Claude conversation", () => {
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Claude's session for this conversation is gone");
     expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
 
-    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new Error("Workspace /repo is in use by starting thread t2. Finish or stop that operation before restoring thread t1."));
+    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new WorkspaceInUseError("Workspace /repo is in use by starting thread t2. Finish or stop that operation before restoring thread t1."));
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow(
       "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.",
     );

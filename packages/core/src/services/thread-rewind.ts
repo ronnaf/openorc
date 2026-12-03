@@ -7,6 +7,7 @@ import type { RunService } from "./runs.js";
 import { shownBranchSession, type ClaudeFolder } from "./thread-session.js";
 import { treeChanges } from "./tree-changes.js";
 import { executionProject } from "./workspace-home.js";
+import { WorkspaceInUseError } from "./workspace-writers.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
 const BUSY = "Wait for Claude to finish before rewinding.";
@@ -129,7 +130,7 @@ export class ThreadRewinds {
     try {
       await this.deps.restore(id, checkpointId);
     } catch (error) {
-      if (error instanceof Error && /^Workspace .* is in use by /.test(error.message)) throw new Error(FOLDER_BUSY, { cause: error });
+      if (error instanceof WorkspaceInUseError) throw new Error(FOLDER_BUSY, { cause: error });
       throw error;
     }
   }
