@@ -109,7 +109,7 @@ export class ThreadService {
       ...rewind,
       claudeFolder,
       thread: (id) => this.thread(id),
-      restorePreview: (id, checkpointId) => this.restorePreview(id, checkpointId),
+      restoreTarget: (id, checkpointId) => this.restoreTarget(id, checkpointId),
       restore: (id, checkpointId) => this.restore(id, checkpointId),
     });
   }
