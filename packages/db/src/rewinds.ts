@@ -171,16 +171,25 @@ export const rewinds = {
     }
   },
 
-  /** Runs of the conversation whose every event a rewind left out, so they show nothing at all. */
+  /**
+   * Runs of the conversation whose every event a rewind left out, so they show nothing at all. The few hidden ranges are
+   * read once and checked as plain id bounds, so a long conversation costs one indexed scan per run.
+   */
   rewoundRuns(db: Db, threadId: string): Set<string> {
+    const hidden = db
+      .stmt(
+        `SELECT rr.from_event_id AS fromId, rr.to_event_id AS toId FROM thread_rewinds rw
+         JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id AND rr.branch <> rw.branch WHERE rw.thread_id = ?`,
+      )
+      .all(threadId) as { fromId: number; toId: number }[];
+    if (!hidden.length) return new Set();
+    const outside = hidden.map(() => "NOT (e.id BETWEEN ? AND ?)").join(" AND ");
     const rows = db
       .stmt(
-        `SELECT r.id FROM runs r WHERE r.thread_id = ?
-           AND EXISTS (SELECT 1 FROM thread_rewinds WHERE thread_id = r.thread_id)
-           AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id)
-           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND ${shownEvent("e.id", "e.run_id")})`,
+        `SELECT r.id FROM runs r WHERE r.thread_id = ? AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id)
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND ${outside})`,
       )
-      .all(threadId) as { id: string }[];
+      .all(threadId, ...hidden.flatMap((range) => [range.fromId, range.toId])) as { id: string }[];
     return new Set(rows.map((row) => row.id));
   },
 
