@@ -160,18 +160,7 @@ export function RewindDialog({
           </Select>
         </label>
       )}
-      {preview && restore !== "conversation" && preview.files.length ? (
-        <ul className="mb-3 max-h-48 overflow-y-auto rounded-lg bg-surface-2 py-1" aria-label="Files">
-          {preview.files.map((file) => (
-            <li key={file.path} className="flex items-center gap-3 px-3 h-7 text-sm">
-              <Counts added={file.added} removed={file.removed} />
-              <span className="font-mono truncate text-ink" data-tip={file.path}>
-                {file.path}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {preview && restore !== "conversation" ? <RewindFiles files={preview.files} /> : null}
       {preview?.commands.map((command) => (
         <p key={command.id} className="text-sm text-ink-2 mb-2">
           This stops <code>{command.description}</code>, which Claude started.
@@ -192,6 +181,23 @@ export function RewindDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/** The files a rewind puts back, each with its line counts. */
+function RewindFiles({ files }: { files: RewindPreview["files"] }) {
+  if (!files.length) return null;
+  return (
+    <ul className="mb-3 max-h-48 overflow-y-auto rounded-lg bg-surface-2 py-1" aria-label="Files">
+      {files.map((file) => (
+        <li key={file.path} className="flex items-center gap-3 px-3 h-7 text-sm">
+          <Counts added={file.added} removed={file.removed} />
+          <span className="font-mono truncate text-ink" data-tip={file.path}>
+            {file.path}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

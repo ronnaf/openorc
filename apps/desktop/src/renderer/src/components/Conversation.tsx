@@ -175,6 +175,18 @@ function dockedAsks(heard: Parameters<typeof waitingAsks>[0], thread: ThreadSumm
   };
 }
 
+/** A conversation with nothing to show. One rewound to its first message shows nothing else, and keeps its Undo here. */
+function EmptyConversation({ thread, composer, title, hint }: { thread: ThreadSummary | null; composer: RefObject<ComposerHandle | null>; title: string; hint: string }) {
+  const rewoundToStart = thread?.rewinds?.some((rewind) => rewind.afterRunId === null);
+  return (
+    <RewindProvider thread={rewoundToStart ? thread : null} composer={composer}>
+      <Empty title={title} action={rewoundToStart ? <RewindAtTop /> : undefined}>
+        {hint}
+      </Empty>
+    </RewindProvider>
+  );
+}
+
 /**
  * What a conversation's transcript reads from around it: whose voice each turn is, the marks its messages are drawn
  * with, its turns' change footers, and in a cloud thread others are in, who sent each turn and wrote each message.
@@ -337,17 +349,7 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
         </TranscriptContext>
       );
     if (runsQuery.isLoading) return null;
-    const rewoundToStart = thread?.rewinds?.some((rewind) => rewind.afterRunId === null);
-    return (
-      orclings.empty ?? (
-        // A conversation rewound to its first message shows nothing else, and keeps its Undo here.
-        <RewindProvider thread={rewoundToStart ? thread : null} composer={composer}>
-          <Empty title={conversationEmptyTitle({ count: runs.length, firstTaskRun })} action={rewoundToStart ? <RewindAtTop /> : undefined}>
-            {runs.length === 0 ? emptyHint : ""}
-          </Empty>
-        </RewindProvider>
-      )
-    );
+    return orclings.empty ?? <EmptyConversation thread={thread} composer={composer} title={conversationEmptyTitle({ count: runs.length, firstTaskRun })} hint={runs.length === 0 ? emptyHint : ""} />;
   }
   return (
     <div className="conversation-pane h-full min-w-0 flex flex-col min-h-0">

@@ -127,7 +127,7 @@ it("keeps a running local turn and its conversation usable when project access i
     handle.emit("event", { type: "turn.completed", runId, turnId: "local-turn", status: "success", durationMs: 10, ts: Date.now() });
     await vi.waitFor(async () => expect((await call("events.page", { runId })).events).toContainEqual(expect.objectContaining({ text: "Local work continued." })));
     await call("threads.send", { id: started.thread.id, text: "Keep going locally" });
-    expect(sent).toHaveBeenCalledWith("Keep going locally", []);
+    expect(sent).toHaveBeenCalledWith("Keep going locally", [], expect.any(String));
   } finally {
     await admin.close();
   }
