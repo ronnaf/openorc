@@ -280,6 +280,20 @@ describe("rewinding a Claude conversation", () => {
     expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({ checkpointId: null, filesBlocked: "There's no checkpoint from just before this message." });
   });
 
+  it("puts the files back to before a message whose turn never finished, not to what later turns saved", async () => {
+    const { thread, run } = await conversation();
+    await core.runs.send(run.id, "Third", { messageId: "m3" });
+    await writeFile(path.join(root, "notes.txt"), "three\n");
+    // Claude's process ends before its turn does.
+    await core.runs.closeAndWait(run.id);
+    await nextMessage(thread, "Fourth", "m4");
+    await turn(thread, "four\n");
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "files" });
+
+    expect(await notes()).toBe("two\n");
+  });
+
   it("turns Rewind off for messages Claude compacted past, but still starts afresh from the first message", async () => {
     const { thread } = await conversation();
     const { spec, handle } = live();

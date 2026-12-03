@@ -218,7 +218,8 @@ function checkpointBefore(db: Db, threadId: string, message: ShownMessage, messa
 
 /**
  * The turn of its run a message opened, and when it ended; null for a message that joined a turn already under way:
- * one the agent had started, or one an earlier message had opened before the agent started it.
+ * one the agent had started, or one an earlier message had opened before the agent started it. A turn the process never
+ * finished ended with its run; everything saved since belongs to later turns.
  */
 function messageTurn(db: Db, runId: string, messageId: string): { index: number; endedAt: number } | null {
   let index = 0;
@@ -241,5 +242,5 @@ function messageTurn(db: Db, runId: string, messageId: string): { index: number;
     }
     busy = true;
   }
-  return found ? { index, endedAt: Number.MAX_SAFE_INTEGER } : null;
+  return found ? { index, endedAt: runRepo.get(db, runId)?.endedAt ?? Number.MAX_SAFE_INTEGER } : null;
 }
