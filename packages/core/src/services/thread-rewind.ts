@@ -14,9 +14,10 @@ const FOLDER_BUSY = "Another conversation is working in this folder. Rewind once
 
 type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
 
-interface ThreadRewindDependencies {
+export interface ThreadRewindDependencies {
   db: Db;
-  runs: Pick<RunService, "adapters" | "ledger" | "liveRunForThread" | "threadActivity" | "threadBackgroundCommands" | "stopBackgroundCommand" | "closeAndWait">;
+  runs: Pick<RunService, "rewindCut" | "liveRunForThread" | "threadActivity" | "threadBackgroundCommands" | "stopBackgroundCommand" | "closeAndWait">;
+  flush(): void;
   /** The conversation, or an error when it is gone. */
   thread(id: string): Thread;
   restorePreview(id: string, checkpointId: string): Promise<ChangePreview>;
@@ -67,7 +68,7 @@ export class ThreadRewinds {
   private async rewindNow({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
     const thread = this.rewindable(id);
     this.assertIdle(id);
-    this.deps.runs.ledger.flush();
+    this.deps.flush();
     const message = this.message(thread, messageId);
     const conversation = restore === "files" ? null : await this.cut(thread, message, messageId);
     const checkpoint = restore === "conversation" ? null : checkpointBefore(this.deps.db, id, message, messageId);
@@ -75,7 +76,7 @@ export class ThreadRewinds {
     await this.stopAgent(id);
     if (checkpoint) await this.restoreFiles(id, checkpoint.id);
     if (!conversation) return { draft: null };
-    this.deps.runs.ledger.flush();
+    this.deps.flush();
     const { cut, sessionId } = conversation;
     const queued = this.deps.db.transaction(() => {
       rewinds.rewind(this.deps.db, {
@@ -106,7 +107,7 @@ export class ThreadRewinds {
     if (latest.branch === to) return null;
     this.assertIdle(id);
     await this.stopAgent(id);
-    this.deps.runs.ledger.flush();
+    this.deps.flush();
     rewinds.switch(this.deps.db, rewindId, shownBranchSession(this.deps.db, thread));
     this.changed(id);
     return null;
@@ -160,10 +161,10 @@ export class ThreadRewinds {
     const run = runRepo.get(this.deps.db, message.runId);
     const sessionId = run?.externalSessionId ?? null;
     if (!run || !sessionId) return { cut: { fresh: true }, sessionId: null };
-    const cutPoint = isHarnessId(run.agent) ? this.deps.runs.adapters[run.agent].rewind?.cutPoint : undefined;
     const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
-    if (!cutPoint || !folder) throw new Error(rewindUnavailable(run.agent) ?? "OpenOrc can't find this message in Claude's session.");
-    return { cut: await cutPoint({ folder, sessionId, messageId, text: message.text }), sessionId };
+    const cut = folder && isHarnessId(run.agent) ? this.deps.runs.rewindCut(run.agent, { folder, sessionId, messageId, text: message.text }) : undefined;
+    if (!cut) throw new Error(rewindUnavailable(run.agent) ?? "OpenOrc can't find this message in Claude's session.");
+    return { cut: await cut, sessionId };
   }
 
   /** Commands the agent left running stop, and its idle process closes, so the next message starts a run of its own. */

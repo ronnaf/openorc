@@ -34,7 +34,7 @@ import { nameThread } from "./thread-naming.js";
 import { ThreadMoves, fileChanges } from "./thread-moves.js";
 import { assertMutableThread } from "./thread-mutations.js";
 import { applyRequestedPolicy } from "./thread-policy-requests.js";
-import { ThreadRewinds } from "./thread-rewind.js";
+import { ThreadRewinds, type ThreadRewindDependencies } from "./thread-rewind.js";
 import { forkStart, ThreadSessions, switchedClaudeAccount, type ClaudeFolder } from "./thread-session.js";
 import { summarizeThread } from "./thread-summary.js";
 import { ThreadTaskExecution } from "./thread-task-execution.js";
@@ -72,7 +72,7 @@ export class ThreadService {
     private readonly writers: WorkspaceWriters = workspaceWriters,
     private readonly onDeleted?: (threadId: string) => void,
     claudeFolder?: ClaudeFolder,
-    reload: (runIds: string[]) => void = () => {},
+    rewind: Pick<ThreadRewindDependencies, "flush" | "reload"> = { flush: () => {}, reload: () => {} },
   ) {
     this.messageQueue = new ThreadMessageQueue(
       db,
@@ -106,7 +106,7 @@ export class ThreadService {
       db,
       runs,
       invalidate,
-      reload,
+      ...rewind,
       claudeFolder,
       thread: (id) => this.thread(id),
       restorePreview: (id, checkpointId) => this.restorePreview(id, checkpointId),

@@ -13,9 +13,9 @@ export type RunScope =
 
 /**
  * One adapter per registry harness. Execution is injectable; model discovery still uses the installed provider catalogs.
- * An agent that can take a conversation back to an earlier message says where its session is cut (`rewind`).
+ * An agent that can take a conversation back to an earlier message says where its session is cut (`cutPoint`).
  */
-export type RunAdapterRegistry = Record<HarnessId, { start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle; rewind?: { cutPoint(input: RewindCutInput): Promise<RewindCut> } }>;
+export type RunAdapterRegistry = Record<HarnessId, { start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle; cutPoint?(input: RewindCutInput): Promise<RewindCut> }>;
 
 export interface SendOptions {
   role?: "user" | "system";
