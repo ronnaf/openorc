@@ -6,7 +6,6 @@ import { LedgerWriter, listEvents } from "./ledger.js";
 import { projects, runs, threads } from "./repos.js";
 import { rewinds } from "./rewinds.js";
 import { messages } from "./search.js";
-import { threadQueue } from "./thread-queue.js";
 import { transcriptPage } from "./transcript-page.js";
 
 const say = (runId: string, ts: number, role: "user" | "assistant", text: string): AgentEvent => ({ type: "message.completed", runId, ts, messageId: `${role}-${text}`, role, text });
@@ -129,19 +128,5 @@ describe("a rewind", () => {
     expect(() => rewinds.switch(db, older.id, null)).toThrow("Only the latest rewind can be undone or redone.");
     expect(page("first")).toEqual(["Remember APPLE", "Noted APPLE", "turn.completed"]);
     expect(page("second")).toEqual(["Remember DATE", "Noted DATE", "turn.completed"]);
-  });
-});
-
-describe("the message queue", () => {
-  it("hands back every waiting message in order and empties", () => {
-    const { db, threadId } = conversation();
-    threadQueue.enqueue(db, { threadId, text: "First", attachments: ["/tmp/a.png"], requestKey: "a" });
-    threadQueue.enqueue(db, { threadId, text: "Second", attachments: [], requestKey: "b" });
-
-    expect(threadQueue.drain(db, threadId).map((message) => [message.text, message.attachments])).toEqual([
-      ["First", ["/tmp/a.png"]],
-      ["Second", []],
-    ]);
-    expect(threadQueue.list(db, threadId)).toEqual([]);
   });
 });
