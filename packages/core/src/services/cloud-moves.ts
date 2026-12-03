@@ -340,7 +340,7 @@ export class CloudMoves {
     for (const run of runs.listForThread(this.deps.db, thread.id)) {
       const outcome = OUTCOMES[run.state] ?? "success";
       let turn: Extract<ArrivalLine, { kind: "turn" }> | null = null;
-      for (const event of listEvents(this.deps.db, run.id, { limit: Number.MAX_SAFE_INTEGER, shown: true })) {
+      for (const event of listEvents(this.deps.db, run.id, { limit: Number.MAX_SAFE_INTEGER })) {
         const at = new Date(event.ts).toISOString();
         if (event.type === "message.completed" && event.role === "user") {
           if (turn) yield turn;

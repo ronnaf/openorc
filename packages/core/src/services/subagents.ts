@@ -288,7 +288,7 @@ export class SubagentService {
       .all();
     for (const candidate of candidates) {
       const id = String(candidate.thread_id);
-      const history = runs.listForThread(db, id).flatMap((run) => listEvents(db, run.id, { includeRaw: true, limit: -1 }));
+      const history = runs.listForThread(db, id).flatMap((run) => listEvents(db, run.id, { includeRaw: true, limit: -1, includeRewound: true }));
       if (
         history.every(
           (event) =>

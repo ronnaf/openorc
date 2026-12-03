@@ -1,6 +1,6 @@
 import { toolDigest, type AgentEvent } from "@openorc/protocol";
 import type { Db } from "./database.js";
-import { rewoundEvent } from "./rewinds.js";
+import { shownEvent } from "./rewinds.js";
 
 /** Tool results whose stored event is larger than this stay out of a page; the row loads its output when opened. */
 export const OMIT_OUTPUT_CHARS = 4096;
@@ -36,7 +36,7 @@ export interface TranscriptPage {
  * drops it, so it is never parsed here. What a rewind took out of the conversation is left out too, turns included.
  */
 export function transcriptPage(db: Db, runId: string, request: { fromTurn?: number; turns?: number }): TranscriptPage {
-  const shown = `NOT ${rewoundEvent("e.id", "e.run_id")}`;
+  const shown = shownEvent("e.id", "e.run_id");
   const ends = (db.stmt(`SELECT e.seq FROM events e WHERE e.run_id = ? AND e.kind = 'turn.completed' AND ${shown} ORDER BY e.seq`).all(runId) as Array<{ seq: number }>).map((row) => row.seq);
   const wanted = request.fromTurn ?? (request.turns !== undefined ? ends.length - request.turns : 0);
   const fromTurn = Math.min(ends.length, Math.max(0, wanted));

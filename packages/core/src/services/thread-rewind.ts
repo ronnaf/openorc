@@ -225,7 +225,7 @@ function messageTurn(db: Db, runId: string, messageId: string): { index: number;
   let index = 0;
   let busy = false;
   let found = false;
-  for (const event of listEvents(db, runId, { kinds: ["message.completed", "turn.started", "turn.completed"], limit: Number.MAX_SAFE_INTEGER })) {
+  for (const event of listEvents(db, runId, { kinds: ["message.completed", "turn.started", "turn.completed"], limit: Number.MAX_SAFE_INTEGER, includeRewound: true })) {
     if (event.type === "turn.completed") {
       if (found) return { index, endedAt: event.ts };
       index += 1;

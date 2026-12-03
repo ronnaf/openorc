@@ -79,6 +79,19 @@ function opener(parent: Thread): string {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
 
+/** What the newest `count` of these runs that still show a message said. A run a rewind emptied doesn't count. */
+function shownMessages(db: Db, own: readonly Run[], count: number): ThreadMessage[] {
+  const said: ThreadMessage[][] = [];
+  for (const run of own.toReversed()) {
+    if (said.length === count) break;
+    const messages = listEvents(db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000 }).flatMap((ev) =>
+      ev.type === "message.completed" ? [{ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts }] : [],
+    );
+    if (messages.length) said.push(messages);
+  }
+  return said.flat();
+}
+
 /** Agents reach the threads of their own project; an Orcling works across all of the person's projects. */
 /**
  * Whether a run may read or message a thread: one in its own project, or any for an Orcling. An Orcling's own chat is
@@ -163,14 +176,7 @@ export class ThreadAgentTools {
   }
 
   private shownConversation(thread: Thread, own: Run[]): ThreadMessage[] {
-    const conversation = this.context.messages(thread.id);
-    for (const run of own.slice(-6)) {
-      for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000, shown: true })) {
-        if (ev.type !== "message.completed") continue;
-        conversation.push({ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts });
-      }
-    }
-    return conversation.sort((a, b) => a.createdAt - b.createdAt);
+    return [...this.context.messages(thread.id), ...shownMessages(this.db, own, 6)].sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /* Agent-facing tools, scoped to the calling run */
@@ -327,12 +333,7 @@ export class ThreadAgentTools {
     const { thread } = this.scopeOf(runId);
     const target = threads.get(this.db, id);
     if (!thread || !target || !reachesThread(this.db, runId, thread, target) || retiredTeams.isHidden(this.db, id)) return null;
-    const out = this.context.messages(id);
-    for (const run of runRepo.listForThread(this.db, id).slice(-4)) {
-      for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000, shown: true })) {
-        if (ev.type === "message.completed" && ev.text.trim()) out.push({ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts });
-      }
-    }
+    const out = [...this.context.messages(id), ...shownMessages(this.db, runRepo.listForThread(this.db, id), 4).filter((m) => m.text.trim())];
     return {
       thread: this.threadCard((await this.context.withCheckoutBranches([target]))[0]!, thread.id),
       messages: out

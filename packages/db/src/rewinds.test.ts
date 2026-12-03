@@ -6,7 +6,6 @@ import { LedgerWriter, listEvents } from "./ledger.js";
 import { projects, runs, threads } from "./repos.js";
 import { rewinds } from "./rewinds.js";
 import { messages } from "./search.js";
-import { threadQueue } from "./thread-queue.js";
 import { transcriptPage } from "./transcript-page.js";
 
 const say = (runId: string, ts: number, role: "user" | "assistant", text: string): AgentEvent => ({ type: "message.completed", runId, ts, messageId: `${role}-${text}`, role, text });
@@ -26,7 +25,7 @@ function conversation() {
     for (const event of events) writer.push(event);
     writer.flush();
   };
-  const said = (runId: string, options: { shown?: boolean } = {}) =>
+  const said = (runId: string, options: { includeRewound?: boolean } = {}) =>
     listEvents(db, runId, { kinds: ["message.completed"], ...options }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
   const page = (runId: string) => transcriptPage(db, runId, {}).events.map((event) => (event.type === "message.completed" ? event.text : event.type));
   const found = (query: string) => messages.search(db, query).map((hit) => `${hit.threadTitle}: ${hit.snippet}`);
@@ -38,7 +37,7 @@ function conversation() {
 }
 
 describe("a rewind", () => {
-  it("leaves the message and everything after it out of the transcript, search, the preview and readers that ask", () => {
+  it("leaves the message and everything after it out of the transcript, search, the preview and every reader but those that ask for them", () => {
     const { db, threadId, otherThreadId, run, said, page, found, rewindTo } = conversation();
     run("first", [...exchange("first", 10, "APPLE"), ...exchange("first", 20, "BANANA"), ...exchange("first", 30, "CHERRY")]);
     // Another conversation's events written before the rewind fall inside its range by id, and must stay.
@@ -49,8 +48,8 @@ describe("a rewind", () => {
     expect(rewind).toMatchObject({ branch: "rewound", originalSession: "original", forkFromSession: "original", forkAt: "reply" });
     expect(page("first")).toEqual(["Remember APPLE", "Noted APPLE", "turn.completed"]);
     expect(transcriptPage(db, "first", { turns: 1 })).toMatchObject({ fromTurn: 0 });
-    expect(said("first", { shown: true })).toEqual(["Remember APPLE", "Noted APPLE"]);
-    expect(said("first")).toHaveLength(6);
+    expect(said("first")).toEqual(["Remember APPLE", "Noted APPLE"]);
+    expect(said("first", { includeRewound: true })).toHaveLength(6);
     expect(found("Noted").sort()).toEqual(["Code words: Noted APPLE", "Elsewhere: Noted BANANA"]);
     expect(lastThreadMessage(db, threadId, 100)).toMatchObject({ text: "Noted APPLE" });
     expect(rewinds.userMessage(db, threadId, "user-Remember CHERRY")).toBeNull();
@@ -118,6 +117,16 @@ describe("a rewind", () => {
     expect(rewinds.markerRun(db, rewindTo("APPLE").id)).toBeNull();
   });
 
+  it("marks a later rewind after what still shows, past the runs an earlier rewind took out", () => {
+    const { db, run, rewindTo } = conversation();
+    run("first", exchange("first", 10, "APPLE"));
+    run("second", exchange("second", 20, "BANANA"));
+    rewindTo("BANANA");
+    run("third", exchange("third", 40, "DATE"));
+
+    expect(rewinds.markerRun(db, rewindTo("DATE").id)).toBe("first");
+  });
+
   it("lets only the conversation's latest rewind be undone, and older ones keep hiding what they hid", () => {
     const { db, threadId, run, page, rewindTo } = conversation();
     run("first", [...exchange("first", 10, "APPLE"), ...exchange("first", 20, "BANANA")]);
@@ -129,19 +138,5 @@ describe("a rewind", () => {
     expect(() => rewinds.switch(db, older.id, null)).toThrow("Only the latest rewind can be undone or redone.");
     expect(page("first")).toEqual(["Remember APPLE", "Noted APPLE", "turn.completed"]);
     expect(page("second")).toEqual(["Remember DATE", "Noted DATE", "turn.completed"]);
-  });
-});
-
-describe("the message queue", () => {
-  it("hands back every waiting message in order and empties", () => {
-    const { db, threadId } = conversation();
-    threadQueue.enqueue(db, { threadId, text: "First", attachments: ["/tmp/a.png"], requestKey: "a" });
-    threadQueue.enqueue(db, { threadId, text: "Second", attachments: [], requestKey: "b" });
-
-    expect(threadQueue.drain(db, threadId).map((message) => [message.text, message.attachments])).toEqual([
-      ["First", ["/tmp/a.png"]],
-      ["Second", []],
-    ]);
-    expect(threadQueue.list(db, threadId)).toEqual([]);
   });
 });

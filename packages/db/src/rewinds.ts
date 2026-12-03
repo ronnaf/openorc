@@ -53,12 +53,12 @@ const rewind = (row: RewindRow): ThreadRewind => ({
 });
 
 /**
- * SQL that is true for an event a rewind took out of its conversation: its id falls in a range of a branch its rewind
- * doesn't show now. Ranges only hide their own conversation's events. Every reader that leaves rewound events out uses
- * this, given SQL for the event's id and its run's id.
+ * SQL that is true for an event its conversation still shows: its id falls in no range of a branch its rewind doesn't
+ * show now. Ranges only hide their own conversation's events. Every reader that leaves rewound events out uses this,
+ * given SQL for the event's id and its run's id.
  */
-export function rewoundEvent(eventId: string, runId: string): string {
-  return `EXISTS (SELECT 1 FROM runs rewound_run
+export function shownEvent(eventId: string, runId: string): string {
+  return `NOT EXISTS (SELECT 1 FROM runs rewound_run
     JOIN thread_rewinds rw ON rw.thread_id = rewound_run.thread_id
     JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id AND rr.branch <> rw.branch
     WHERE rewound_run.id = ${runId} AND ${eventId} BETWEEN rr.from_event_id AND rr.to_event_id)`;
@@ -142,19 +142,33 @@ export const rewinds = {
   /**
    * The run whose shown events come last before the first one the rewind leaves out, where its marker goes; null at the
    * top. A branch undone before anything was said on it leaves nothing out, so its marker follows what it had set aside.
+   * Every summary asks, so it steps back over the conversation's hidden ranges instead of testing each event, and reads
+   * each run from its end: a run's events are numbered in the order they were written.
    */
   markerRun(db: Db, rewindId: string): string | null {
-    const row = db
+    const ranges = db
       .stmt(
-        `SELECT e.run_id AS runId FROM thread_rewinds rw JOIN runs r ON r.thread_id = rw.thread_id JOIN events e ON e.run_id = r.id
-         WHERE rw.id = ? AND e.id < COALESCE(
-             (SELECT MIN(rr.from_event_id) FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id AND rr.branch <> rw.branch),
-             (SELECT MAX(rr.to_event_id) + 1 FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id))
-           AND NOT ${rewoundEvent("e.id", "e.run_id")}
-         ORDER BY e.id DESC LIMIT 1`,
+        `SELECT rw.id AS rewindId, rw.thread_id AS threadId, rr.from_event_id AS fromId, rr.to_event_id AS toId, rr.branch <> rw.branch AS hidden
+         FROM thread_rewinds rw JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id
+         WHERE rw.thread_id = (SELECT thread_id FROM thread_rewinds WHERE id = ?)`,
       )
-      .get(rewindId) as { runId: string } | undefined;
-    return row?.runId ?? null;
+      .all(rewindId) as { rewindId: string; threadId: string; fromId: number; toId: number; hidden: number }[];
+    const own = ranges.filter((range) => range.rewindId === rewindId);
+    if (!own.length) return null;
+    const left = own.filter((range) => range.hidden);
+    let before = left.length ? Math.min(...left.map((range) => range.fromId)) : Math.max(...own.map((range) => range.toId)) + 1;
+    const lastBefore = db.stmt(
+      `SELECT r.id AS runId, (SELECT e.id FROM events e WHERE e.run_id = r.id AND e.id < ? ORDER BY e.seq DESC LIMIT 1) AS id
+       FROM runs r WHERE r.thread_id = ? AND (SELECT e.id FROM events e WHERE e.run_id = r.id ORDER BY e.seq LIMIT 1) < ?
+       ORDER BY id DESC LIMIT 1`,
+    );
+    for (;;) {
+      const last = lastBefore.get(before, own[0]!.threadId, before) as { runId: string; id: number } | undefined;
+      if (!last) return null;
+      const hiding = ranges.find((range) => range.hidden && last.id >= range.fromId && last.id <= range.toId);
+      if (!hiding) return last.runId;
+      before = hiding.fromId;
+    }
   },
 
   /** Runs of the conversation whose every event a rewind left out, so they show nothing at all. */
@@ -164,7 +178,7 @@ export const rewinds = {
         `SELECT r.id FROM runs r WHERE r.thread_id = ?
            AND EXISTS (SELECT 1 FROM thread_rewinds WHERE thread_id = r.thread_id)
            AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id)
-           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND NOT ${rewoundEvent("e.id", "e.run_id")})`,
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND ${shownEvent("e.id", "e.run_id")})`,
       )
       .all(threadId) as { id: string }[];
     return new Set(rows.map((row) => row.id));
@@ -198,7 +212,7 @@ export const rewinds = {
     const row = db
       .stmt(
         `SELECT json_extract(${BODY}, '$.messageId') AS id, json_extract(${BODY}, '$.role') AS role FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
-         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND NOT ${rewoundEvent("e.id", "e.run_id")}
+         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND ${shownEvent("e.id", "e.run_id")}
          ORDER BY e.id LIMIT 1`,
       )
       .get(threadId) as { id: string | null; role: string } | undefined;
@@ -217,7 +231,7 @@ export const rewinds = {
       .stmt(
         `SELECT e.id, e.run_id AS runId, ${BODY} AS body FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
          WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND json_extract(${BODY}, '$.messageId') = ? AND json_extract(${BODY}, '$.role') = 'user'
-           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+           AND ${shownEvent("e.id", "e.run_id")}
          ORDER BY e.id DESC LIMIT 1`,
       )
       .get(threadId, messageId) as { id: number; runId: string; body: string } | undefined;

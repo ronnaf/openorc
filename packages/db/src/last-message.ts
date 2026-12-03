@@ -1,6 +1,6 @@
 import type { ThreadMessage } from "@openorc/protocol";
 import type { Db } from "./database.js";
-import { rewoundEvent } from "./rewinds.js";
+import { shownEvent } from "./rewinds.js";
 
 type MessageRow = Pick<ThreadMessage, "id" | "text" | "createdAt"> & { role: "user" | "assistant" };
 
@@ -11,7 +11,7 @@ const WHITESPACE = "char(32, 9, 10, 13)";
 const RUN_MESSAGE = `SELECT json_extract(body, '$.messageId') AS id, json_extract(body, '$.role') AS role, substr(json_extract(body, '$.text'), 1, ?) AS text, ts AS createdAt
   FROM (SELECT e.seq, e.ts, COALESCE(a.content, e.payload) AS body
         FROM events e LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
-        WHERE e.run_id = ? AND e.kind = 'message.completed' AND NOT ${rewoundEvent("e.id", "e.run_id")})
+        WHERE e.run_id = ? AND e.kind = 'message.completed' AND ${shownEvent("e.id", "e.run_id")})
   WHERE json_extract(body, '$.role') IN ('user', 'assistant') AND trim(json_extract(body, '$.text'), ${WHITESPACE}) <> ''
   ORDER BY seq DESC LIMIT 1`;
 

@@ -1,0 +1,53 @@
+import { Db, LedgerWriter, projects, rewinds, runs, threads } from "@openorc/db";
+import { expect, it } from "vitest";
+import type { RunService } from "./runs.js";
+import { ThreadAgentTools } from "./thread-agent-tools.js";
+
+/**
+ * A conversation that said APPLE and BANANA, went back to BANANA, said six more things on the rewound branch, then
+ * undid the rewind: APPLE and BANANA show again and the six runs after them show nothing.
+ */
+function undoneConversation() {
+  const db = Db.memory();
+  const project = projects.insert(db, { name: "demo", rootPath: "/tmp/demo", gitRemote: null, defaultBranch: "main", settings: {} });
+  const conversation = (title: string) => threads.insert(db, { projectId: project.id, title, agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+  const notes = conversation("Notes");
+  const ledger = new LedgerWriter(db);
+  let ts = 0;
+  const exchange = (runId: string, threadId: string, word: string) => {
+    runs.insert(db, { id: runId, taskId: null, threadId, agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    ledger.push({ type: "message.completed", runId, ts: ++ts, messageId: `user-${word}`, role: "user", text: `Remember ${word}` });
+    ledger.push({ type: "message.completed", runId, ts: ++ts, messageId: `reply-${word}`, role: "assistant", text: `Noted ${word}` });
+    ledger.flush();
+  };
+  exchange("apple", notes.id, "APPLE");
+  exchange("banana", notes.id, "BANANA");
+  const banana = rewinds.userMessage(db, notes.id, "user-BANANA")!;
+  const rewind = rewinds.rewind(db, { threadId: notes.id, messageId: "user-BANANA", eventId: banana.eventId, originalSession: null, forkFromSession: null, forkAt: null });
+  for (const word of ["C1", "C2", "C3", "C4", "C5", "C6"]) exchange(word, notes.id, word);
+  rewinds.switch(db, rewind.id, null);
+  exchange("reader", conversation("Reader").id, "READER");
+  const context = { messages: () => [], withCheckoutBranches: async <T>(rows: T[]) => rows };
+  const tools = new ThreadAgentTools(db, { threadActivity: () => "idle" } as unknown as RunService, () => {}, context as unknown as ConstructorParameters<typeof ThreadAgentTools>[3]);
+  return { tools, notes, own: runs.listForThread(db, notes.id) };
+}
+
+it("thread_read reads the newest runs the conversation still shows, past those an Undo emptied", async () => {
+  const { tools, notes } = undoneConversation();
+
+  expect((await tools.toolThreadRead("reader", notes.id))?.messages).toEqual([
+    { role: "user", text: "Remember APPLE" },
+    { role: "assistant", text: "Noted APPLE" },
+    { role: "user", text: "Remember BANANA" },
+    { role: "assistant", text: "Noted BANANA" },
+  ]);
+});
+
+it("a joining agent's handoff carries what the conversation still shows, past the runs an Undo emptied", () => {
+  const { tools, notes, own } = undoneConversation();
+
+  const brief = tools.handoffBrief(notes, own);
+
+  expect(brief).toContain("What the user asked, most recent last:\n- Remember APPLE\n- Remember BANANA");
+  expect(brief).toContain("The previous agent's last reply:\nNoted BANANA");
+});
