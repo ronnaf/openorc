@@ -81,17 +81,18 @@ export class ThreadSessions {
     const { db } = this.deps;
     if (!thread.forkedFromId || runs.lastSession(db, { threadId: thread.id }, agent, null, thread.claudeAccountId ?? undefined)) return null;
     const view = agent === "claude" ? forkViews.get(db, thread.id) : null;
-    if (view?.start && "fresh" in view.start) {
+    const start = view?.start;
+    if (start && "fresh" in start) {
       const handoff = this.deps.handoffFor(
         thread,
-        view.runIds.flatMap((runId) => runs.get(db, runId) ?? []),
+        view!.runIds.flatMap((runId) => runs.get(db, runId) ?? []),
         agent,
         true,
       );
       return handoff ? { handoff } : null;
     }
-    if (view?.start) {
-      const from = await this.onAccount(thread, runs.listForThread(db, thread.forkedFromId), { ...view.start, fork: true });
+    if (start) {
+      const from = await this.onAccount(thread, runs.listForThread(db, thread.forkedFromId), { ...start, fork: true });
       return from ? { resumeFrom: from } : null;
     }
     const until = thread.createdAt;
