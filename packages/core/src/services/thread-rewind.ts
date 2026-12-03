@@ -94,8 +94,10 @@ export class ThreadRewinds {
     return { draft: { text: parts.flatMap((part) => (part.text.trim() ? [part.text] : [])).join("\n\n"), attachments: parts.flatMap((part) => part.attachments) } };
   }
 
-  /** Undo or redo the conversation's latest rewind: the other branch shows, and the next message carries it on. */
-  /** Undo or redo to the branch asked for. Asking for the branch that already shows, as a second click does, changes nothing. */
+  /**
+   * Undo or redo the conversation's latest rewind: the branch asked for shows, and the next message carries it on.
+   * Asking for the branch that already shows, as a second click does, changes nothing.
+   */
   switch({ id, rewindId, to }: RpcParams<"threads.rewindSwitch">): Promise<null> {
     return this.alone(id, () => this.switchNow({ id, rewindId, to }));
   }
