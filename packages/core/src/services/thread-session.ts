@@ -53,7 +53,7 @@ export class ThreadSessions {
   async next(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined, account: string | null): Promise<Pick<StartRunInput, "resume" | "resumeFrom" | "handoff">> {
     await this.closeIdle(thread);
     if (account) thread = threads.update(this.deps.db, thread.id, { claudeAccountId: account });
-    const rewound = fresh ? null : rewindStart(this.deps.db, thread, agent);
+    const rewound = fresh ? null : await this.rewoundStart(thread, own, agent);
     if (rewound?.resumeFrom) return rewound;
     const moved = !rewound && agent === "claude" && !thread.orclingId ? movedSession(thread, own) : null;
     const carried = moved && !fresh ? await this.carry(thread, moved) : null;
@@ -90,7 +90,10 @@ export class ThreadSessions {
       );
       return handoff ? { handoff } : null;
     }
-    if (view?.start) return { resumeFrom: { ...view.start, fork: true } };
+    if (view?.start) {
+      const from = await this.onAccount(thread, runs.listForThread(db, thread.forkedFromId), { ...view.start, fork: true });
+      return from ? { resumeFrom: from } : null;
+    }
     const until = thread.createdAt;
     const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined, { until });
     if (parentSession) return { resumeFrom: { sessionId: parentSession, fork: true } };
@@ -101,6 +104,26 @@ export class ThreadSessions {
     );
     const carried = moved ? await this.carry(thread, moved) : null;
     return carried ? { resumeFrom: carried } : null;
+  }
+
+  /** Where a rewound branch carries on, its session carried to the conversation's account; one that can't be carried starts afresh. */
+  private async rewoundStart(thread: Thread, own: Run[], agent: AgentKind): Promise<SessionStart | null> {
+    const start = rewindStart(this.deps.db, thread, agent);
+    if (!start?.resumeFrom) return start;
+    const from = await this.onAccount(thread, own, start.resumeFrom);
+    return from ? { resume: false, resumeFrom: from } : { resume: false };
+  }
+
+  /**
+   * A session a rewind or a fork goes back to, recorded by one of `holders` on another Claude account than the
+   * conversation's now, goes along to that account first, as a fork, as the newest session does on a switch. Null when
+   * it can't be carried.
+   */
+  private async onAccount(thread: Thread, holders: Run[], from: NonNullable<StartRunInput["resumeFrom"]>): Promise<NonNullable<StartRunInput["resumeFrom"]> | null> {
+    const holder = holders.findLast((run) => run.externalSessionId === from.sessionId);
+    const recorded = holder?.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
+    if (!holder || recorded === (thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT)) return from;
+    return (await this.carry(thread, { sessionId: from.sessionId, from: recorded })) ? { ...from, fork: true } : null;
   }
 
   /** The conversation's newest Claude session, copied into its account's folder to resume there as a fork. */

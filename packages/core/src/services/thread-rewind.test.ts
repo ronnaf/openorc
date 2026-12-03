@@ -1,8 +1,8 @@
-import { ClaudeAdapter, RunHandle, type RewindCut, type RewindCutInput } from "@openorc/agents";
+import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut, type RewindCutInput } from "@openorc/agents";
 import { listEvents, rewinds, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
 import type { Project, RunSpec, Thread } from "@openorc/protocol";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -351,6 +351,30 @@ describe("rewinding a Claude conversation", () => {
 
     expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id]);
     expect(await nextMessage(fork, "From the fork", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+  });
+
+  it("carries the session a rewind goes back to into the account the conversation, or its fork, moved to", async () => {
+    const [work, personal, client] = ["Work", "Personal", "Client"].map((name) => core.claudeAccounts.add(name).id) as [string, string, string];
+    const folder = (id: string) => claudeConfigDir(undefined, core.claudeAccounts.environment(core.environment.current(), id).env);
+    const copied = (id: string) => readFile(path.join(folder(id), "projects", "-fixture", "original-session.jsonl"), "utf8");
+    const settings = { agent: "claude" as const, model: undefined, effort: undefined, attachments: undefined, mode: "act" as const, permissionMode: "trusted" as const };
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Accounts", agent: "claude", model: null, mode: "act", permissionMode: "trusted", claudeAccountId: work });
+    const run = await core.threads.continueThread(thread.id, { ...settings, prompt: "First", promptMessageId: "m1" });
+    await turn(thread, "one\n");
+    await core.runs.send(run.id, "Second", { messageId: "m2" });
+    await turn(thread, "two\n");
+    await mkdir(path.join(folder(work), "projects", "-fixture"), { recursive: true });
+    await writeFile(path.join(folder(work), "projects", "-fixture", "original-session.jsonl"), '{"type":"user"}\n');
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.continueThread(thread.id, { ...settings, prompt: "Second, again", promptMessageId: "m3", claudeAccountId: personal });
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+    expect(await copied(personal)).toBe('{"type":"user"}\n');
+
+    await core.threads.continueThread(fork.id, { ...settings, prompt: "From the fork", promptMessageId: "f1", claudeAccountId: client });
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+    expect(await copied(client)).toBe('{"type":"user"}\n');
   });
 
   it("records one rewind when the same rewind is asked for twice at once, as a double click does", async () => {
