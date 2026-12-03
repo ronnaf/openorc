@@ -211,9 +211,12 @@ export function RewindButton({ id, runId }: { id: string | undefined; runId: str
   );
 }
 
-/** A rewind that took the whole conversation back, under the empty transcript it leaves, so it can still be undone. */
+/** The newest rewind that took the whole conversation back, which shows above every turn. */
+export const topRewind = (markers: readonly Marker[] | undefined) => markers?.findLast((marker) => marker.afterRunId === null);
+
+/** A rewind that took the whole conversation back, above what is left of it, so it can still be undone. */
 export function RewindAtTop() {
-  const marker = (useContext(ConversationRewind)?.markers ?? NO_MARKERS).findLast((each) => each.afterRunId === null);
+  const marker = topRewind(useContext(ConversationRewind)?.markers);
   return marker ? <RewindMarker marker={marker} /> : null;
 }
 
@@ -243,35 +246,20 @@ export function RewindMarker({ marker }: { marker: Marker }) {
 /**
  * The rewind markers among a conversation's turns: one at the top leads them, and one after a run follows that run's
  * last loaded turn, below the turn's own end. Rewinds that land in the same place show as one line, the newest.
+ * `after` takes a turn's own `blocks`, the array in `turns`.
  */
 export function useRewindMarkers(turns: readonly { blocks: Block[] }[]) {
   const markers = useContext(ConversationRewind)?.markers ?? NO_MARKERS;
-  const anchors = markerAnchors(turns, markers);
-  const placed = useMemo(() => {
-    const byBlock = new Map<string, Marker>();
-    for (const [index, anchor] of (JSON.parse(anchors) as (string | null)[]).entries()) if (anchor) byBlock.set(anchor, markers[index]!);
-    return byBlock;
-  }, [anchors, markers]);
+  const lastTurn = new Map<string, Block[]>();
+  for (const turn of turns) for (const block of turn.blocks) if (block.runId) lastTurn.set(block.runId, turn.blocks);
+  const placed = new Map<Block[], Marker>();
+  for (const marker of markers) {
+    const turn = marker.afterRunId ? lastTurn.get(marker.afterRunId) : undefined;
+    if (turn) placed.set(turn, marker);
+  }
   const after = (blocks: Block[]) => {
-    const last = blocks.at(-1);
-    const marker = last ? placed.get(anchorOf(last)) : undefined;
+    const marker = placed.get(blocks);
     return marker ? <RewindMarker key={marker.id} marker={marker} /> : null;
   };
-  const first = markers.findLast((marker) => marker.afterRunId === null);
-  const top = first ? <RewindMarker key={first.id} marker={first} /> : null;
-  return { top, after };
+  return { top: <RewindAtTop />, after };
 }
-
-/** Each marker's anchor, the last block of the last loaded turn of its run, as text so turns that stream keep it equal. */
-function markerAnchors(turns: readonly { blocks: Block[] }[], markers: readonly Marker[]): string {
-  return JSON.stringify(
-    markers.map((marker) => {
-      const turn = marker.afterRunId ? turns.findLast((each) => each.blocks.some((block) => block.runId === marker.afterRunId)) : undefined;
-      const last = turn?.blocks.at(-1);
-      return last ? anchorOf(last) : null;
-    }),
-  );
-}
-
-/** Block ids repeat across runs (each closed run ends in "status-end"), so an anchor names the run too. */
-const anchorOf = (block: Block): string => `${block.runId ?? ""}/${block.id}`;
