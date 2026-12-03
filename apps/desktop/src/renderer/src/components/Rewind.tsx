@@ -1,5 +1,5 @@
 import type { Block } from "@openorc/client";
-import { placeOf, rewindUnavailable, type RewindPreview, type ThreadSummary } from "@openorc/protocol";
+import { placeOf, rewindUnavailable, type RewindPreview, type RpcParams, type ThreadSummary } from "@openorc/protocol";
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { Counts } from "./ChangeCard";
@@ -7,7 +7,7 @@ import type { ComposerHandle } from "./Composer";
 import { RotateCcw } from "./icons";
 import { Button, Dialog, IconButton, Select, TextButton } from "./ui";
 
-export type RewindRestore = "all" | "conversation" | "files";
+type RewindRestore = RpcParams<"threads.rewind">["restore"];
 type Marker = NonNullable<ThreadSummary["rewinds"]>[number];
 
 export const REWIND_WARNING =
