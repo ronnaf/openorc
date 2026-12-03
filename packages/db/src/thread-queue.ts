@@ -48,6 +48,14 @@ export const threadQueue = {
   list(db: Db, threadId: string): ThreadQueueEntry[] {
     return (db.stmt("SELECT * FROM thread_queue WHERE thread_id = ? AND state IN ('pending','delivering','interrupted') ORDER BY created_at, rowid").all(threadId) as unknown as QueueRow[]).map(entry);
   },
+  /** Takes every message still waiting off the queue, in order, as when a rewind puts them back in the composer. */
+  drain(db: Db, threadId: string): ThreadQueueEntry[] {
+    return db.transaction(() => {
+      const waiting = threadQueue.list(db, threadId);
+      for (const message of waiting) threadQueue.update(db, message.id, "cancelled");
+      return waiting;
+    });
+  },
   update(db: Db, id: string, state: QueueState, error: string | null = null): void {
     db.stmt("UPDATE thread_queue SET state = ?, error = ?, updated_at = ? WHERE id = ?").run(state, error, Date.now(), id);
   },

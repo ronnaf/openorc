@@ -1,6 +1,7 @@
 import type { ThreadSearchHit } from "@openorc/protocol";
 import type { Db } from "./database.js";
 import { retiredTaskIds, retiredThreadIds } from "./retired-teams.js";
+import { shownEvent } from "./rewinds.js";
 
 interface HitRow {
   thread_id: string;
@@ -26,7 +27,10 @@ function messageQuery(text: string): string {
   return words.map((w) => `"${w}"*`).join(" ");
 }
 
-/** Full-text search over what the user and the agents said, joined back to their threads. */
+/** The event a search row was indexed from: its run's message at the same moment. */
+const INDEXED_EVENT = "(SELECT d.id FROM events d WHERE d.run_id = f.run_id AND d.kind = 'message.completed' AND d.ts = f.ts ORDER BY d.seq LIMIT 1)";
+
+/** Full-text search over what the user and the agents said, joined back to their threads. What a rewind took out stays indexed but isn't found. */
 export const messages = {
   index(db: Db, m: { runId: string; messageId: string; role: "user" | "assistant"; text: string; ts: number }): void {
     if (m.text.trim().length === 0) return;
@@ -61,6 +65,7 @@ export const messages = {
          WHERE messages_fts MATCH ? ${where}
            AND t.id NOT IN (${retiredThreadIds})
            AND (k.id IS NULL OR k.id NOT IN (${retiredTaskIds}))
+           AND ${shownEvent(INDEXED_EVENT, "f.run_id")}
          ORDER BY bm25(messages_fts), f.ts DESC
          LIMIT ?`,
       )

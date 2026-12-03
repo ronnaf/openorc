@@ -1,16 +1,17 @@
 import type { ThreadMessage } from "@openorc/protocol";
 import type { Db } from "./database.js";
+import { shownEvent } from "./rewinds.js";
 
 type MessageRow = Pick<ThreadMessage, "id" | "text" | "createdAt"> & { role: "user" | "assistant" };
 
 /** SQLite's trim takes only spaces by default, and a message of blank lines says nothing either. */
 const WHITESPACE = "char(32, 9, 10, 13)";
 
-/** A run's newest message from the person or an agent, read from the run's end so its tool traffic is never scanned. */
+/** A run's newest message from the person or an agent that the conversation still shows, read from the run's end so its tool traffic is never scanned. */
 const RUN_MESSAGE = `SELECT json_extract(body, '$.messageId') AS id, json_extract(body, '$.role') AS role, substr(json_extract(body, '$.text'), 1, ?) AS text, ts AS createdAt
   FROM (SELECT e.seq, e.ts, COALESCE(a.content, e.payload) AS body
         FROM events e LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
-        WHERE e.run_id = ? AND e.kind = 'message.completed')
+        WHERE e.run_id = ? AND e.kind = 'message.completed' AND ${shownEvent("e.id", "e.run_id")})
   WHERE json_extract(body, '$.role') IN ('user', 'assistant') AND trim(json_extract(body, '$.text'), ${WHITESPACE}) <> ''
   ORDER BY seq DESC LIMIT 1`;
 
