@@ -1,4 +1,4 @@
-import { MESSAGE_NOT_IN_SESSION, type RewindCut } from "@openorc/agents";
+import { MESSAGE_NOT_IN_SESSION } from "@openorc/agents";
 import { checkpoints, listEvents, rewinds, runs as runRepo, threadQueue, type Db } from "@openorc/db";
 import { treeHash } from "@openorc/git";
 import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type Project, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
@@ -12,6 +12,9 @@ const BUSY = "Wait for Claude to finish before rewinding.";
 const FOLDER_BUSY = "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.";
 
 type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
+
+/** Where a rewind leaves the agent's session: a fork of `sessionId` that keeps it up to line `at`, or a fresh session. */
+type SessionCut = { fresh: true } | { sessionId: string; at: string };
 
 export interface ThreadRewindDependencies {
   db: Db;
@@ -77,15 +80,15 @@ export class ThreadRewinds {
     if (checkpoint) await this.restoreFiles(id, checkpoint.id);
     if (!conversation) return { draft: null };
     this.deps.flush();
-    const { cut, sessionId } = conversation;
+    const fork = "fresh" in conversation ? null : conversation;
     const queued = this.deps.db.transaction(() => {
       rewinds.rewind(this.deps.db, {
         threadId: id,
         messageId,
         eventId: message.eventId,
         originalSession: shownBranchSession(this.deps.db, thread),
-        forkFromSession: "at" in cut ? sessionId : null,
-        forkAt: "at" in cut ? cut.at : null,
+        forkFromSession: fork?.sessionId ?? null,
+        forkAt: fork?.at ?? null,
       });
       return threadQueue.drain(this.deps.db, id);
     });
@@ -158,15 +161,16 @@ export class ThreadRewinds {
    * Where the agent's session is cut, read from the session of the run that holds the message. The conversation's first
    * message, or a run without a session, starts over: there is nothing before it to keep, compacted or not.
    */
-  private async cut(thread: Thread, message: ShownMessage, messageId: string): Promise<{ cut: RewindCut; sessionId: string | null }> {
-    if (startsAfresh(this.deps.db, thread) === messageId) return { cut: { fresh: true }, sessionId: null };
+  private async cut(thread: Thread, message: ShownMessage, messageId: string): Promise<SessionCut> {
+    if (startsAfresh(this.deps.db, thread) === messageId) return { fresh: true };
     const run = runRepo.get(this.deps.db, message.runId);
     const sessionId = run?.externalSessionId ?? null;
-    if (!run || !sessionId) return { cut: { fresh: true }, sessionId: null };
+    if (!run || !sessionId) return { fresh: true };
     const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
     const cut = folder && isHarnessId(run.agent) ? this.deps.runs.rewindCut(run.agent, { folder, sessionId, messageId, text: message.text }) : undefined;
     if (!cut) throw new Error(rewindUnavailable(run.agent) ?? MESSAGE_NOT_IN_SESSION);
-    return { cut: await cut, sessionId };
+    const point = await cut;
+    return "at" in point ? { sessionId, at: point.at } : point;
   }
 
   /** Commands the agent left running stop, and its idle process closes, so the next message starts a run of its own. */
