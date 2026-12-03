@@ -1,6 +1,6 @@
 import type { Block } from "@openorc/client";
 import { placeOf, rewindUnavailable, type RewindPreview, type ThreadSummary } from "@openorc/protocol";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { Counts } from "./ChangeCard";
 import type { ComposerHandle } from "./Composer";
@@ -56,11 +56,6 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
   const idle = thread?.activity === "idle";
   const own = useMemo(() => new Set((runs.data ?? []).filter((run) => run.threadId === thread?.id).map((run) => run.id)), [runs.data, thread?.id]);
   const compacted = useMemo(() => new Set(blocked.data?.messageIds ?? []), [blocked.data]);
-  // A turn can compact the conversation, so what Claude can go back to is read again each time it finishes.
-  const refetchBlocked = blocked.refetch;
-  useEffect(() => {
-    if (enabled && idle) void refetchBlocked();
-  }, [enabled, idle, refetchBlocked]);
   const scope = useMemo((): RewindScope | null => {
     if (!enabled || !thread) return null;
     return {

@@ -4,7 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { queryClient } from "../lib/client";
+import { invalidateTags, queryClient } from "../lib/client";
 import { core } from "../lib/rpc";
 import type { ComposerHandle } from "./Composer";
 import { REWIND_CONFIRM, REWIND_WARNING, RewindDialog, RewindProvider, useRewindMarkers } from "./Rewind";
@@ -20,15 +20,17 @@ const preview: RewindPreview = {
 };
 const claude = { ...localReviewThread, agent: "claude", activity: "idle", liveRunId: null } as ThreadSummary;
 let calls: { method: string; params: unknown }[];
+let compacted: string[];
 
 beforeEach(() => {
   calls = [];
+  compacted = ["m1"];
   vi.spyOn(core, "call").mockImplementation((async (method: string, params: unknown) => {
     calls.push({ method, params });
     if (method === "runs.listForThread") return [{ id: "own-run", threadId: claude.id }];
     if (method === "threads.rewindPreview") return preview;
     if (method === "threads.rewind") return { draft: { text: "Second\n\nQueued", attachments: ["/tmp/a.png"] } };
-    if (method === "threads.rewindBlocked") return { messageIds: ["m1"] };
+    if (method === "threads.rewindBlocked") return { messageIds: compacted };
     return null;
   }) as never);
 });
@@ -83,7 +85,7 @@ it("offers rewind on the conversation's own messages in a Claude thread, and put
   expect(asked("threads.rewind")).toEqual([{ id: claude.id, messageId: "m2", restore: "all" }]);
 });
 
-it("turns Rewind off while Claude works, and for a message Claude compacted past, saying why", async () => {
+it("turns Rewind off while Claude works, and for a message Claude compacted past, saying why, read again when a turn ends", async () => {
   const running = { ...claude, activity: "running", liveRunId: "own-run" } as ThreadSummary;
   const view = show(running, <UserMessage id="m2" runId="own-run" text="Second" />);
   const busy = await screen.findByRole<HTMLButtonElement>("button", { name: "Rewind" });
@@ -100,6 +102,11 @@ it("turns Rewind off while Claude works, and for a message Claude compacted past
   );
   await waitFor(() => expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "Rewind" }).map((button) => button.disabled)).toEqual([true, false]));
   expect(screen.getAllByRole("button", { name: "Rewind" })[0]!.parentElement?.getAttribute("data-tip")).toBe("Claude compacted the conversation after this message, so it can't go back to it.");
+
+  // The core names the thread's runs when a turn ends, and a turn can compact the conversation.
+  compacted = ["m1", "m2"];
+  invalidateTags([`runs:thread:${claude.id}`], { immediate: true });
+  await waitFor(() => expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "Rewind" }).map((button) => button.disabled)).toEqual([true, true]));
 });
 
 it("shows no rewind in threads on other agents or in cloud threads", async () => {
