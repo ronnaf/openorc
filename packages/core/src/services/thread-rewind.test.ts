@@ -180,6 +180,10 @@ describe("rewinding a Claude conversation", () => {
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Claude's session for this conversation is gone");
     expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
 
+    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new Error("Workspace /repo is in use by starting thread t2. Finish or stop that operation before restoring thread t1."));
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow(
+      "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.",
+    );
     vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new Error("Git no longer has this checkpoint's files."));
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Git no longer has this checkpoint's files.");
 
@@ -250,6 +254,31 @@ describe("rewinding a Claude conversation", () => {
     expect((await nextMessage(thread, "Begin again", "m3")).resumeSessionId).toBeUndefined();
   });
 
+  it("forks a rewound conversation from the branch it shows, before and after an undo", async () => {
+    const { thread } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const cut = core.threads.fork(thread.id);
+    expect(await nextMessage(cut, "From the cut", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+
+    await nextMessage(thread, "On the rewound branch", "m3");
+    await turn(thread, "three\n", "fork-session");
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" });
+    const undone = core.threads.fork(thread.id);
+    const spec = await nextMessage(undone, "From the original", "f2");
+    expect(spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("records one rewind when the same rewind is asked for twice at once, as a double click does", async () => {
+    const { thread } = await conversation();
+    const both = await Promise.allSettled([
+      core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" }),
+      core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" }),
+    ]);
+    expect(both.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(rewinds.list(core.db, thread.id)).toHaveLength(1);
+  });
+
   it("refuses conversations on other agents", async () => {
     const thread = threads.insert(core.db, { projectId: project.id, title: "Codex", agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
     await expect(core.threads.rewinds.preview({ id: thread.id, messageId: "m1" })).rejects.toThrow("Codex conversations can't be rewound yet.");
@@ -264,7 +293,9 @@ describe("undo and redo", () => {
     await turn(thread, "hi\n", "fork-session");
     const rewind = rewinds.latest(core.db, thread.id)!;
 
-    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id });
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    // A second click on the same Undo asks for the branch that already shows, and changes nothing.
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
     expect(said(run.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
     expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toEqual([run.id]);
     expect(core.threads.get(thread.id)?.rewinds).toMatchObject([{ branch: "original", undoable: true }]);
@@ -273,7 +304,7 @@ describe("undo and redo", () => {
     expect(live().spec.forkSession).toBeUndefined();
     await turn(thread, "carried\n");
 
-    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id });
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
     expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
     expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toEqual([run.id, rewound.runId]);
     expect(await nextMessage(thread, "Back here", "m5")).toMatchObject({ resumeSessionId: "fork-session" });
@@ -286,7 +317,7 @@ describe("undo and redo", () => {
     const older = rewinds.latest(core.db, thread.id)!;
     await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" });
 
-    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: older.id })).rejects.toThrow("Only the latest rewind can be undone or redone.");
+    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: older.id, to: "original" })).rejects.toThrow("Only the latest rewind can be undone or redone.");
     expect(core.threads.get(thread.id)?.rewinds?.map((marker) => marker.undoable)).toEqual([false, true]);
   });
 });

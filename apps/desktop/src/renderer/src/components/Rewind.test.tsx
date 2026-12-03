@@ -147,7 +147,7 @@ it("marks where the conversation was rewound, offers Undo or Redo on the latest 
   const notes = screen.getAllByRole("note");
   expect(notes.map((note) => note.textContent)).toEqual(["Rewound here", "Rewound here · Undo rewind"]);
   fireEvent.click(screen.getByRole("button", { name: "Undo rewind" }));
-  await waitFor(() => expect(asked("threads.rewindSwitch")).toEqual([{ id: claude.id, rewindId: "latest" }]));
+  await waitFor(() => expect(asked("threads.rewindSwitch")).toEqual([{ id: claude.id, rewindId: "latest", to: "original" }]));
 
   view.rerender(
     <QueryClientProvider client={queryClient}>

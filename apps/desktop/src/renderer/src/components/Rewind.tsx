@@ -37,7 +37,7 @@ interface RewindScope {
   rewind(messageId: string): void;
   markers: readonly Marker[];
   idle: boolean;
-  switchBranch(rewindId: string): void;
+  switchBranch(rewindId: string, to: Marker["branch"]): void;
 }
 
 const ConversationRewind = createContext<RewindScope | null>(null);
@@ -72,7 +72,7 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
       rewind: setTarget,
       markers: thread.rewinds ?? NO_MARKERS,
       idle,
-      switchBranch: (rewindId) => switchBranch({ id: thread.id, rewindId }),
+      switchBranch: (rewindId, to) => switchBranch({ id: thread.id, rewindId, to }),
     };
   }, [enabled, thread, own, idle, compacted, switchBranch]);
   const close = () => setTarget(null);
@@ -204,6 +204,12 @@ export function RewindButton({ id, runId }: { id: string | undefined; runId: str
   );
 }
 
+/** A rewind that took the whole conversation back, under the empty transcript it leaves, so it can still be undone. */
+export function RewindAtTop() {
+  const marker = (useContext(ConversationRewind)?.markers ?? NO_MARKERS).findLast((each) => each.afterRunId === null);
+  return marker ? <RewindMarker marker={marker} /> : null;
+}
+
 /** Where the conversation was rewound. Only the latest rewind can switch back, and only while Claude is idle. */
 export function RewindMarker({ marker }: { marker: Marker }) {
   const scope = useContext(ConversationRewind);
@@ -216,7 +222,7 @@ export function RewindMarker({ marker }: { marker: Marker }) {
           <>
             {" · "}
             <span data-tip={idle ? SWITCH_TIPS[marker.branch] : SWITCH_BUSY}>
-              <TextButton underline disabled={!idle} onClick={() => scope.switchBranch(marker.id)}>
+              <TextButton underline disabled={!idle} onClick={() => scope.switchBranch(marker.id, marker.branch === "rewound" ? "original" : "rewound")}>
                 {marker.branch === "rewound" ? "Undo rewind" : "Redo rewind"}
               </TextButton>
             </span>

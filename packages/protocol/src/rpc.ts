@@ -241,7 +241,7 @@ export const rpcParams = {
   /** Takes the conversation, its files, or both back to before one of the user's messages. The message comes back as a draft. */
   "threads.rewind": z.object({ id: z.string(), messageId: z.string(), restore: z.enum(["all", "conversation", "files"]) }),
   /** Undo or redo the conversation's latest rewind. Files stay as they are. */
-  "threads.rewindSwitch": z.object({ id: z.string(), rewindId: z.string() }),
+  "threads.rewindSwitch": z.object({ id: z.string(), rewindId: z.string(), to: z.enum(["rewound", "original"]) }),
   /** Sessions the CLIs keep for this project that are not threads yet. */
   "threads.importable": z.object({ projectId: z.string() }),
   "threads.import": z.object({ projectId: z.string(), sessions: z.array(z.object({ agent: AgentKind, path: z.string() })).min(1) }),

@@ -58,7 +58,7 @@ import { useTurnFooters } from "../lib/turn-footers";
 import { AnswersBlocked, AsksDocked } from "./ask-answer";
 import { useHostedComposer } from "./HostedSendNotice";
 import { HostedConversationBoundary } from "./HostedConversationBoundary";
-import { RewindProvider } from "./Rewind";
+import { RewindAtTop, RewindProvider } from "./Rewind";
 import { Composer, type ComposerHandle, type SlashCommand } from "./Composer";
 import { QuotableMessages } from "./QuotableMessages";
 import { ComposerChoice } from "./ComposerChoice";
@@ -337,7 +337,13 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
         </TranscriptContext>
       );
     if (runsQuery.isLoading) return null;
-    return orclings.empty ?? <Empty title={conversationEmptyTitle({ count: runs.length, firstTaskRun })}>{runs.length === 0 ? emptyHint : ""}</Empty>;
+    return (
+      orclings.empty ?? (
+        <Empty title={conversationEmptyTitle({ count: runs.length, firstTaskRun })} action={thread?.rewinds?.some((rewind) => rewind.afterRunId === null) ? <RewindAtTop /> : undefined}>
+          {runs.length === 0 ? emptyHint : ""}
+        </Empty>
+      )
+    );
   }
   return (
     <div className="conversation-pane h-full min-w-0 flex flex-col min-h-0">

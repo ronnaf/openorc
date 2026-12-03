@@ -72,13 +72,15 @@ export class ThreadSessions {
   }
 
   /**
-   * A fork's first run continues its parent's session as a new one; the parent keeps its own history. A fork on another
-   * Claude account than its parent's, as its project's default once the project stopped using the parent's, takes a
-   * copy of the parent's newest session along.
+   * A fork's first run continues its parent's session as a new one; the parent keeps its own history. A rewound parent
+   * is forked from the branch it shows, not its newest session. A fork on another Claude account than its parent's, as
+   * its project's default once the project stopped using the parent's, takes a copy of the parent's newest session along.
    */
-  private async forkSource(thread: Thread, agent: AgentKind): Promise<{ resumeFrom: { sessionId: string; fork: boolean } } | null> {
+  private async forkSource(thread: Thread, agent: AgentKind): Promise<Pick<StartRunInput, "resumeFrom"> | null> {
     const { db } = this.deps;
     if (!thread.forkedFromId || runs.lastSession(db, { threadId: thread.id }, agent, null, thread.claudeAccountId ?? undefined)) return null;
+    const parent = agent === "claude" ? threads.get(db, thread.forkedFromId) : null;
+    if (parent && rewinds.latest(db, parent.id)) return shownBranchFork(db, parent);
     const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined);
     if (parentSession) return { resumeFrom: { sessionId: parentSession, fork: true } };
     if (agent !== "claude") return null;
@@ -114,6 +116,14 @@ export function shownBranchSession(db: Db, thread: Thread): string | null {
 }
 
 type SessionStart = Pick<StartRunInput, "resume" | "resumeFrom">;
+
+/** How a fork carries on the branch a rewound conversation shows: a fork of its session, or of where its cut starts. */
+function shownBranchFork(db: Db, thread: Thread): Pick<StartRunInput, "resumeFrom"> | null {
+  const session = shownBranchSession(db, thread);
+  if (session) return { resumeFrom: { sessionId: session, fork: true } };
+  const start = rewindStart(db, thread)?.resumeFrom;
+  return start ? { resumeFrom: { ...start, fork: true } } : null;
+}
 
 /** After a rewind, undo or redo, the shown branch's first run picks up the session the rewind keeps for it. */
 function rewindStart(db: Db, thread: Thread): SessionStart | null {

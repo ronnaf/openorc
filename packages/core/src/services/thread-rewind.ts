@@ -10,6 +10,7 @@ import { executionProject } from "./workspace-home.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
 const BUSY = "Wait for Claude to finish before rewinding.";
+const FOLDER_BUSY = "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.";
 
 type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
 
@@ -31,6 +32,9 @@ interface ThreadRewindDependencies {
  * how they were, and the message returns as a draft. A rewind can be undone and redone; files never change then.
  */
 export class ThreadRewinds {
+  /** Conversations a rewind, undo or redo is changing now: a second one waits for nothing and is refused. */
+  private readonly changing = new Set<string>();
+
   constructor(private readonly deps: ThreadRewindDependencies) {}
 
   async preview({ id, messageId }: RpcParams<"threads.rewindPreview">): Promise<RewindPreview> {
@@ -56,7 +60,11 @@ export class ThreadRewinds {
    * All or nothing: the conversation's cut is found before anything changes, and the files go back before the
    * conversation does, so a failure in either leaves both as they were. Commands the agent left running stop first.
    */
-  async rewind({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
+  rewind(params: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
+    return this.alone(params.id, () => this.rewindNow(params));
+  }
+
+  private async rewindNow({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
     const thread = this.rewindable(id);
     this.assertIdle(id);
     this.deps.runs.ledger.flush();
@@ -65,7 +73,7 @@ export class ThreadRewinds {
     const checkpoint = restore === "conversation" ? null : checkpointBefore(this.deps.db, id, message, messageId);
     if (restore !== "conversation" && !checkpoint) throw new Error(NO_CHECKPOINT);
     await this.stopAgent(id);
-    if (checkpoint) await this.deps.restore(id, checkpoint.id);
+    if (checkpoint) await this.restoreFiles(id, checkpoint.id);
     if (!conversation) return { draft: null };
     this.deps.runs.ledger.flush();
     const { cut, sessionId } = conversation;
@@ -86,15 +94,43 @@ export class ThreadRewinds {
   }
 
   /** Undo or redo the conversation's latest rewind: the other branch shows, and the next message carries it on. */
-  async switch({ id, rewindId }: RpcParams<"threads.rewindSwitch">): Promise<null> {
+  /** Undo or redo to the branch asked for. Asking for the branch that already shows, as a second click does, changes nothing. */
+  switch({ id, rewindId, to }: RpcParams<"threads.rewindSwitch">): Promise<null> {
+    return this.alone(id, () => this.switchNow({ id, rewindId, to }));
+  }
+
+  private async switchNow({ id, rewindId, to }: RpcParams<"threads.rewindSwitch">): Promise<null> {
     const thread = this.rewindable(id);
-    if (rewinds.latest(this.deps.db, id)?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
+    const latest = rewinds.latest(this.deps.db, id);
+    if (latest?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
+    if (latest.branch === to) return null;
     this.assertIdle(id);
     await this.stopAgent(id);
     this.deps.runs.ledger.flush();
     rewinds.switch(this.deps.db, rewindId, shownBranchSession(this.deps.db, thread));
     this.changed(id);
     return null;
+  }
+
+  /** One rewind, undo or redo at a time per conversation, so a double click can't record the same rewind twice. */
+  private async alone<T>(id: string, work: () => Promise<T>): Promise<T> {
+    if (this.changing.has(id)) throw new Error("This conversation is already being rewound.");
+    this.changing.add(id);
+    try {
+      return await work();
+    } finally {
+      this.changing.delete(id);
+    }
+  }
+
+  /** The files go back through the checkpoint restore; another conversation holding the folder is said in the rewind's words. */
+  private async restoreFiles(id: string, checkpointId: string): Promise<void> {
+    try {
+      await this.deps.restore(id, checkpointId);
+    } catch (error) {
+      if (error instanceof Error && /^Workspace .* is in use by /.test(error.message)) throw new Error(FOLDER_BUSY, { cause: error });
+      throw error;
+    }
   }
 
   /** Only a local Claude conversation can rewind. */
