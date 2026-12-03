@@ -1,6 +1,6 @@
 import type { Block } from "@openorc/client";
 import { placeOf, rewindUnavailable, type RewindPreview, type ThreadSummary } from "@openorc/protocol";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { Counts } from "./ChangeCard";
 import type { ComposerHandle } from "./Composer";
@@ -107,6 +107,8 @@ function RewindDialogLoader({
 }) {
   const preview = useRpc("threads.rewindPreview", { id: threadId, messageId }, { staleTime: 0 });
   const rewind = useRpcMutation("threads.rewind");
+  // A second click before the first answers would replace the first's callbacks and lose its draft.
+  const sending = useRef(false);
   return (
     <RewindDialog
       preview={preview.data ?? null}
@@ -114,7 +116,11 @@ function RewindDialogLoader({
       pending={rewind.isPending}
       error={rewind.error?.message ?? null}
       onCancel={onCancel}
-      onRewind={(restore) => rewind.mutate({ id: threadId, messageId, restore }, { onSuccess: (result) => onDone(result.draft) })}
+      onRewind={(restore) => {
+        if (sending.current) return;
+        sending.current = true;
+        rewind.mutate({ id: threadId, messageId, restore }, { onSuccess: (result) => onDone(result.draft), onSettled: () => (sending.current = false) });
+      }}
     />
   );
 }

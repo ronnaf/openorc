@@ -181,3 +181,18 @@ it("shows one line, the newest, where several rewinds landed in the same place",
   show({ ...claude, rewinds }, <Markers turns={turns} />);
   expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual(["Rewound here · Undo rewind"]);
 });
+
+it("sends one rewind for a double click, and still puts the message back in the composer", async () => {
+  const append = vi.fn();
+  const composer = { current: { append, tag: vi.fn(), note: vi.fn(), quote: vi.fn() } };
+  show(claude, <UserMessage id="m2" runId="own-run" text="Second" />, composer);
+  fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
+  const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
+  await within(dialog).findByText("src/notes.ts");
+  const rewind = within(dialog).getByRole("button", { name: "Rewind" });
+  fireEvent.click(rewind);
+  fireEvent.click(rewind);
+
+  await waitFor(() => expect(append).toHaveBeenCalledWith("Second\n\nQueued", ["/tmp/a.png"]));
+  expect(asked("threads.rewind")).toHaveLength(1);
+});

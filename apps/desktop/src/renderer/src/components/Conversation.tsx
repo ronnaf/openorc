@@ -337,11 +337,15 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
         </TranscriptContext>
       );
     if (runsQuery.isLoading) return null;
+    const rewoundToStart = thread?.rewinds?.some((rewind) => rewind.afterRunId === null);
     return (
       orclings.empty ?? (
-        <Empty title={conversationEmptyTitle({ count: runs.length, firstTaskRun })} action={thread?.rewinds?.some((rewind) => rewind.afterRunId === null) ? <RewindAtTop /> : undefined}>
-          {runs.length === 0 ? emptyHint : ""}
-        </Empty>
+        // A conversation rewound to its first message shows nothing else, and keeps its Undo here.
+        <RewindProvider thread={rewoundToStart ? thread : null} composer={composer}>
+          <Empty title={conversationEmptyTitle({ count: runs.length, firstTaskRun })} action={rewoundToStart ? <RewindAtTop /> : undefined}>
+            {runs.length === 0 ? emptyHint : ""}
+          </Empty>
+        </RewindProvider>
       )
     );
   }
