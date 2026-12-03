@@ -117,6 +117,16 @@ describe("a rewind", () => {
     expect(rewinds.markerRun(db, rewindTo("APPLE").id)).toBeNull();
   });
 
+  it("marks a later rewind after what still shows, past the runs an earlier rewind took out", () => {
+    const { db, run, rewindTo } = conversation();
+    run("first", exchange("first", 10, "APPLE"));
+    run("second", exchange("second", 20, "BANANA"));
+    rewindTo("BANANA");
+    run("third", exchange("third", 40, "DATE"));
+
+    expect(rewinds.markerRun(db, rewindTo("DATE").id)).toBe("first");
+  });
+
   it("lets only the conversation's latest rewind be undone, and older ones keep hiding what they hid", () => {
     const { db, threadId, run, page, rewindTo } = conversation();
     run("first", [...exchange("first", 10, "APPLE"), ...exchange("first", 20, "BANANA")]);

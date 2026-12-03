@@ -142,19 +142,33 @@ export const rewinds = {
   /**
    * The run whose shown events come last before the first one the rewind leaves out, where its marker goes; null at the
    * top. A branch undone before anything was said on it leaves nothing out, so its marker follows what it had set aside.
+   * Every summary asks, so it steps back over the conversation's hidden ranges instead of testing each event, and reads
+   * each run from its end: a run's events are numbered in the order they were written.
    */
   markerRun(db: Db, rewindId: string): string | null {
-    const row = db
+    const ranges = db
       .stmt(
-        `SELECT e.run_id AS runId FROM thread_rewinds rw JOIN runs r ON r.thread_id = rw.thread_id JOIN events e ON e.run_id = r.id
-         WHERE rw.id = ? AND e.id < COALESCE(
-             (SELECT MIN(rr.from_event_id) FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id AND rr.branch <> rw.branch),
-             (SELECT MAX(rr.to_event_id) + 1 FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id))
-           AND ${shownEvent("e.id", "e.run_id")}
-         ORDER BY e.id DESC LIMIT 1`,
+        `SELECT rw.id AS rewindId, rw.thread_id AS threadId, rr.from_event_id AS fromId, rr.to_event_id AS toId, rr.branch <> rw.branch AS hidden
+         FROM thread_rewinds rw JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id
+         WHERE rw.thread_id = (SELECT thread_id FROM thread_rewinds WHERE id = ?)`,
       )
-      .get(rewindId) as { runId: string } | undefined;
-    return row?.runId ?? null;
+      .all(rewindId) as { rewindId: string; threadId: string; fromId: number; toId: number; hidden: number }[];
+    const own = ranges.filter((range) => range.rewindId === rewindId);
+    if (!own.length) return null;
+    const left = own.filter((range) => range.hidden);
+    let before = left.length ? Math.min(...left.map((range) => range.fromId)) : Math.max(...own.map((range) => range.toId)) + 1;
+    const lastBefore = db.stmt(
+      `SELECT r.id AS runId, (SELECT e.id FROM events e WHERE e.run_id = r.id AND e.id < ? ORDER BY e.seq DESC LIMIT 1) AS id
+       FROM runs r WHERE r.thread_id = ? AND (SELECT e.id FROM events e WHERE e.run_id = r.id ORDER BY e.seq LIMIT 1) < ?
+       ORDER BY id DESC LIMIT 1`,
+    );
+    for (;;) {
+      const last = lastBefore.get(before, own[0]!.threadId, before) as { runId: string; id: number } | undefined;
+      if (!last) return null;
+      const hiding = ranges.find((range) => range.hidden && last.id >= range.fromId && last.id <= range.toId);
+      if (!hiding) return last.runId;
+      before = hiding.fromId;
+    }
   },
 
   /** Runs of the conversation whose every event a rewind left out, so they show nothing at all. */
