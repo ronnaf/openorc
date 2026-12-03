@@ -1,0 +1,501 @@
+import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut } from "@openorc/agents";
+import { listEvents, rewinds, threadQueue, threads } from "@openorc/db";
+import { commitAll, git } from "@openorc/git";
+import type { Project, RunSpec, Thread } from "@openorc/protocol";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { OpenOrc } from "../openorc.js";
+import { WorkspaceInUseError } from "./workspace-writers.js";
+
+let root: string;
+let dataDir: string;
+let core: OpenOrc;
+let project: Project;
+/** What each Claude process was started with, and its handle, newest last. */
+let started: { spec: RunSpec; handle: RunHandle }[];
+let cutPoint: MockInstance<ClaudeAdapter["cutPoint"]>;
+
+beforeAll(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "openorc-rewind-repo-"));
+  dataDir = await mkdtemp(path.join(os.tmpdir(), "openorc-rewind-data-"));
+  await git(root, ["init", "-q", "-b", "main"]);
+  await git(root, ["config", "user.email", "test@example.com"]);
+  await git(root, ["config", "user.name", "Test"]);
+  await writeFile(path.join(root, "notes.txt"), "start\n");
+  await commitAll(root, "init");
+  core = await OpenOrc.create({ dataDir, ephemeral: true, transport: { push: () => {} } });
+  project = await core.projects.import(root);
+});
+
+afterAll(async () => {
+  await core.close();
+  await rm(root, { recursive: true, force: true });
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  started = [];
+  vi.spyOn(ClaudeAdapter.prototype, "start").mockImplementation((spec) => {
+    let finish!: (code: number) => void;
+    const done = new Promise<number>((resolve) => {
+      finish = resolve;
+    });
+    const handle: RunHandle = new RunHandle(spec.runId, {
+      send: async () => {},
+      stopCommand: async () => {},
+      interrupt() {},
+      close() {
+        handle.emit("exit", 0);
+        finish(0);
+      },
+      done,
+    });
+    started.push({ spec, handle });
+    return handle;
+  });
+  cutPoint = vi.spyOn(ClaudeAdapter.prototype, "cutPoint").mockImplementation(async (): Promise<RewindCut> => ({ at: "reply-to-first" }));
+});
+
+afterEach(async () => {
+  for (const thread of threads.list(core.db, { projectId: project.id, filter: "all" })) {
+    const live = core.runs.liveRunForThread(thread.id);
+    if (live) await core.runs.closeAndWait(live.id);
+  }
+  vi.restoreAllMocks();
+});
+
+const notes = () => readFile(path.join(root, "notes.txt"), "utf8");
+const live = () => started.at(-1)!;
+
+/** The agent's turn: it writes the notes as it goes, then the turn ends and its checkpoint is saved. */
+async function turn(thread: Thread, writes: string, session = "original-session") {
+  const { spec, handle } = live();
+  handle.emit("event", { type: "session.started", runId: spec.runId, ts: Date.now(), agent: "claude", externalSessionId: session, model: "fixture" });
+  await writeFile(path.join(root, "notes.txt"), writes);
+  handle.emit("event", { type: "message.completed", runId: spec.runId, ts: Date.now(), messageId: `reply-${writes}`, role: "assistant", text: `Wrote ${writes}` });
+  handle.emit("event", { type: "turn.completed", runId: spec.runId, ts: Date.now(), turnId: writes, status: "success", durationMs: 1 });
+  await vi.waitFor(() => expect(core.runs.threadActivity(thread.id)).toBe("idle"), { timeout: 10_000 });
+}
+
+/** A Claude conversation of two exchanges, each writing the notes. */
+async function conversation() {
+  const thread = threads.insert(core.db, { projectId: project.id, title: "Notes", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+  const run = await core.threads.continueThread(thread.id, {
+    agent: "claude",
+    model: undefined,
+    effort: undefined,
+    attachments: undefined,
+    mode: "act",
+    permissionMode: "trusted",
+    prompt: "First",
+    promptMessageId: "m1",
+  });
+  await turn(thread, "one\n");
+  await core.runs.send(run.id, "Second", { messageId: "m2" });
+  await turn(thread, "two\n");
+  return { thread, run };
+}
+
+/** Starts the next run of the conversation, as the composer's next message does. */
+async function nextMessage(thread: Thread, prompt: string, messageId: string) {
+  await core.threads.continueThread(thread.id, {
+    agent: "claude",
+    model: undefined,
+    effort: undefined,
+    attachments: undefined,
+    mode: "act",
+    permissionMode: "trusted",
+    prompt,
+    promptMessageId: messageId,
+  });
+  return live().spec;
+}
+
+/** A message still queued when the rewind starts, as one that has not gone out yet. */
+const waiting = (threadId: string, text: string, attachments: string[] = []) => threadQueue.enqueue(core.db, { threadId, text, attachments, requestKey: text });
+
+const said = (runId: string) => {
+  core.ledger.flush();
+  return listEvents(core.db, runId, { kinds: ["message.completed"] }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
+};
+
+describe("rewinding a Claude conversation", () => {
+  it("puts the files back, cuts the conversation, and returns the message and the queue as one draft", async () => {
+    const { thread, run } = await conversation();
+    waiting(thread.id, "Also this", ["/tmp/a.png"]);
+    waiting(thread.id, "And that");
+
+    const preview = await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" });
+    expect(preview).toMatchObject({ message: { text: "Second", attachments: [] }, filesBlocked: null, files: [{ path: "notes.txt", added: 1, removed: 1 }], commands: [] });
+    const result = await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" });
+
+    expect(result).toEqual({ draft: { text: "Second\n\nAlso this\n\nAnd that", attachments: ["/tmp/a.png"] } });
+    expect(await notes()).toBe("one\n");
+    expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
+    expect(threadQueue.list(core.db, thread.id)).toEqual([]);
+    expect(core.runs.liveRunForThread(thread.id)).toBeNull();
+    expect(cutPoint).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "original-session", messageId: "m2", text: "Second" }));
+    expect(core.threads.get(thread.id)?.rewinds).toEqual([{ id: expect.any(String), afterRunId: run.id, branch: "rewound", undoable: true }]);
+
+    expect(await nextMessage(thread, "Second, again", "m3")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+  });
+
+  it("starts a fresh session for the first message, and its files go back to the starting files", async () => {
+    await writeFile(path.join(root, "notes.txt"), "start\n");
+    const { thread } = await conversation();
+    cutPoint.mockResolvedValueOnce({ fresh: true });
+
+    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "all" })).toEqual({ draft: { text: "First", attachments: [] } });
+    expect(await notes()).toBe("start\n");
+    expect(core.threads.conversationRuns(thread.id)).toEqual([]);
+
+    const spec = await nextMessage(thread, "Begin again", "m3");
+    expect(spec.resumeSessionId).toBeUndefined();
+    expect(spec.forkSession).toBeUndefined();
+    expect(spec.systemPromptAppendix).not.toContain("Handoff");
+  });
+
+  it("goes back to Claude's reply for the user's first message in a conversation another agent started", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Started", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    const run = await core.threads.continueThread(thread.id, {
+      agent: "claude",
+      model: undefined,
+      effort: undefined,
+      attachments: undefined,
+      mode: "act",
+      permissionMode: "trusted",
+      prompt: "Kickoff from the agent that started this",
+      promptRole: "system",
+      promptMessageId: "k1",
+    });
+    await turn(thread, "kicked off\n");
+    await core.runs.send(run.id, "First from the user", { messageId: "m1" });
+    await turn(thread, "one\n");
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" });
+
+    expect(cutPoint).toHaveBeenCalledWith(expect.objectContaining({ messageId: "m1" }));
+    expect(await nextMessage(thread, "Again", "m2")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+  });
+
+  it("hands what still shows to a fresh session when Claude's session has nothing above the message", async () => {
+    const { thread } = await conversation();
+    cutPoint.mockResolvedValueOnce({ fresh: true });
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const fork = core.threads.fork(thread.id);
+
+    const spec = await nextMessage(thread, "Second, again", "m3");
+    expect(spec.resumeSessionId).toBeUndefined();
+    expect(spec.systemPromptAppendix).toContain("- First");
+    expect(spec.systemPromptAppendix).not.toContain("Second");
+    const forked = await nextMessage(fork, "From the fork", "f1");
+    expect(forked.resumeSessionId).toBeUndefined();
+    expect(forked.systemPromptAppendix).toContain("- First");
+  });
+
+  it("leaves the files alone for the conversation only, and the conversation and queue alone for the files only", async () => {
+    const { thread, run } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    expect(await notes()).toBe("two\n");
+    expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
+
+    const other = await conversation();
+    waiting(other.thread.id, "Waiting");
+    cutPoint.mockClear();
+    expect(await core.threads.rewinds.rewind({ id: other.thread.id, messageId: "m2", restore: "files" })).toEqual({ draft: null });
+    expect(await notes()).toBe("one\n");
+    expect(said(other.run.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
+    expect(cutPoint).not.toHaveBeenCalled();
+    expect(rewinds.list(core.db, other.thread.id)).toEqual([]);
+    expect(threadQueue.list(core.db, other.thread.id).map((message) => message.text)).toEqual(["Waiting"]);
+  });
+
+  it("changes nothing when Claude's session can't be cut or the files can't go back", async () => {
+    const { thread, run } = await conversation();
+    waiting(thread.id, "Waiting");
+    cutPoint.mockRejectedValueOnce(new Error("Claude's session for this conversation is gone, so it can't go back to this message."));
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Claude's session for this conversation is gone");
+    expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
+
+    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new WorkspaceInUseError("Workspace /repo is in use by starting thread t2. Finish or stop that operation before restoring thread t1."));
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow(
+      "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.",
+    );
+    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new Error("Git no longer has this checkpoint's files."));
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Git no longer has this checkpoint's files.");
+
+    expect(await notes()).toBe("two\n");
+    expect(said(run.id)).toHaveLength(4);
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+    expect(threadQueue.list(core.db, thread.id).map((message) => message.text)).toEqual(["Waiting"]);
+  });
+
+  it("greys out the files for a message sent while a turn was running", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Steered", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    const run = await core.threads.continueThread(thread.id, {
+      agent: "claude",
+      model: undefined,
+      effort: undefined,
+      attachments: undefined,
+      mode: "act",
+      permissionMode: "trusted",
+      prompt: "Slow work",
+      promptMessageId: "m1",
+    });
+    await core.runs.send(run.id, "Also this", { messageId: "m2" });
+    await turn(thread, "steered\n");
+
+    expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({
+      checkpointId: null,
+      files: [],
+      filesBlocked: "There's no checkpoint from just before this message.",
+    });
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("There's no checkpoint from just before this message.");
+  });
+
+  it("greys out the files for a message that arrived after the agent had started its turn", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Steered late", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    const run = await core.threads.continueThread(thread.id, {
+      agent: "claude",
+      model: undefined,
+      effort: undefined,
+      attachments: undefined,
+      mode: "act",
+      permissionMode: "trusted",
+      prompt: "Slow work",
+      promptMessageId: "m1",
+    });
+    const { spec, handle } = live();
+    // As Claude Code does: a turn that ends at once, then the turn that does the work, which the message joins.
+    for (const type of ["turn.started", "turn.completed", "turn.started"] as const)
+      handle.emit(
+        "event",
+        type === "turn.started" ? { type, runId: spec.runId, ts: Date.now(), turnId: "t" } : { type, runId: spec.runId, ts: Date.now(), turnId: "t", status: "success", durationMs: 1 },
+      );
+    await core.runs.send(run.id, "Also this", { messageId: "m2" });
+    await turn(thread, "steered\n");
+
+    expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({ checkpointId: null, filesBlocked: "There's no checkpoint from just before this message." });
+  });
+
+  it("puts the files back to before a message whose turn never finished, not to what later turns saved", async () => {
+    const { thread, run } = await conversation();
+    await core.runs.send(run.id, "Third", { messageId: "m3" });
+    await writeFile(path.join(root, "notes.txt"), "three\n");
+    // Claude's process ends before its turn does.
+    await core.runs.closeAndWait(run.id);
+    await nextMessage(thread, "Fourth", "m4");
+    await turn(thread, "four\n");
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "files" });
+
+    expect(await notes()).toBe("two\n");
+  });
+
+  it("turns Rewind off for messages Claude compacted past, but still starts afresh from the first message", async () => {
+    const { thread } = await conversation();
+    const { spec, handle } = live();
+    handle.emit("event", { type: "activity.updated", runId: spec.runId, ts: Date.now(), activityId: "compaction-1", label: "Compacting context", status: "success" });
+    core.ledger.flush();
+
+    expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m2"] });
+    cutPoint.mockClear();
+    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" })).toEqual({ draft: { text: "First", attachments: [] } });
+    expect(cutPoint).not.toHaveBeenCalled();
+    expect((await nextMessage(thread, "Begin again", "m3")).resumeSessionId).toBeUndefined();
+  });
+
+  it("forks a rewound conversation from the branch it shows, before and after an undo", async () => {
+    const { thread } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const cut = core.threads.fork(thread.id);
+    expect(await nextMessage(cut, "From the cut", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+
+    await nextMessage(thread, "On the rewound branch", "m3");
+    await turn(thread, "three\n", "fork-session");
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" });
+    const undone = core.threads.fork(thread.id);
+    const spec = await nextMessage(undone, "From the original", "f2");
+    expect(spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("keeps a fork on what its parent showed when it was made, after the parent rewinds", async () => {
+    const { thread, run } = await conversation();
+    const third = await nextMessage(thread, "Third", "m3");
+    await turn(thread, "three\n");
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "conversation" });
+    await nextMessage(thread, "Elsewhere", "m4");
+    await turn(thread, "elsewhere\n", "rewound-session");
+
+    expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id, third.runId]);
+    const spec = await nextMessage(fork, "From the fork", "f1");
+    expect(spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("keeps a fork made after an undo on the branch it showed, after the parent redoes", async () => {
+    const { thread, run } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    await nextMessage(thread, "hi", "m3");
+    await turn(thread, "hi\n", "fork-session");
+    const rewind = rewinds.latest(core.db, thread.id)!;
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
+
+    expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id]);
+    expect(await nextMessage(fork, "From the fork", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+  });
+
+  it("carries the session a rewind goes back to into the account the conversation, or its fork, moved to", async () => {
+    const [work, personal, client] = ["Work", "Personal", "Client"].map((name) => core.claudeAccounts.add(name).id) as [string, string, string];
+    const folder = (id: string) => claudeConfigDir(undefined, core.claudeAccounts.environment(core.environment.current(), id).env);
+    const copied = (id: string) => readFile(path.join(folder(id), "projects", "-fixture", "original-session.jsonl"), "utf8");
+    const settings = { agent: "claude" as const, model: undefined, effort: undefined, attachments: undefined, mode: "act" as const, permissionMode: "trusted" as const };
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Accounts", agent: "claude", model: null, mode: "act", permissionMode: "trusted", claudeAccountId: work });
+    const run = await core.threads.continueThread(thread.id, { ...settings, prompt: "First", promptMessageId: "m1" });
+    await turn(thread, "one\n");
+    await core.runs.send(run.id, "Second", { messageId: "m2" });
+    await turn(thread, "two\n");
+    await mkdir(path.join(folder(work), "projects", "-fixture"), { recursive: true });
+    await writeFile(path.join(folder(work), "projects", "-fixture", "original-session.jsonl"), '{"type":"user"}\n');
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.continueThread(thread.id, { ...settings, prompt: "Second, again", promptMessageId: "m3", claudeAccountId: personal });
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+    expect(await copied(personal)).toBe('{"type":"user"}\n');
+
+    await core.threads.continueThread(fork.id, { ...settings, prompt: "From the fork", promptMessageId: "f1", claudeAccountId: client });
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+    expect(await copied(client)).toBe('{"type":"user"}\n');
+  });
+
+  it("carries on a rewound branch's own session, not the cut, once the conversation moved to another account", async () => {
+    const [work, personal] = ["Work", "Personal"].map((name) => core.claudeAccounts.add(name).id) as [string, string];
+    const folder = (id: string) => claudeConfigDir(undefined, core.claudeAccounts.environment(core.environment.current(), id).env);
+    const settings = { agent: "claude" as const, model: undefined, effort: undefined, attachments: undefined, mode: "act" as const, permissionMode: "trusted" as const };
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Moved", agent: "claude", model: null, mode: "act", permissionMode: "trusted", claudeAccountId: work });
+    const run = await core.threads.continueThread(thread.id, { ...settings, prompt: "First", promptMessageId: "m1" });
+    await turn(thread, "one\n");
+    await core.runs.send(run.id, "Second", { messageId: "m2" });
+    await turn(thread, "two\n");
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    await nextMessage(thread, "On the rewound branch", "m3");
+    await turn(thread, "three\n", "rewound-session");
+    await mkdir(path.join(folder(work), "projects", "-fixture"), { recursive: true });
+    await writeFile(path.join(folder(work), "projects", "-fixture", "rewound-session.jsonl"), '{"type":"user"}\n');
+
+    await core.threads.continueThread(thread.id, { ...settings, prompt: "Carry on", promptMessageId: "m4", claudeAccountId: personal });
+
+    expect(live().spec).toMatchObject({ resumeSessionId: "rewound-session", forkSession: true });
+    expect(live().spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("records one rewind when the same rewind is asked for twice at once, as a double click does", async () => {
+    const { thread } = await conversation();
+    const both = await Promise.allSettled([
+      core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" }),
+      core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" }),
+    ]);
+    expect(both.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(rewinds.list(core.db, thread.id)).toHaveLength(1);
+  });
+
+  it("refuses, and leaves alone, a message that starts a turn while the rewind reads Claude's session", async () => {
+    const { thread, run } = await conversation();
+    cutPoint.mockImplementationOnce(async () => {
+      await core.runs.send(run.id, "Arrived meanwhile", { messageId: "late" });
+      return { at: "reply-to-first" };
+    });
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
+    expect(core.runs.threadActivity(thread.id)).toBe("running");
+    expect(said(run.id)).toContain("Arrived meanwhile");
+    expect(await notes()).toBe("two\n");
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+  });
+
+  it("refuses, and leaves showing, a message answered while the rewind reads Claude's session", async () => {
+    const { thread, run } = await conversation();
+    cutPoint.mockImplementationOnce(async () => {
+      await core.runs.send(run.id, "Arrived meanwhile", { messageId: "late" });
+      await turn(thread, "meanwhile\n");
+      return { at: "reply-to-first" };
+    });
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(said(run.id)).toContain("Arrived meanwhile");
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+  });
+
+  it("refuses an undo when a message arrives while it closes Claude", async () => {
+    const { thread } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const rewound = await nextMessage(thread, "hi", "m3");
+    await turn(thread, "hi\n", "fork-session");
+    const close = core.runs.closeAndWait.bind(core.runs);
+    let late = "";
+    vi.spyOn(core.runs, "closeAndWait").mockImplementationOnce(async (runId) => {
+      await close(runId);
+      late = (await nextMessage(thread, "Arrived meanwhile", "late")).runId;
+    });
+
+    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(said(late)).toEqual(["Arrived meanwhile"]);
+    expect(rewinds.latest(core.db, thread.id)?.branch).toBe("rewound");
+    expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toContain(rewound.runId);
+  });
+
+  it("refuses conversations on other agents", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Codex", agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
+    await expect(core.threads.rewinds.preview({ id: thread.id, messageId: "m1" })).rejects.toThrow("Codex conversations can't be rewound yet.");
+  });
+});
+
+describe("undo and redo", () => {
+  it("swap the branches, before and after a new message, carry each on in its own session, and never touch the files", async () => {
+    const { thread, run } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const rewound = await nextMessage(thread, "hi", "m3");
+    await turn(thread, "hi\n", "fork-session");
+    const rewind = rewinds.latest(core.db, thread.id)!;
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    // A second click on the same Undo asks for the branch that already shows, and changes nothing.
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    expect(said(run.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
+    expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toEqual([run.id]);
+    expect(core.threads.get(thread.id)?.rewinds).toMatchObject([{ branch: "original", undoable: true }]);
+    expect(await notes()).toBe("hi\n");
+    expect(await nextMessage(thread, "Carry on", "m4")).toMatchObject({ resumeSessionId: "original-session" });
+    expect(live().spec.forkSession).toBeUndefined();
+    await turn(thread, "carried\n");
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
+    expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
+    expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toEqual([run.id, rewound.runId]);
+    expect(await nextMessage(thread, "Back here", "m5")).toMatchObject({ resumeSessionId: "fork-session" });
+    expect(live().spec.forkSession).toBeUndefined();
+  });
+
+  it("only for the latest rewind", async () => {
+    const { thread } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const older = rewinds.latest(core.db, thread.id)!;
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" });
+
+    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: older.id, to: "original" })).rejects.toThrow("Only the latest rewind can be undone or redone.");
+    expect(core.threads.get(thread.id)?.rewinds?.map((marker) => marker.undoable)).toEqual([false, true]);
+  });
+});

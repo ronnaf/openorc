@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { claudeAccounts, runs, threads, type Db } from "@openorc/db";
+import { claudeAccounts, forkViews, rewinds, runs, threads, type Db, type ForkStart, type ThreadRewind } from "@openorc/db";
 import { DEFAULT_CLAUDE_ACCOUNT, type AgentKind, type Run, type Thread } from "@openorc/protocol";
 import type { Logger } from "../transport.js";
 import { accountsSeparate, STAYS_ON_ITS_ACCOUNT } from "./claude-account-separation.js";
@@ -48,15 +48,17 @@ export class ThreadSessions {
   /**
    * Closes the conversation's idle process, then says how the next run picks up its session. A conversation that went
    * on with another Claude account takes its newest session along: Claude resumes the copy, or starts over with a
-   * handoff when there is none to carry.
+   * handoff when there is none to carry. A rewound branch that starts a fresh session gets a handoff of what still shows.
    */
   async next(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined, account: string | null): Promise<Pick<StartRunInput, "resume" | "resumeFrom" | "handoff">> {
     await this.closeIdle(thread);
     if (account) thread = threads.update(this.deps.db, thread.id, { claudeAccountId: account });
-    const moved = agent === "claude" && !thread.orclingId ? movedSession(thread, own) : null;
+    const rewound = fresh ? null : await this.rewoundStart(thread, own, agent);
+    if (rewound?.resumeFrom) return rewound;
+    const moved = !rewound && agent === "claude" && !thread.orclingId ? movedSession(thread, own) : null;
     const carried = moved && !fresh ? await this.carry(thread, moved) : null;
     if (carried) return { resume: false, resumeFrom: carried };
-    const restart = Boolean(fresh || moved);
+    const restart = Boolean(fresh || moved || rewound);
     const handoff = this.deps.handoffFor(thread, own, agent, restart);
     return { resume: !restart, ...(restart ? {} : ((await this.forkSource(thread, agent)) ?? {})), ...(handoff ? { handoff } : {}) };
   }
@@ -70,22 +72,59 @@ export class ThreadSessions {
   }
 
   /**
-   * A fork's first run continues its parent's session as a new one; the parent keeps its own history. A fork on another
-   * Claude account than its parent's, as its project's default once the project stopped using the parent's, takes a
-   * copy of the parent's newest session along.
+   * A fork's first run continues its parent's session, as the parent had it when the fork was made, as a new one; the
+   * parent keeps its own history. A rewound parent is forked from the branch it showed then. A fork on another Claude
+   * account than its parent's, as its project's default once the project stopped using the parent's, takes a copy of
+   * the parent's newest session along.
    */
-  private async forkSource(thread: Thread, agent: AgentKind): Promise<{ resumeFrom: { sessionId: string; fork: boolean } } | null> {
+  private async forkSource(thread: Thread, agent: AgentKind): Promise<Pick<StartRunInput, "resumeFrom" | "handoff"> | null> {
     const { db } = this.deps;
     if (!thread.forkedFromId || runs.lastSession(db, { threadId: thread.id }, agent, null, thread.claudeAccountId ?? undefined)) return null;
-    const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined);
+    const view = agent === "claude" ? forkViews.get(db, thread.id) : null;
+    const start = view?.start;
+    if (start && "fresh" in start) {
+      const handoff = this.deps.handoffFor(
+        thread,
+        view!.runIds.flatMap((runId) => runs.get(db, runId) ?? []),
+        agent,
+        true,
+      );
+      return handoff ? { handoff } : null;
+    }
+    if (start) {
+      const from = await this.onAccount(thread, runs.listForThread(db, thread.forkedFromId), { ...start, fork: true });
+      return from ? { resumeFrom: from } : null;
+    }
+    const until = thread.createdAt;
+    const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined, { until });
     if (parentSession) return { resumeFrom: { sessionId: parentSession, fork: true } };
     if (agent !== "claude") return null;
     const moved = movedSession(
       thread,
-      runs.listForThread(db, thread.forkedFromId).filter((run) => !run.orclingId),
+      runs.listForThread(db, thread.forkedFromId).filter((run) => !run.orclingId && run.startedAt <= until),
     );
     const carried = moved ? await this.carry(thread, moved) : null;
     return carried ? { resumeFrom: carried } : null;
+  }
+
+  /** Where a rewound branch carries on, its session carried to the conversation's account; one that can't be carried starts afresh. */
+  private async rewoundStart(thread: Thread, own: Run[], agent: AgentKind): Promise<SessionStart | null> {
+    const start = rewindStart(this.deps.db, thread, agent);
+    if (!start?.resumeFrom) return start;
+    const from = await this.onAccount(thread, own, start.resumeFrom);
+    return from ? { resume: false, resumeFrom: from } : { resume: false };
+  }
+
+  /**
+   * A session a rewind or a fork goes back to, recorded by one of `holders` on another Claude account than the
+   * conversation's now, goes along to that account first, as a fork, as the newest session does on a switch. Null when
+   * it can't be carried.
+   */
+  private async onAccount(thread: Thread, holders: Run[], from: NonNullable<StartRunInput["resumeFrom"]>): Promise<NonNullable<StartRunInput["resumeFrom"]> | null> {
+    const holder = holders.findLast((run) => run.externalSessionId === from.sessionId);
+    const recorded = holder?.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
+    if (!holder || recorded === (thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT)) return from;
+    return (await this.carry(thread, { sessionId: from.sessionId, from: recorded })) ? { ...from, fork: true } : null;
   }
 
   /** The conversation's newest Claude session, copied into its account's folder to resume there as a fork. */
@@ -99,6 +138,64 @@ export class ThreadSessions {
       return null;
     }
   }
+}
+
+/**
+ * The Claude session the branch a conversation shows now carries on in, once a run on it recorded one: since the
+ * latest rewind, undo or redo, or ever when there is none. Null while the branch has none of its own yet. A session on
+ * another account still counts: the branch carries it over to the conversation's account rather than lose it.
+ */
+export function shownBranchSession(db: Db, thread: Thread): string | null {
+  const since = rewinds.latest(db, thread.id)?.branchSince ?? 0;
+  return runs.lastSession(db, { threadId: thread.id }, "claude", thread.orclingId ?? null, undefined, { since, anyAccount: true });
+}
+
+type SessionStart = Pick<StartRunInput, "resume" | "resumeFrom">;
+
+/**
+ * Where a fork made now carries on the branch a rewound conversation shows: a fork of its session, or of where its cut
+ * starts, or a fresh session. Null for a conversation never rewound, whose fork carries on its newest session.
+ */
+export function forkStart(db: Db, parent: Thread): ForkStart | null {
+  if (!rewinds.latest(db, parent.id)) return null;
+  const session = shownBranchSession(db, parent);
+  if (session) return { sessionId: session };
+  const from = rewindStart(db, parent)?.resumeFrom;
+  if (!from) return { fresh: true };
+  return { sessionId: from.sessionId, ...(from.at ? { at: from.at } : {}) };
+}
+
+/**
+ * The Claude session the branch a conversation shows carries on in, for a move that takes it along: its own, or the one
+ * an undo or redo goes back to. Null while a rewound branch has none of its own, since Claude would have to cut one.
+ */
+export function shownSession(db: Db, thread: Thread): string | null {
+  const start = rewindStart(db, thread);
+  if (!start) return shownBranchSession(db, thread);
+  return start.resumeFrom && !start.resumeFrom.fork ? start.resumeFrom.sessionId : null;
+}
+
+/** After a rewind, undo or redo, the shown branch's first Claude run picks up the session the rewind keeps for it. */
+function rewindStart(db: Db, thread: Thread, agent: AgentKind = "claude"): SessionStart | null {
+  if (agent !== "claude") return null;
+  const all = rewinds.list(db, thread.id);
+  if (!all.length || shownBranchSession(db, thread)) return null;
+  return branchStart(all, all.length - 1);
+}
+
+/**
+ * Where a rewind's shown branch carries on. An original branch without a session of its own was itself a rewound branch
+ * with none yet when the rewind was made, so it carries on as the rewind before it says.
+ */
+function branchStart(all: ThreadRewind[], index: number): SessionStart {
+  const rewind = all[index]!;
+  if (rewind.branch === "original") {
+    if (rewind.originalSession) return { resume: false, resumeFrom: { sessionId: rewind.originalSession, fork: false } };
+    return index > 0 ? branchStart(all, index - 1) : { resume: false };
+  }
+  if (rewind.rewoundSession) return { resume: false, resumeFrom: { sessionId: rewind.rewoundSession, fork: false } };
+  if (rewind.forkFromSession && rewind.forkAt) return { resume: false, resumeFrom: { sessionId: rewind.forkFromSession, fork: true, at: rewind.forkAt } };
+  return { resume: false };
 }
 
 type MovedSession = { sessionId: string; from: string };

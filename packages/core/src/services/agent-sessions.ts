@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { SessionRefused, sessionId, slotFor, type HostHome, type PackedSession, type SavedSession, type SessionId, type SessionSlot } from "@openorc/agents";
-import { claudeAccounts, projects, runs, subagents, type Db } from "@openorc/db";
+import { claudeAccounts, projects, rewinds, runs, subagents, type Db } from "@openorc/db";
 import { harnessCatalog, type HarnessId, type Thread } from "@openorc/protocol";
+import { shownSession } from "./thread-session.js";
 
 /*
  * A thread's agent session, packed to travel with it when it moves between this Mac and OpenOrc Cloud (cloud-moves.ts),
@@ -34,8 +35,9 @@ const STAYS = "This agent's conversations stay where they started.";
 export class AgentSessions {
   constructor(private readonly deps: { db: Db; dataDir: string; homes: AgentHomes }) {}
 
-  /** The thread's newest session at this host; Claude's for the thread's account. */
-  private sessionOf(thread: Pick<Thread, "id" | "agent" | "claudeAccountId">): SessionId | null {
+  /** The thread's newest session at this host; Claude's for the thread's account, or of the branch a rewound thread shows. */
+  private sessionOf(thread: Thread): SessionId | null {
+    if (thread.agent === "claude" && rewinds.latest(this.deps.db, thread.id)) return sessionId(shownSession(this.deps.db, thread));
     const account = thread.claudeAccountId ?? claudeAccounts.defaultId(this.deps.db);
     return sessionId(runs.lastSession(this.deps.db, { threadId: thread.id }, thread.agent, null, account));
   }

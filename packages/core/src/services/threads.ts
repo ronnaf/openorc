@@ -1,4 +1,4 @@
-import { audit, checkpoints, messages, plans, retiredTeams, runs as runRepo, settings, tasks, threads, type Db } from "@openorc/db";
+import { audit, checkpoints, forkViews, messages, plans, retiredTeams, rewinds, runs as runRepo, settings, tasks, threads, type Db } from "@openorc/db";
 import { diffStat, git, pinObject, switchFiles, treeHash, workspaceTransfer } from "@openorc/git";
 import {
   THREAD_EXISTS,
@@ -34,7 +34,8 @@ import { nameThread } from "./thread-naming.js";
 import { ThreadMoves, fileChanges } from "./thread-moves.js";
 import { assertMutableThread } from "./thread-mutations.js";
 import { applyRequestedPolicy } from "./thread-policy-requests.js";
-import { ThreadSessions, switchedClaudeAccount, type ClaudeFolder } from "./thread-session.js";
+import { ThreadRewinds, type ThreadRewindDependencies } from "./thread-rewind.js";
+import { forkStart, ThreadSessions, switchedClaudeAccount, type ClaudeFolder } from "./thread-session.js";
 import { summarizeThread } from "./thread-summary.js";
 import { ThreadTaskExecution } from "./thread-task-execution.js";
 import { directory, executionProject, worktreeShared } from "./workspace-home.js";
@@ -59,6 +60,7 @@ export class ThreadService {
   private readonly taskExecution: ThreadTaskExecution;
   private readonly agentTools: ThreadAgentTools;
   private readonly sessions: ThreadSessions;
+  readonly rewinds: ThreadRewinds;
 
   constructor(
     private readonly db: Db,
@@ -70,6 +72,7 @@ export class ThreadService {
     private readonly writers: WorkspaceWriters = workspaceWriters,
     private readonly onDeleted?: (threadId: string) => void,
     claudeFolder?: ClaudeFolder,
+    rewind: Pick<ThreadRewindDependencies, "flush" | "reload"> = { flush: () => {}, reload: () => {} },
   ) {
     this.messageQueue = new ThreadMessageQueue(
       db,
@@ -99,6 +102,16 @@ export class ThreadService {
       start: (input, internal) => this.start(input, internal),
     });
     this.sessions = new ThreadSessions({ db, runs, log, claudeFolder, handoffFor: (...args) => this.agentTools.handoffFor(...args) });
+    this.rewinds = new ThreadRewinds({
+      db,
+      runs,
+      invalidate,
+      ...rewind,
+      claudeFolder,
+      thread: (id) => this.thread(id),
+      restoreTarget: (id, checkpointId) => this.restoreTarget(id, checkpointId),
+      restore: (id, checkpointId) => this.restore(id, checkpointId),
+    });
   }
 
   resolvedCount({ projectIds, quietBefore }: RpcParams<"threads.resolvedCount">): number {
@@ -495,7 +508,7 @@ export class ThreadService {
    * A new thread with the same conversation, settings and workspace; its first message resumes
    * the parent's latest session as a fork. There is no earlier cut point: the
    * provider's session holds every turn, so the fork would remember turns its
-   * transcript leaves out.
+   * transcript leaves out. The fork keeps the conversation as the parent shows it now.
    */
   fork(id: string): Thread {
     this.runs.subagents.assertExecutable({ threadId: id });
@@ -503,7 +516,8 @@ export class ThreadService {
     const parent = this.thread(id);
     const unavailable = forkUnavailable(parent.agent);
     if (unavailable) throw new Error(unavailable);
-    const at = runRepo.listForThread(this.db, id).at(-1);
+    const shown = this.conversationRuns(id);
+    const at = shown.at(-1);
     const forked = threads.insert(this.db, {
       projectId: parent.projectId,
       title: `${parent.title} (fork)`,
@@ -518,6 +532,7 @@ export class ThreadService {
       forkedFromId: parent.id,
       forkedAtRunId: at?.id ?? null,
     });
+    forkViews.record(this.db, forked.id, { runIds: shown.map((run) => run.id), start: forkStart(this.db, parent) });
     // A fork shares its parent's worktree: same branch, same files, two conversations.
     const thread = threads.update(this.db, forked.id, {
       workingDirectory: parent.workingDirectory ?? null,
@@ -532,13 +547,17 @@ export class ThreadService {
     return thread;
   }
 
-  /** The runs a conversation is made of: the parent's up to the fork point, then the thread's own. */
+  /** The runs a conversation is made of: those the parent showed when it was forked, then the thread's own. */
   conversationRuns(id: string): Run[] {
     if (retiredTeams.isHidden(this.db, id)) return [];
     const thread = this.thread(id);
-    const own = runRepo.listForThread(this.db, id);
-    if (!thread.forkedFromId) return own;
-    const parent = threads.get(this.db, thread.forkedFromId) ? this.conversationRuns(thread.forkedFromId) : [];
+    const rewound = rewinds.rewoundRuns(this.db, id);
+    const own = runRepo.listForThread(this.db, id).filter((run) => !rewound.has(run.id));
+    if (!thread.forkedFromId || !threads.get(this.db, thread.forkedFromId) || retiredTeams.isHidden(this.db, thread.forkedFromId)) return own;
+    const view = forkViews.get(this.db, id);
+    if (view) return [...view.runIds.flatMap((runId) => runRepo.get(this.db, runId) ?? []), ...own];
+    // A fork made before forks kept their view: the parent's conversation up to the fork point.
+    const parent = this.conversationRuns(thread.forkedFromId);
     const cut = thread.forkedAtRunId ? parent.findIndex((r) => r.id === thread.forkedAtRunId) : -1;
     return [...(cut >= 0 ? parent.slice(0, cut + 1) : parent), ...own];
   }

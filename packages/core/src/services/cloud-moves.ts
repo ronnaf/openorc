@@ -334,7 +334,7 @@ export class CloudMoves {
     }
   }
 
-  /** A thread's runs as turns: each person's message and what followed it, as one turn. */
+  /** A thread's runs as turns: each person's message and what followed it, as one turn. What a rewind took out stays behind. */
   private *turnsOf(thread: Thread): Generator<Extract<ArrivalLine, { kind: "turn" }>> {
     const settings = this.settingsOf(thread);
     for (const run of runs.listForThread(this.deps.db, thread.id)) {

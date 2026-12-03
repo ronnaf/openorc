@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import type { Logger } from "../transport.js";
 import { executionFolder } from "./conversation-folder.js";
 import {
+  newMessageId,
   working,
   type LiveProcessBinding,
   type LiveRun,
@@ -233,7 +234,7 @@ export class RunLaunch {
         type: "message.completed",
         runId,
         ts: Date.now(),
-        messageId: input.promptMessageId ?? `${input.promptRole ?? "user"}-${Date.now()}`,
+        messageId: input.promptMessageId,
         role: input.promptRole ?? "user",
         text: input.prompt,
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
@@ -285,6 +286,7 @@ export class RunLaunch {
       fastMode: input.fastMode ?? false,
       cwd: lease.paths[0]!,
       prompt: withOutsideNote(this.withTurnNote(input), outside),
+      promptMessageId: input.promptMessageId,
       permissionMode: input.mode === "plan" ? "review" : input.permissionMode,
       systemPromptAppendix: this.systemPrompt(input, taskImages),
       internalMcp,
@@ -294,6 +296,7 @@ export class RunLaunch {
       ...(resumeSessionId ? { resumeSessionId } : {}),
       resumedSubagents: this.resumedSubagents(prepared),
       ...(forkSession ? { forkSession: true } : {}),
+      ...rewindCut(prepared),
       ...(input.agent === "claude" && this.deps.hooks.claudeUserMcpServers?.() === false ? { strictMcp: true } : {}),
       ...(input.agent === "claude" && this.deps.hooks.claudeConnectorsOff?.().length ? { connectorsOff: this.deps.hooks.claudeConnectorsOff() } : {}),
       ...this.offLimits(input),
@@ -399,7 +402,7 @@ export class RunLaunch {
     input = this.deps.hooks.orclings?.prepare(input) ?? input;
     phase("model");
     const { resumeSessionId, forkSession } = this.resumeTarget(input, model);
-    return { input, taskImages, cwd, runId, model, resumeSessionId, forkSession };
+    return { input: withPromptMessageId(input), taskImages, cwd, runId, model, resumeSessionId, forkSession };
   }
 
   private async closePrevious(input: StartRunInput): Promise<void> {
@@ -447,6 +450,16 @@ export class RunLaunch {
       throw new Error("Only a read-only session of this task on the same model and account can be resumed.");
     }
   }
+}
+
+/** A rewind's fork keeps the conversation only up to the line its session was cut at. */
+function rewindCut({ input, forkSession }: PreparedSession): Pick<RunSpec, "resumeSessionAt"> {
+  return forkSession && input.resumeFrom?.at ? { resumeSessionAt: input.resumeFrom.at } : {};
+}
+
+/** The provider can record the prompt under its id, so the id is fixed before the spec is built. */
+function withPromptMessageId(input: StartRunInput): PreparedSession["input"] {
+  return { ...input, promptMessageId: input.promptMessageId || newMessageId(input.promptRole ?? "user") };
 }
 
 /** A comment reply records its intent; a Refine only hands back its suggestion. Neither can change the task itself. */

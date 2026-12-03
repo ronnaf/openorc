@@ -1,4 +1,5 @@
 import { AcpAdapter, captureLaunchEnvironment, ClaudeAdapter, CodexAdapter, PiAdapter, listOmpModels, ompAcp, cursorAcp, antigravityAcp, fxAcp, type AgentLaunchEnvironment } from "@openorc/agents";
+import type { RewindCut, RewindCutInput } from "@openorc/agents";
 import { cloudMoves, completedToolCall, digestedEvent, plans, runs, subagents, tasks, type Db, type LedgerWriter } from "@openorc/db";
 import { UserInput, type OpenOrcMcpServer, type TaskCard, type UserInputResult } from "@openorc/mcp";
 import {
@@ -58,8 +59,6 @@ import { workspaceWriters, type WorkspaceWriters } from "./workspace-writers.js"
 export type { ContinueSettings, Notification, PendingApproval, RunAdapterRegistry, RunHooks, RunScope, SendOptions, StartRunInput, ThreadPermissionState, TurnSettledOutcome } from "./run-types.js";
 
 export { isSessionLost } from "./run-settlement.js";
-
-export { versionAtLeast } from "./run-catalog.js";
 
 /**
  * Owns live processes and streams events to the ledger and renderer. Approvals wait here, and completed task
@@ -128,7 +127,6 @@ export class RunService {
    * mode answers for the user, such as typing into a password field.
    */
   private readonly approvals: RunApprovals;
-  private readonly claude = new ClaudeAdapter({});
   private readonly codex: CodexAdapter;
   private readonly opencode: AcpAdapter;
   private readonly omp: AcpAdapter;
@@ -185,7 +183,7 @@ export class RunService {
     this.pi = new PiAdapter({ onApproval: (request) => this.approvals.handleAcpApproval(request) });
     this.antigravity = new AcpAdapter({ profile: antigravityAcp, onApproval: (request) => this.approvals.handleAcpApproval(request) });
     const fx = new AcpAdapter({ profile: fxAcp, onApproval: (request) => this.approvals.handleAcpApproval(request) });
-    this.adapters = adapters ?? { codex: this.codex, claude: this.claude, opencode: this.opencode, omp: this.omp, cursor: this.cursor, pi: this.pi, antigravity: this.antigravity, fx };
+    this.adapters = adapters ?? { codex: this.codex, claude: new ClaudeAdapter({}), opencode: this.opencode, omp: this.omp, cursor: this.cursor, pi: this.pi, antigravity: this.antigravity, fx };
     this.catalog = new RunCatalog(this.hooks, this.codex, this.opencode, this.omp, this.cursor, (agent) => this.agentUpdating(agent), this.pi, this.antigravity, fx, keptModelCache(db, invalidate));
     this.briefs = new RunBriefs(this.db, this.hooks);
     this.liveView = new RunLive({
@@ -726,6 +724,8 @@ export class RunService {
 
   /** The process serving a run now (`RunLive.capture`). */
   captureProcess = (runId: string): (() => boolean) => this.liveView.capture(runId);
+
+  rewindCut = (agent: HarnessId, input: RewindCutInput): Promise<RewindCut> | undefined => this.adapters[agent].cutPoint?.(input);
 
   /** A turn is in flight on this process. Live alone only means the session is open between turns. */
   isBusy(runId: string): boolean {

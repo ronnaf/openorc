@@ -21,7 +21,7 @@ export function isSessionLost(message: string | null): boolean {
 /** The session behind a failed run: lost when the provider forgot it, else failed, with the way back its error named. */
 export function failedSession(db: Db, run: Run): ThreadSession {
   if (isSessionLost(run.error)) return { status: "lost", message: run.error };
-  for (const event of listEvents(db, run.id, { kinds: ["activity.updated"], newest: true, limit: 20 }))
+  for (const event of listEvents(db, run.id, { kinds: ["activity.updated"], newest: true, limit: 20, includeRewound: true }))
     if (event.type === "activity.updated" && event.recovery) return { status: "error", message: run.error, recovery: event.recovery };
   return { status: "error", message: run.error };
 }

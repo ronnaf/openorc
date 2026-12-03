@@ -132,9 +132,8 @@ import { answeredEarly } from "./early-reads.js";
 import { startCoreMcp } from "./mcp-host/core-tools.js";
 
 /**
- * The application core. One instance per app, living in the utility process.
- * The renderer talks to it only through `handle`, so every capability is a
- * validated method and every push is a typed message.
+ * The application core. One instance per app, living in the utility process. The renderer talks to it only through
+ * `handle`, so every capability is a validated method and every push is a typed message.
  */
 export class OpenOrc {
   readonly slack: SlackService;
@@ -285,6 +284,7 @@ export class OpenOrc {
       this.workspaceWriters,
       (id) => this.previewGone(id),
       (id) => claudeConfigDir(undefined, this.claudeAccounts.environment(this.environment.current(), id).env),
+      { flush: () => this.ledger.flush(), reload: (runIds) => options.transport.push({ type: "gap", runIds }) },
     );
     this.comments = new TaskCommentService(db, this.runs, this.threads, invalidate, options.dataDir);
     this.refines = new TaskRefineService(db, this.runs, invalidate, options.dataDir);

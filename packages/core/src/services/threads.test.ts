@@ -99,7 +99,7 @@ describe("commands left running in the background", () => {
     expect(core.threads.get(thread.id)?.queued).toHaveLength(1);
     handle.emit("event", { type: "turn.completed", runId: run.id, ts: Date.now(), turnId: "first", status: "success", durationMs: 0 });
     // The server runs on, but the turn is over: the queued message goes out on the same session.
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("More changes", []));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("More changes", [], expect.any(String)));
     expect(core.threads.get(thread.id)).toMatchObject({ queued: [], backgroundCommands: [server] });
 
     await core.handle({ type: "rpc", id: 1, method: "threads.stopCommand", params: { id: thread.id, commandId: "b1" } });
@@ -147,7 +147,7 @@ describe("work left running after the turn", () => {
       handle.emit("event", { type: "background.updated", runId: run.id, ts: Date.now(), running: 1 });
       core.threads.queue(thread.id, "Also check the sidebar");
       turnEnds("first");
-      await vi.waitFor(() => expect(send).toHaveBeenCalledWith("Also check the sidebar", []));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith("Also check the sidebar", [], expect.any(String)));
       expect(core.threads.get(thread.id)).toMatchObject({ queued: [], activity: "running" });
 
       turnEnds("second");
@@ -219,7 +219,7 @@ describe("compaction and delivery recovery", () => {
       finish();
       await Promise.all([first, second, delivery]);
       expect(events.mock.calls.flat().filter((e) => e.type === "message.completed" && e.role === "system")).toHaveLength(1);
-      expect(send).toHaveBeenCalledWith("After compaction", ["/tmp/image.png"]);
+      expect(send).toHaveBeenCalledWith("After compaction", ["/tmp/image.png"], expect.any(String));
       expect(core.runs.threadActivity(thread.id)).toBe("running");
     } finally {
       events.mockRestore();
@@ -254,7 +254,7 @@ describe("compaction and delivery recovery", () => {
     expect(send).not.toHaveBeenCalled();
     finish();
     await pending;
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("Queued while compacting", []));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("Queued while compacting", [], expect.any(String)));
     await vi.waitFor(() => expect(core.threads.get(thread.id)?.queued).toHaveLength(0));
   });
 });

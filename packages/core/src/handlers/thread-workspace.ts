@@ -7,7 +7,7 @@ import { ThreadService } from "../services/threads.js";
 import type { Handlers } from "./types.js";
 type Dependencies = {
   db: Db;
-  threadService: Pick<ThreadService, "delete" | "fork" | "moveWorkspace" | "movePreview" | "restore" | "restorePreview">;
+  threadService: Pick<ThreadService, "delete" | "fork" | "moveWorkspace" | "movePreview" | "restore" | "restorePreview" | "rewinds">;
   upkeep: Pick<LedgerUpkeep, "runsDeleted">;
   /** A team task's own thread, whose deletion the server hears of. */
   teamTasks: Pick<TeamTaskHere, "releasing">;
@@ -17,7 +17,19 @@ export function createThreadWorkspaceHandlers({
   threadService,
   upkeep,
   teamTasks,
-}: Dependencies): Pick<Handlers, "threads.delete" | "threads.fork" | "threads.moveWorkspace" | "threads.movePreview" | "threads.restore" | "threads.restorePreview"> {
+}: Dependencies): Pick<
+  Handlers,
+  | "threads.delete"
+  | "threads.fork"
+  | "threads.moveWorkspace"
+  | "threads.movePreview"
+  | "threads.restore"
+  | "threads.restorePreview"
+  | "threads.rewindPreview"
+  | "threads.rewindBlocked"
+  | "threads.rewind"
+  | "threads.rewindSwitch"
+> {
   return {
     "threads.delete": async ({ id }) => {
       // A phone deletes a cloud thread, which OpenOrc Cloud answers before it reaches here; never one of this Mac's.
@@ -38,5 +50,9 @@ export function createThreadWorkspaceHandlers({
       return null;
     },
     "threads.restorePreview": ({ id, checkpointId }) => threadService.restorePreview(id, checkpointId),
+    "threads.rewindPreview": (params) => threadService.rewinds.preview(params),
+    "threads.rewindBlocked": (params) => threadService.rewinds.blocked(params),
+    "threads.rewind": (params) => threadService.rewinds.rewind(params),
+    "threads.rewindSwitch": (params) => threadService.rewinds.switch(params),
   };
 }

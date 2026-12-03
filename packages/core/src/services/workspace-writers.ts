@@ -83,6 +83,9 @@ export interface AcquireOptions {
   maxWaitMs?: number;
 }
 
+/** Another operation holds a path this one needs, and it gave up waiting for it. */
+export class WorkspaceInUseError extends Error {}
+
 /** Concurrent agent sessions share directory trees; workspace mutations reserve them exclusively. */
 export class WorkspaceWriters {
   private readonly reservations = new Map<string, Reservation>();
@@ -140,7 +143,7 @@ export class WorkspaceWriters {
       }
       if (!waiting || Date.now() - waitedFrom > (options.maxWaitMs ?? 600_000)) {
         const file = resolved.find((target) => conflict.paths.some((root) => contains(root, target) || contains(target, root)))!;
-        throw new Error(`Workspace ${file} is in use by ${conflict.owner}. Finish or stop that operation before ${owner}.`);
+        throw new WorkspaceInUseError(`Workspace ${file} is in use by ${conflict.owner}. Finish or stop that operation before ${owner}.`);
       }
       waiting();
       await new Promise((resolve) => setTimeout(resolve, 200));

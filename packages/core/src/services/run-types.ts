@@ -1,5 +1,6 @@
-import type { AgentLaunchEnvironment, RunHandle } from "@openorc/agents";
+import type { AgentLaunchEnvironment, RewindCut, RewindCutInput, RunHandle } from "@openorc/agents";
 import type { AgentEvent, AgentKind, BackgroundCommand, CorePush, HarnessId, PermissionPreset, Project, Run, RunMode, RunSpec, Task, Thread, Usage } from "@openorc/protocol";
+import { randomUUID } from "node:crypto";
 import type { AppAction } from "./app-actions.js";
 import type { EnvSnapshot } from "./shell-environment.js";
 import type { WorkspaceLease } from "./workspace-writers.js";
@@ -11,8 +12,11 @@ export type RunScope =
   /** A read-only run about a task: a comment reply, or with `refine` a Refine whose one tool hands back a suggested document. */
   | { task: null; thread: null; comment: { id: string; task: Task; resumeRunId?: string; refine?: true } };
 
-/** One adapter per registry harness. Execution is injectable; model discovery still uses the installed provider catalogs. */
-export type RunAdapterRegistry = Record<HarnessId, { start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle }>;
+/**
+ * One adapter per registry harness. Execution is injectable; model discovery still uses the installed provider catalogs.
+ * An agent that can take a conversation back to an earlier message says where its session is cut (`cutPoint`).
+ */
+export type RunAdapterRegistry = Record<HarnessId, { start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle; cutPoint?(input: RewindCutInput): Promise<RewindCut> }>;
 
 export interface SendOptions {
   role?: "user" | "system";
@@ -90,8 +94,11 @@ export interface StartRunInput {
   /** See SendOptions.messageId. */
   promptMessageId?: string | undefined;
   resume: boolean;
-  /** Where the session to resume comes from, when it is not this scope's own last session (a fork continues its parent's). */
-  resumeFrom?: { sessionId: string; fork: boolean };
+  /**
+   * Where the session to resume comes from, when it is not this scope's own last session (a fork continues its parent's).
+   * With `at`, the fork keeps the conversation only up to that line of the session, as a rewind needs.
+   */
+  resumeFrom?: { sessionId: string; fork: boolean; at?: string };
   /** What the previous agent on this thread knew, for a run that switches provider. */
   handoff?: string;
   /** Read at the start of this turn alone, ahead of its prompt and never recorded: what a group member missed. */
@@ -185,7 +192,7 @@ export interface LiveRun {
 
 /** Values settled before the writer lease is acquired; no process or lease is owned yet. */
 export interface PreparedSession {
-  input: StartRunInput;
+  input: StartRunInput & { promptMessageId: string };
   taskImages: string[];
   cwd: string;
   runId: string;
@@ -213,6 +220,11 @@ export function working(entry: LiveRun): boolean {
 /** The agent is at work, or a command it left running in the background still runs. Closing the process would end them. */
 export function occupied(entry: LiveRun): boolean {
   return working(entry) || entry.commands.length > 0;
+}
+
+/** The id a message is recorded under when no window named it first. */
+export function newMessageId(role: "user" | "system"): string {
+  return `${role}-${randomUUID()}`;
 }
 
 export interface PendingApproval {
