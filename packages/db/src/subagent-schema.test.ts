@@ -83,8 +83,8 @@ it("migrates nested native identities to their full parent and merges earlier du
         .sort(),
     ).toEqual(["cancelled", "success"]);
     expect(subagents.byRun(db, `run:${duplicate.id}`)?.threadId).toBe(first.id);
-    expect(listEvents(db, `run:${duplicate.id}`)[0]).toMatchObject({ text: "Second answer" });
-    expect(listEvents(db, "host2")[0]).toMatchObject({ threadId: first.id });
+    expect(listEvents(db, `run:${duplicate.id}`, { includeRewound: true })[0]).toMatchObject({ text: "Second answer" });
+    expect(listEvents(db, "host2", { includeRewound: true })[0]).toMatchObject({ threadId: first.id });
     expect(() => raw.prepare("UPDATE subagents SET native_id = 'same' WHERE thread_id = ?").run(nested.id)).toThrow(/UNIQUE/);
   } finally {
     db.close();

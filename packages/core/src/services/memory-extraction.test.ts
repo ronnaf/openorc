@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Db, extractionJobs, LedgerWriter, memories, projects, runs, settings, summaries, threads } from "@openorc/db";
+import { Db, extractionJobs, LedgerWriter, memories, projects, rewinds, runs, settings, summaries, threads } from "@openorc/db";
 import { Embedder, type Extractor, type RunDigest } from "@openorc/memory";
 import type { AgentEvent, Run } from "@openorc/protocol";
 import { MemoryService, type ProviderInfo } from "./memory.js";
@@ -78,6 +78,25 @@ describe("memory extraction", () => {
     await idle(memory);
     expect(digests[0]?.prompts).toEqual(["Build the CSV export"]);
     expect(digests[0]?.assistant.at(-1)).toBe("step 5999");
+  });
+
+  it("learns only from what the conversation still shows after a rewind", async () => {
+    const { memory, db, project, run, scope } = setup();
+    const rewound = run("rewound", (id) => [
+      prompt(id),
+      reply(id, "Fixed the export", 2),
+      { type: "message.completed", runId: id, ts: 3, messageId: "u2", role: "user", text: "Rename it to report.csv" },
+      reply(id, "Renamed it", 4),
+    ]);
+    const message = rewinds.userMessage(db, scope.thread.id, "u2")!;
+    rewinds.rewind(db, { threadId: scope.thread.id, messageId: "u2", eventId: message.eventId, originalSession: null, forkFromSession: null, forkAt: null });
+    const digests: RunDigest[] = [];
+    vi.spyOn(MemoryService.prototype, "extractor").mockResolvedValue({ extract: async (digest: RunDigest) => (digests.push(digest), result) } as unknown as Extractor);
+
+    memory.onRunFinished(rewound, scope, project);
+    await idle(memory);
+
+    expect(digests).toMatchObject([{ prompts: ["Fix the export"], assistant: ["Fixed the export"] }]);
   });
 
   it("does not distill a run that was waiting when memory learning was turned off, even if it is back on", async () => {

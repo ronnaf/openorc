@@ -1,7 +1,7 @@
 import type { ThreadSearchHit } from "@openorc/protocol";
 import type { Db } from "./database.js";
 import { retiredTaskIds, retiredThreadIds } from "./retired-teams.js";
-import { rewoundEvent } from "./rewinds.js";
+import { shownEvent } from "./rewinds.js";
 
 interface HitRow {
   thread_id: string;
@@ -65,7 +65,7 @@ export const messages = {
          WHERE messages_fts MATCH ? ${where}
            AND t.id NOT IN (${retiredThreadIds})
            AND (k.id IS NULL OR k.id NOT IN (${retiredTaskIds}))
-           AND NOT ${rewoundEvent(INDEXED_EVENT, "f.run_id")}
+           AND ${shownEvent(INDEXED_EVENT, "f.run_id")}
          ORDER BY bm25(messages_fts), f.ts DESC
          LIMIT ?`,
       )

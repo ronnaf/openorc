@@ -53,12 +53,12 @@ const rewind = (row: RewindRow): ThreadRewind => ({
 });
 
 /**
- * SQL that is true for an event a rewind took out of its conversation: its id falls in a range of a branch its rewind
- * doesn't show now. Ranges only hide their own conversation's events. Every reader that leaves rewound events out uses
- * this, given SQL for the event's id and its run's id.
+ * SQL that is true for an event its conversation still shows: its id falls in no range of a branch its rewind doesn't
+ * show now. Ranges only hide their own conversation's events. Every reader that leaves rewound events out uses this,
+ * given SQL for the event's id and its run's id.
  */
-export function rewoundEvent(eventId: string, runId: string): string {
-  return `EXISTS (SELECT 1 FROM runs rewound_run
+export function shownEvent(eventId: string, runId: string): string {
+  return `NOT EXISTS (SELECT 1 FROM runs rewound_run
     JOIN thread_rewinds rw ON rw.thread_id = rewound_run.thread_id
     JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id AND rr.branch <> rw.branch
     WHERE rewound_run.id = ${runId} AND ${eventId} BETWEEN rr.from_event_id AND rr.to_event_id)`;
@@ -150,7 +150,7 @@ export const rewinds = {
          WHERE rw.id = ? AND e.id < COALESCE(
              (SELECT MIN(rr.from_event_id) FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id AND rr.branch <> rw.branch),
              (SELECT MAX(rr.to_event_id) + 1 FROM thread_rewind_ranges rr WHERE rr.rewind_id = rw.id))
-           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+           AND ${shownEvent("e.id", "e.run_id")}
          ORDER BY e.id DESC LIMIT 1`,
       )
       .get(rewindId) as { runId: string } | undefined;
@@ -164,7 +164,7 @@ export const rewinds = {
         `SELECT r.id FROM runs r WHERE r.thread_id = ?
            AND EXISTS (SELECT 1 FROM thread_rewinds WHERE thread_id = r.thread_id)
            AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id)
-           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND NOT ${rewoundEvent("e.id", "e.run_id")})`,
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND ${shownEvent("e.id", "e.run_id")})`,
       )
       .all(threadId) as { id: string }[];
     return new Set(rows.map((row) => row.id));
@@ -196,7 +196,7 @@ export const rewinds = {
       .stmt(
         `SELECT json_extract(${BODY}, '$.messageId') AS id FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
          WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND json_extract(${BODY}, '$.role') = 'user'
-           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+           AND ${shownEvent("e.id", "e.run_id")}
          ORDER BY e.id LIMIT 1`,
       )
       .get(threadId) as { id: string | null } | undefined;
@@ -209,7 +209,7 @@ export const rewinds = {
       .stmt(
         `SELECT e.id, e.run_id AS runId, ${BODY} AS body FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
          WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND json_extract(${BODY}, '$.messageId') = ? AND json_extract(${BODY}, '$.role') = 'user'
-           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+           AND ${shownEvent("e.id", "e.run_id")}
          ORDER BY e.id DESC LIMIT 1`,
       )
       .get(threadId, messageId) as { id: number; runId: string; body: string } | undefined;

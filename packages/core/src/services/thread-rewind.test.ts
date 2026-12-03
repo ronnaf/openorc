@@ -118,7 +118,7 @@ const waiting = (threadId: string, text: string, attachments: string[] = []) => 
 
 const said = (runId: string) => {
   core.ledger.flush();
-  return listEvents(core.db, runId, { kinds: ["message.completed"], shown: true }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
+  return listEvents(core.db, runId, { kinds: ["message.completed"] }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
 };
 
 describe("rewinding a Claude conversation", () => {

@@ -25,7 +25,7 @@ function conversation() {
     for (const event of events) writer.push(event);
     writer.flush();
   };
-  const said = (runId: string, options: { shown?: boolean } = {}) =>
+  const said = (runId: string, options: { includeRewound?: boolean } = {}) =>
     listEvents(db, runId, { kinds: ["message.completed"], ...options }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
   const page = (runId: string) => transcriptPage(db, runId, {}).events.map((event) => (event.type === "message.completed" ? event.text : event.type));
   const found = (query: string) => messages.search(db, query).map((hit) => `${hit.threadTitle}: ${hit.snippet}`);
@@ -37,7 +37,7 @@ function conversation() {
 }
 
 describe("a rewind", () => {
-  it("leaves the message and everything after it out of the transcript, search, the preview and readers that ask", () => {
+  it("leaves the message and everything after it out of the transcript, search, the preview and every reader but those that ask for them", () => {
     const { db, threadId, otherThreadId, run, said, page, found, rewindTo } = conversation();
     run("first", [...exchange("first", 10, "APPLE"), ...exchange("first", 20, "BANANA"), ...exchange("first", 30, "CHERRY")]);
     // Another conversation's events written before the rewind fall inside its range by id, and must stay.
@@ -48,8 +48,8 @@ describe("a rewind", () => {
     expect(rewind).toMatchObject({ branch: "rewound", originalSession: "original", forkFromSession: "original", forkAt: "reply" });
     expect(page("first")).toEqual(["Remember APPLE", "Noted APPLE", "turn.completed"]);
     expect(transcriptPage(db, "first", { turns: 1 })).toMatchObject({ fromTurn: 0 });
-    expect(said("first", { shown: true })).toEqual(["Remember APPLE", "Noted APPLE"]);
-    expect(said("first")).toHaveLength(6);
+    expect(said("first")).toEqual(["Remember APPLE", "Noted APPLE"]);
+    expect(said("first", { includeRewound: true })).toHaveLength(6);
     expect(found("Noted").sort()).toEqual(["Code words: Noted APPLE", "Elsewhere: Noted BANANA"]);
     expect(lastThreadMessage(db, threadId, 100)).toMatchObject({ text: "Noted APPLE" });
     expect(rewinds.userMessage(db, threadId, "user-Remember CHERRY")).toBeNull();
