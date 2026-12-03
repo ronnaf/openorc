@@ -48,17 +48,17 @@ export class ThreadSessions {
   /**
    * Closes the conversation's idle process, then says how the next run picks up its session. A conversation that went
    * on with another Claude account takes its newest session along: Claude resumes the copy, or starts over with a
-   * handoff when there is none to carry.
+   * handoff when there is none to carry. A rewound branch that starts a fresh session gets a handoff of what still shows.
    */
   async next(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined, account: string | null): Promise<Pick<StartRunInput, "resume" | "resumeFrom" | "handoff">> {
     await this.closeIdle(thread);
     if (account) thread = threads.update(this.deps.db, thread.id, { claudeAccountId: account });
-    const rewound = agent === "claude" && !fresh ? rewindStart(this.deps.db, thread) : null;
-    if (rewound) return rewound;
-    const moved = agent === "claude" && !thread.orclingId ? movedSession(thread, own) : null;
+    const rewound = fresh ? null : rewindStart(this.deps.db, thread, agent);
+    if (rewound?.resumeFrom) return rewound;
+    const moved = !rewound && agent === "claude" && !thread.orclingId ? movedSession(thread, own) : null;
     const carried = moved && !fresh ? await this.carry(thread, moved) : null;
     if (carried) return { resume: false, resumeFrom: carried };
-    const restart = Boolean(fresh || moved);
+    const restart = Boolean(fresh || moved || rewound);
     const handoff = this.deps.handoffFor(thread, own, agent, restart);
     return { resume: !restart, ...(restart ? {} : ((await this.forkSource(thread, agent)) ?? {})), ...(handoff ? { handoff } : {}) };
   }
@@ -77,11 +77,20 @@ export class ThreadSessions {
    * account than its parent's, as its project's default once the project stopped using the parent's, takes a copy of
    * the parent's newest session along.
    */
-  private async forkSource(thread: Thread, agent: AgentKind): Promise<Pick<StartRunInput, "resumeFrom"> | null> {
+  private async forkSource(thread: Thread, agent: AgentKind): Promise<Pick<StartRunInput, "resumeFrom" | "handoff"> | null> {
     const { db } = this.deps;
     if (!thread.forkedFromId || runs.lastSession(db, { threadId: thread.id }, agent, null, thread.claudeAccountId ?? undefined)) return null;
-    const start = agent === "claude" ? forkViews.get(db, thread.id)?.start : null;
-    if (start) return "fresh" in start ? null : { resumeFrom: { ...start, fork: true } };
+    const view = agent === "claude" ? forkViews.get(db, thread.id) : null;
+    if (view?.start && "fresh" in view.start) {
+      const handoff = this.deps.handoffFor(
+        thread,
+        view.runIds.flatMap((runId) => runs.get(db, runId) ?? []),
+        agent,
+        true,
+      );
+      return handoff ? { handoff } : null;
+    }
+    if (view?.start) return { resumeFrom: { ...view.start, fork: true } };
     const until = thread.createdAt;
     const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined, { until });
     if (parentSession) return { resumeFrom: { sessionId: parentSession, fork: true } };
@@ -132,8 +141,9 @@ export function forkStart(db: Db, parent: Thread): ForkStart | null {
   return { sessionId: from.sessionId, ...(from.at ? { at: from.at } : {}) };
 }
 
-/** After a rewind, undo or redo, the shown branch's first run picks up the session the rewind keeps for it. */
-function rewindStart(db: Db, thread: Thread): SessionStart | null {
+/** After a rewind, undo or redo, the shown branch's first Claude run picks up the session the rewind keeps for it. */
+function rewindStart(db: Db, thread: Thread, agent: AgentKind = "claude"): SessionStart | null {
+  if (agent !== "claude") return null;
   const all = rewinds.list(db, thread.id);
   if (!all.length || shownBranchSession(db, thread)) return null;
   return branchStart(all, all.length - 1);

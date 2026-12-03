@@ -188,9 +188,9 @@ export class ThreadRewinds {
   }
 }
 
-/** The message whose rewind starts the agent afresh: the conversation's first, unless it carries on from a fork's parent. */
+/** The message whose rewind starts the agent afresh: the one the conversation opens with, unless it carries on from a fork's parent. */
 function startsAfresh(db: Db, thread: Thread): string | null {
-  return thread.forkedFromId ? null : rewinds.firstUserMessage(db, thread.id);
+  return thread.forkedFromId ? null : rewinds.openingUserMessage(db, thread.id);
 }
 
 /**

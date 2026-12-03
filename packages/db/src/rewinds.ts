@@ -190,17 +190,19 @@ export const rewinds = {
     return rows.flatMap((row) => (row.id ? [row.id] : []));
   },
 
-  /** The first user message the conversation still shows: going back to it starts the agent afresh. */
-  firstUserMessage(db: Db, threadId: string): string | null {
+  /**
+   * The user message the conversation still opens with: going back to it starts the agent afresh. Null when it opens
+   * with something else, such as the kickoff of an agent that started it, which the agent would forget.
+   */
+  openingUserMessage(db: Db, threadId: string): string | null {
     const row = db
       .stmt(
-        `SELECT json_extract(${BODY}, '$.messageId') AS id FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
-         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND json_extract(${BODY}, '$.role') = 'user'
-           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+        `SELECT json_extract(${BODY}, '$.messageId') AS id, json_extract(${BODY}, '$.role') AS role FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
+         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND NOT ${rewoundEvent("e.id", "e.run_id")}
          ORDER BY e.id LIMIT 1`,
       )
-      .get(threadId) as { id: string | null } | undefined;
-    return row?.id ?? null;
+      .get(threadId) as { id: string | null; role: string } | undefined;
+    return row?.role === "user" ? row.id : null;
   },
 
   /** A user message the conversation still shows, by OpenOrc's id for it. */

@@ -147,15 +147,22 @@ export class ThreadAgentTools {
   }
 
   /** A fresh start, or a provider or Claude account that cannot read any earlier session here, gets a brief instead of the session. */
+  /** A brief for an agent that can't pick up the conversation's session; none when nothing of it shows. */
   handoffFor(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined): string | undefined {
     if (own.length === 0) return undefined;
     const account = thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
     const resumable = own.some((run) => run.agent === agent && (agent !== "claude" || (run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT) === account));
-    return fresh || !resumable ? this.handoffBrief(thread, own) : undefined;
+    if (!fresh && resumable) return undefined;
+    const conversation = this.shownConversation(thread, own);
+    return conversation.length ? briefOf(thread, conversation) : undefined;
   }
 
   /** What the previous agent and the user said, clipped, for an agent that joins the thread cold. */
   handoffBrief(thread: Thread, own: Run[]): string {
+    return briefOf(thread, this.shownConversation(thread, own));
+  }
+
+  private shownConversation(thread: Thread, own: Run[]): ThreadMessage[] {
     const conversation = this.context.messages(thread.id);
     for (const run of own.slice(-6)) {
       for (const ev of listEvents(this.db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000, shown: true })) {
@@ -163,14 +170,7 @@ export class ThreadAgentTools {
         conversation.push({ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts });
       }
     }
-    conversation.sort((a, b) => a.createdAt - b.createdAt);
-    const prompts = conversation.filter((m) => m.role === "user").map((m) => m.text.trim());
-    const replies = conversation.filter((m) => m.role === "assistant" && m.text.trim()).map((m) => m.text.trim());
-    const lines = [`Handoff: this thread ("${thread.title}") was worked on by another agent before you. You cannot see its session, so here is the gist.`];
-    if (prompts.length > 0) lines.push("", "What the user asked, most recent last:", ...prompts.slice(-4).map((p) => `- ${clip(p.replace(/\s+/g, " "), 400)}`));
-    if (replies.length > 0) lines.push("", "The previous agent's last reply:", clip(replies[replies.length - 1] ?? "", 1500));
-    lines.push("", "Continue from here. Check the working tree before assuming what was done.");
-    return lines.join("\n");
+    return conversation.sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /* Agent-facing tools, scoped to the calling run */
@@ -520,4 +520,14 @@ export class ThreadAgentTools {
     if (target.id === thread.id) return { message: "That is this thread." };
     return { thread, target };
   }
+}
+
+function briefOf(thread: Thread, conversation: ThreadMessage[]): string {
+  const prompts = conversation.filter((m) => m.role === "user").map((m) => m.text.trim());
+  const replies = conversation.filter((m) => m.role === "assistant" && m.text.trim()).map((m) => m.text.trim());
+  const lines = [`Handoff: this thread ("${thread.title}") was worked on by another agent before you. You cannot see its session, so here is the gist.`];
+  if (prompts.length > 0) lines.push("", "What the user asked, most recent last:", ...prompts.slice(-4).map((p) => `- ${clip(p.replace(/\s+/g, " "), 400)}`));
+  if (replies.length > 0) lines.push("", "The previous agent's last reply:", clip(replies[replies.length - 1] ?? "", 1500));
+  lines.push("", "Continue from here. Check the working tree before assuming what was done.");
+  return lines.join("\n");
 }

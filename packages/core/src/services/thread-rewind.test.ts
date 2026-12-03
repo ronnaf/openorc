@@ -154,6 +154,45 @@ describe("rewinding a Claude conversation", () => {
     const spec = await nextMessage(thread, "Begin again", "m3");
     expect(spec.resumeSessionId).toBeUndefined();
     expect(spec.forkSession).toBeUndefined();
+    expect(spec.systemPromptAppendix).not.toContain("Handoff");
+  });
+
+  it("goes back to Claude's reply for the user's first message in a conversation another agent started", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Started", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    const run = await core.threads.continueThread(thread.id, {
+      agent: "claude",
+      model: undefined,
+      effort: undefined,
+      attachments: undefined,
+      mode: "act",
+      permissionMode: "trusted",
+      prompt: "Kickoff from the agent that started this",
+      promptRole: "system",
+      promptMessageId: "k1",
+    });
+    await turn(thread, "kicked off\n");
+    await core.runs.send(run.id, "First from the user", { messageId: "m1" });
+    await turn(thread, "one\n");
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" });
+
+    expect(cutPoint).toHaveBeenCalledWith(expect.objectContaining({ messageId: "m1" }));
+    expect(await nextMessage(thread, "Again", "m2")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+  });
+
+  it("hands what still shows to a fresh session when Claude's session has nothing above the message", async () => {
+    const { thread } = await conversation();
+    cutPoint.mockResolvedValueOnce({ fresh: true });
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const fork = core.threads.fork(thread.id);
+
+    const spec = await nextMessage(thread, "Second, again", "m3");
+    expect(spec.resumeSessionId).toBeUndefined();
+    expect(spec.systemPromptAppendix).toContain("- First");
+    expect(spec.systemPromptAppendix).not.toContain("Second");
+    const forked = await nextMessage(fork, "From the fork", "f1");
+    expect(forked.resumeSessionId).toBeUndefined();
+    expect(forked.systemPromptAppendix).toContain("- First");
   });
 
   it("leaves the files alone for the conversation only, and the conversation and queue alone for the files only", async () => {
