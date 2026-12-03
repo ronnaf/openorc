@@ -353,6 +353,10 @@ export const RunSpec = z.object({
   resumedSubagents: z.array(z.object({ nativeId: z.string(), taskId: z.string(), title: z.string(), parentSubagentId: z.string().optional(), endedAt: z.number() })).optional(),
   /** With resumeSessionId: continue as a new session that branches off the old one instead of appending to it. */
   forkSession: z.boolean().optional(),
+  /** With forkSession: the fork keeps the conversation only up to this line of the old session, as a rewind needs. */
+  resumeSessionAt: z.string().optional(),
+  /** OpenOrc's id of the prompt's message, which the agent records it under where it can. */
+  promptMessageId: z.string().optional(),
   permissionMode: z.enum(["review", "trusted", "autonomous"]).default("trusted"),
   systemPromptAppendix: z.string().optional(),
   mcpUrl: z.string().url().optional(),

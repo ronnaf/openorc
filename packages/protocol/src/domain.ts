@@ -269,6 +269,10 @@ export function isDetachedCopy(thread: Pick<Thread, "worktreePath" | "branch">):
   return thread.worktreePath !== null && thread.branch === null;
 }
 
+/** Which side of a rewind shows: the conversation taken back to the message (`rewound`), or as it went on before (`original`). */
+export const RewindBranch = z.enum(["rewound", "original"]);
+export type RewindBranch = z.infer<typeof RewindBranch>;
+
 export const ThreadSummary = Thread.extend({
   /** Direct children omitted from this list response, after paging and visibility exceptions. */
   hiddenChildren: z.number().int().nonnegative().optional(),
@@ -328,6 +332,11 @@ export const ThreadSummary = Thread.extend({
   liveRunId: z.string().nullable().optional(),
   taskCount: z.number().int(),
   openTaskCount: z.number().int(),
+  /**
+   * Where the conversation was rewound, oldest first: the marker follows run `afterRunId` (null: at the top), and
+   * `branch` says which side shows. Only the latest is undoable. Absent without rewinds and in older cached summaries.
+   */
+  rewinds: z.array(z.object({ id: z.string(), afterRunId: z.string().nullable(), branch: RewindBranch, undoable: z.boolean() })).optional(),
 });
 export type ThreadSummary = z.infer<typeof ThreadSummary>;
 
@@ -385,6 +394,19 @@ export type ThreadCheckpoint = z.infer<typeof ThreadCheckpoint>;
 export interface TurnFileChanges {
   files: { path: string; added: number | null; removed: number | null }[];
   patch: string | null;
+}
+
+/** What going back to one of the user's messages would change, for its confirmation. */
+export interface RewindPreview {
+  message: { text: string; attachments: string[] };
+  /** The checkpoint of the files just before the message; null when none was saved then. */
+  checkpointId: string | null;
+  /** What putting the files back changes in each, in lines; null counts for a binary file. */
+  files: TurnFileChanges["files"];
+  /** Why the files can't go back, which leaves only the conversation; null when they can. */
+  filesBlocked: string | null;
+  /** Commands the agent left running, which a rewind stops. */
+  commands: BackgroundCommand[];
 }
 
 /** A session found in a CLI's own history for this project, offered for import. */

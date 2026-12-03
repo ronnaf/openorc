@@ -18,6 +18,7 @@ import type { AgentLaunchEnvironment } from "../launch-environment.js";
 import { definedEnv, launchPlace, type LaunchPlace } from "../agent-host.js";
 import { stripAnsi } from "../jsonrpc.js";
 import { connectorsOffSettings, sharedServersForRun } from "./shared-mcp.js";
+import { claudeCutPoint, claudeMessageUuid, type RewindCut, type RewindCutInput } from "./rewind.js";
 
 export interface ClaudeAdapterOptions {
   /** Path or name of the Claude Code binary. Never modified, never bundled. */
@@ -39,9 +40,18 @@ export function withAttachments(prompt: string, attachments: string[] | undefine
   return withAttachedFiles(prompt, attachments ?? [], "open with the Read tool");
 }
 
-/** One line of Claude Code's stream-json input: a user turn, or a mid-turn message when a turn is running. */
-export function userMessageLine(text: string, attachments?: string[]): string {
-  return JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: withAttachments(text, attachments) }] }, parent_tool_use_id: null, session_id: "" });
+/**
+ * One line of Claude Code's stream-json input: a user turn, or a mid-turn message when a turn is running. Claude records
+ * a line that names its uuid under that uuid, which is how a rewind finds OpenOrc's message in the session later.
+ */
+export function userMessageLine(text: string, attachments?: string[], messageId?: string): string {
+  return JSON.stringify({
+    type: "user",
+    ...(messageId ? { uuid: claudeMessageUuid(messageId) } : {}),
+    message: { role: "user", content: [{ type: "text", text: withAttachments(text, attachments) }] },
+    parent_tool_use_id: null,
+    session_id: "",
+  });
 }
 
 /**
@@ -148,6 +158,11 @@ export class ClaudeAdapter {
   start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle {
     return startClaudeSession(spec, prepareClaudeLaunch(spec, launch, this.options), this.options);
   }
+
+  /** Where the session is cut to take the conversation back to a message. */
+  cutPoint(input: RewindCutInput): Promise<RewindCut> {
+    return claudeCutPoint(input);
+  }
 }
 
 /**
@@ -166,6 +181,15 @@ function isolationArgs(spec: RunSpec, restricted: boolean, strictMcp: boolean): 
  */
 function artifactTool(spec: Pick<RunSpec, "mode">, env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; listed: string[] } {
   return spec.mode === "plan" ? { env, listed: [] } : { env: withArtifactTool(env), listed: ["Artifact"] };
+}
+
+/**
+ * A new session, or an earlier one picked up. A fork continues the transcript under a new session id, so the original
+ * keeps its own history; a rewind's fork keeps the conversation only up to the line it names.
+ */
+function sessionArgs(spec: RunSpec): string[] {
+  if (!spec.resumeSessionId) return ["--session-id", spec.runId];
+  return ["--resume", spec.resumeSessionId, ...(spec.forkSession ? ["--fork-session"] : []), ...(spec.resumeSessionAt ? ["--resume-session-at", spec.resumeSessionAt] : [])];
 }
 
 /** The tools a restricted run keeps. */
@@ -227,11 +251,7 @@ function prepareClaudeLaunch(spec: RunSpec, launch: AgentLaunchEnvironment, opti
     if (spec.model) args.push("--model", spec.model);
     if (spec.effort) args.push("--effort", spec.effort);
     if (spec.maxTurns) args.push("--max-turns", String(spec.maxTurns));
-    if (spec.resumeSessionId) {
-      args.push("--resume", spec.resumeSessionId);
-      // A fork continues the transcript under a new session id, so the original keeps its own history.
-      if (spec.forkSession) args.push("--fork-session");
-    } else args.push("--session-id", spec.runId);
+    args.push(...sessionArgs(spec));
     if (spec.systemPromptAppendix || spec.mode === "plan")
       args.push(
         "--append-system-prompt",
@@ -353,11 +373,11 @@ function startClaudeSession(spec: RunSpec, prepared: ReturnType<typeof prepareCl
     });
   const stopTask = (taskId: string) => write(controlRequest({ subtype: "stop_task", task_id: taskId }));
   /** Attachments are files on this Mac; a host gets copies, and the line names those. */
-  const userLine = async (text: string, attachments?: string[]): Promise<string> => userMessageLine(text, place.host && attachments?.length ? await place.host.upload(attachments) : attachments);
+  const userLine = async (text: string, attachments?: string[], id?: string) => userMessageLine(text, place.host && attachments?.length ? await place.host.upload(attachments) : attachments, id);
   /** One user line, remembered as mid-turn input when a turn is running. */
-  const writeUser = async (text: string, attachments?: string[]): Promise<void> => {
+  const writeUser = async (text: string, attachments?: string[], messageId?: string): Promise<void> => {
     const midTurn = activeTurn;
-    await write(await userLine(text, attachments));
+    await write(await userLine(text, attachments, messageId));
     if (midTurn) midTurnWrites += 1;
   };
   const completeTurn = (ev: Extract<AgentEvent, { type: "turn.completed" }>): void => {
@@ -478,8 +498,8 @@ function startClaudeSession(spec: RunSpec, prepared: ReturnType<typeof prepareCl
       timer.unref();
       proc.once("close", () => clearTimeout(timer));
     },
-    send: async (text, attachments) => {
-      await writeUser(text, attachments);
+    send: async (text, attachments, messageId) => {
+      await writeUser(text, attachments, messageId);
       activeTurn = true;
     },
     ...claudeTaskControls(
@@ -594,7 +614,7 @@ function startClaudeSession(spec: RunSpec, prepared: ReturnType<typeof prepareCl
 
   // The first turn is the prompt. A process that cannot take it reports through its exit.
   activeTurn = true;
-  void userLine(spec.prompt, spec.attachments)
+  void userLine(spec.prompt, spec.attachments, spec.promptMessageId)
     .then(write)
     .catch(() => {
       activeTurn = false;

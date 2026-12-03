@@ -47,6 +47,7 @@ import {
   PushState,
   QueuedMessage,
   ReviewComment,
+  RewindBranch,
   Run,
   RunMode,
   Schedule,
@@ -61,6 +62,7 @@ import {
   ThreadSearchHit,
   ThreadSummary,
   type TurnFileChanges,
+  type RewindPreview,
   WorkspaceMode,
 } from "./domain.js";
 import { AgentEvent, AgentKind, ApprovalDecision, Frame } from "./events.js";
@@ -235,6 +237,14 @@ export const rpcParams = {
   "threads.restore": z.object({ id: z.string(), checkpointId: z.string(), requestKey: z.string().min(1).max(200).optional() }),
   /** The files a restore would change, for its confirmation. */
   "threads.restorePreview": z.object({ id: z.string(), checkpointId: z.string() }),
+  /** What going back to one of the user's messages would change: its files, and the commands it stops. */
+  "threads.rewindPreview": z.object({ id: z.string(), messageId: z.string() }),
+  /** The user's messages Claude can no longer go back to, because its session compacted after them. */
+  "threads.rewindBlocked": z.object({ id: z.string() }),
+  /** Takes the conversation, its files, or both back to before one of the user's messages. The message comes back as a draft. */
+  "threads.rewind": z.object({ id: z.string(), messageId: z.string(), restore: z.enum(["all", "conversation", "files"]) }),
+  /** Undo or redo the conversation's latest rewind. Files stay as they are. */
+  "threads.rewindSwitch": z.object({ id: z.string(), rewindId: z.string(), to: RewindBranch }),
   /** Sessions the CLIs keep for this project that are not threads yet. */
   "threads.importable": z.object({ projectId: z.string() }),
   "threads.import": z.object({ projectId: z.string(), sessions: z.array(z.object({ agent: AgentKind, path: z.string() })).min(1) }),
@@ -630,6 +640,10 @@ export interface RpcResults
   "threads.turnChanges": TurnFileChanges;
   "threads.restore": null;
   "threads.restorePreview": ChangePreview;
+  "threads.rewindPreview": RewindPreview;
+  "threads.rewindBlocked": { messageIds: string[] };
+  "threads.rewind": { draft: { text: string; attachments: string[] } | null };
+  "threads.rewindSwitch": null;
   "threads.importable": ImportableSession[];
   "threads.import": Thread[];
   "threads.send": null;
