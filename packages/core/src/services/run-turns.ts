@@ -3,7 +3,7 @@ import { runs, threads, type Db } from "@openorc/db";
 import { type AgentEvent, type AgentKind, type Run, type Thread } from "@openorc/protocol";
 import { randomUUID } from "node:crypto";
 import type { Logger } from "../transport.js";
-import { occupied, working, type ContinueSettings, type LiveRun, type RunHooks, type RunScope, type SendOptions, type StartRunInput } from "./run-types.js";
+import { newMessageId, occupied, working, type ContinueSettings, type LiveRun, type RunHooks, type RunScope, type SendOptions, type StartRunInput } from "./run-types.js";
 import { withOutsideNote, type OutsideChanges, type TurnStartCapture } from "./turn-start-checkpoint.js";
 import { executionProject } from "./workspace-home.js";
 
@@ -116,7 +116,7 @@ export class RunTurns {
     markUnprompted(entry, startsTurn, options.unprompted);
     this.deps.invalidate(this.deps.keysFor(entry.scope));
     // The provider can record the message under this id, so the id exists before the provider has the message.
-    const messageId = options.messageId ?? `${role}-${randomUUID()}`;
+    const messageId = options.messageId ?? newMessageId(role);
     try {
       const outside = startsTurn ? await this.captureTurnStart(entry) : null;
       await entry.handle.send(withOutsideNote(this.withTurnNote(entry, text), outside), attachments, messageId);

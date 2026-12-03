@@ -1,5 +1,6 @@
 import type { AgentLaunchEnvironment, RewindCut, RewindCutInput, RunHandle } from "@openorc/agents";
 import type { AgentEvent, AgentKind, BackgroundCommand, CorePush, HarnessId, PermissionPreset, Project, Run, RunMode, RunSpec, Task, Thread, Usage } from "@openorc/protocol";
+import { randomUUID } from "node:crypto";
 import type { AppAction } from "./app-actions.js";
 import type { EnvSnapshot } from "./shell-environment.js";
 import type { WorkspaceLease } from "./workspace-writers.js";
@@ -191,7 +192,7 @@ export interface LiveRun {
 
 /** Values settled before the writer lease is acquired; no process or lease is owned yet. */
 export interface PreparedSession {
-  input: StartRunInput;
+  input: StartRunInput & { promptMessageId: string };
   taskImages: string[];
   cwd: string;
   runId: string;
@@ -219,6 +220,11 @@ export function working(entry: LiveRun): boolean {
 /** The agent is at work, or a command it left running in the background still runs. Closing the process would end them. */
 export function occupied(entry: LiveRun): boolean {
   return working(entry) || entry.commands.length > 0;
+}
+
+/** The id a message is recorded under when no window named it first. */
+export function newMessageId(role: "user" | "system"): string {
+  return `${role}-${randomUUID()}`;
 }
 
 export interface PendingApproval {
