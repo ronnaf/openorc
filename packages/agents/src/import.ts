@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
@@ -54,6 +54,52 @@ const when = (v: unknown, fallback: number): number => {
   return Number.isFinite(t) ? t : fallback;
 };
 
+/** The folders a project's sessions ran in. */
+export interface SessionFolders {
+  /** The folders as the caller named them: the root first, then its worktrees. */
+  readonly named: readonly string[];
+  /** Whether a session that ran in this folder belongs to the project. */
+  has(cwd: string): Promise<boolean>;
+}
+
+/** A folder as the disk has it now: links followed, and one since removed placed under what is left of its parents. */
+async function onDisk(folder: string): Promise<string> {
+  let at = path.resolve(folder);
+  let gone = "";
+  for (;;) {
+    try {
+      return path.join(await realpath(at), gone);
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(folder);
+      gone = path.join(path.basename(at), gone);
+      at = up;
+    }
+  }
+}
+
+/**
+ * A project's folders: its root under any path that still leads there (a moved project keeps its old
+ * sessions when a link stands at the old path), the worktrees the caller names, and the worktrees
+ * Claude Code makes inside the root, which may be gone by now.
+ */
+export function sessionFolders(root: string, worktrees: string[] = []): SessionFolders {
+  const named = [root, ...worktrees];
+  const known = Promise.all(named.map(onDisk)).then((all) => ({ own: path.join(all[0] as string, ".claude", "worktrees") + path.sep, all: new Set(all) }));
+  const asked = new Map<string, Promise<boolean>>();
+  return {
+    named,
+    has(cwd) {
+      let answer = asked.get(cwd);
+      if (!answer) {
+        answer = Promise.all([known, onDisk(cwd)]).then(([k, real]) => k.all.has(real) || real.startsWith(k.own));
+        asked.set(cwd, answer);
+      }
+      return answer;
+    },
+  };
+}
+
 /* Claude Code: ~/.claude/projects/<cwd with every other character as ->/<session>.jsonl */
 
 export function claudeProjectDir(cwd: string, home = os.homedir()): string {
@@ -80,34 +126,88 @@ function claudeUserText(message: Record<string, unknown> | null): string | null 
 /** A caller's memory of files it has read: a file, null for one that was not a session, undefined to read it. */
 export type SessionCache = (file: string) => Promise<SessionFile | null | undefined>;
 
-export async function listClaudeSessions(cwd: string, home = os.homedir(), cache?: SessionCache): Promise<SessionFile[]> {
-  const dir = claudeProjectDir(cwd, home);
-  let names: string[];
-  try {
-    names = (await readdir(dir)).filter((n) => n.endsWith(".jsonl"));
-  } catch {
-    return [];
+/** The folder a transcript's session started in, from its first row that says. */
+async function claudeCwd(file: string): Promise<string | null> {
+  for await (const row of lines(file)) {
+    const cwd = str(row["cwd"]);
+    if (cwd) return cwd;
   }
+  return null;
+}
+
+/** The folder a history folder's sessions ran in: its first transcript that says, as one may hold a summary alone. */
+async function folderCwd(dir: string): Promise<string | null> {
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const cwd = name.endsWith(".jsonl") ? await claudeCwd(path.join(dir, name)) : null;
+    if (cwd) return cwd;
+  }
+  return null;
+}
+
+/**
+ * Claude names a session's folder after the path it started in, so a project's sessions sit in one folder
+ * per path it was ever worked from. The folders of the named paths are sure; any other is the project's
+ * when its sessions ran there.
+ */
+async function claudeSessionDirs(folders: SessionFolders, home: string): Promise<string[]> {
+  const store = path.join(home, ".claude", "projects");
+  const sure = new Set(folders.named.map((folder) => claudeProjectDir(folder, home)));
+  const out: string[] = [];
+  for (const name of await readdir(store).catch(() => [] as string[])) {
+    const dir = path.join(store, name);
+    if (sure.has(dir)) {
+      out.push(dir);
+      continue;
+    }
+    const cwd = await folderCwd(dir);
+    if (cwd && (await folders.has(cwd))) out.push(dir);
+  }
+  return out;
+}
+
+export async function listClaudeSessions(folders: SessionFolders, home = os.homedir(), cache?: SessionCache): Promise<SessionFile[]> {
   const out: SessionFile[] = [];
-  for (const name of names) {
-    const file = path.join(dir, name);
-    const hit = cache ? await cache(file) : undefined;
-    const meta = hit === undefined ? await claudeMeta(file, cwd) : hit;
-    if (meta) out.push(meta);
+  for (const dir of await claudeSessionDirs(folders, home)) {
+    for (const name of (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".jsonl"))) {
+      const file = path.join(dir, name);
+      const hit = cache ? await cache(file) : undefined;
+      const meta = hit === undefined ? await claudeMeta(file, folders) : hit;
+      if (meta) out.push(meta);
+    }
   }
   return out.sort((a, b) => b.startedAt - a.startedAt);
 }
 
-async function claudeMeta(file: string, cwd: string): Promise<SessionFile | null> {
+/**
+ * The name a session was given, read from its transcript's rows: the user's own over the one Claude wrote, and the
+ * last of each, since either can be given again.
+ */
+function sessionNames() {
+  let own: string | null = null;
+  let written: string | null = null;
+  const said = (value: unknown) => str(value)?.trim() || null;
+  return {
+    read(row: Record<string, unknown>): void {
+      if (row["type"] === "custom-title") own = said(row["customTitle"]) ?? own;
+      else if (row["type"] === "ai-title") written = said(row["aiTitle"]) ?? written;
+    },
+    /** The name given, or the session's first words where none was. */
+    orElse: (first: string): string => own ?? written ?? first,
+  };
+}
+
+async function claudeMeta(file: string, folders: SessionFolders): Promise<SessionFile | null> {
   const s = await stat(file);
   let sessionId: string | null = null;
   let title: string | null = null;
+  const names = sessionNames();
   let messages = 0;
   let startedAt = s.birthtimeMs;
   let endedAt = s.mtimeMs;
   let sawCwd: string | null = null;
   for await (const row of lines(file)) {
     const type = row["type"];
+    names.read(row);
     if (type !== "user" && type !== "assistant") continue;
     if (row["isSidechain"] === true || row["isMeta"] === true) continue;
     sessionId ??= str(row["sessionId"]);
@@ -123,12 +223,12 @@ async function claudeMeta(file: string, cwd: string): Promise<SessionFile | null
     } else messages += 1;
   }
   if (!sessionId || messages === 0 || !title) return null;
-  if (sawCwd && path.resolve(sawCwd) !== path.resolve(cwd)) return null;
-  return { agent: "claude", path: file, sessionId, cwd: sawCwd, title, messages, startedAt, endedAt };
+  if (sawCwd && !(await folders.has(sawCwd))) return null;
+  return { agent: "claude", path: file, sessionId, cwd: sawCwd, title: names.orElse(title), messages, startedAt, endedAt };
 }
 
-export async function readClaudeSession(file: string, runId: string, cwd: string): Promise<ImportedSession | null> {
-  const meta = await claudeMeta(file, cwd);
+export async function readClaudeSession(file: string, runId: string, folders: SessionFolders): Promise<ImportedSession | null> {
+  const meta = await claudeMeta(file, folders);
   if (!meta) return null;
   const events: AgentEvent[] = [];
   const toolNames = new Map<string, string>();
@@ -215,18 +315,18 @@ function codexText(content: unknown): string {
     .join("\n");
 }
 
-export async function listCodexSessions(cwd: string, home = os.homedir(), cache?: SessionCache): Promise<SessionFile[]> {
+export async function listCodexSessions(folders: SessionFolders, home = os.homedir(), cache?: SessionCache): Promise<SessionFile[]> {
   const files = await walk(codexSessionsDir(home), 3);
   const out: SessionFile[] = [];
   for (const file of files) {
     const hit = cache ? await cache(file) : undefined;
-    const meta = hit === undefined ? await codexMeta(file, cwd) : hit;
+    const meta = hit === undefined ? await codexMeta(file, folders) : hit;
     if (meta) out.push(meta);
   }
   return out.sort((a, b) => b.startedAt - a.startedAt);
 }
 
-async function codexMeta(file: string, cwd: string): Promise<SessionFile | null> {
+async function codexMeta(file: string, folders: SessionFolders): Promise<SessionFile | null> {
   const s = await stat(file);
   let sessionId: string | null = null;
   let sawCwd: string | null = null;
@@ -241,7 +341,7 @@ async function codexMeta(file: string, cwd: string): Promise<SessionFile | null>
       sawCwd = str(payload["cwd"]);
       startedAt = when(payload["timestamp"] ?? row["timestamp"], startedAt);
       // The wrong project: stop reading before the transcript.
-      if (sawCwd && path.resolve(sawCwd) !== path.resolve(cwd)) return null;
+      if (sawCwd && !(await folders.has(sawCwd))) return null;
       continue;
     }
     if (row["type"] !== "response_item" || payload?.["type"] !== "message") continue;
@@ -258,8 +358,8 @@ async function codexMeta(file: string, cwd: string): Promise<SessionFile | null>
   return { agent: "codex", path: file, sessionId, cwd: sawCwd, title, messages, startedAt, endedAt };
 }
 
-export async function readCodexSession(file: string, runId: string, cwd: string): Promise<ImportedSession | null> {
-  const meta = await codexMeta(file, cwd);
+export async function readCodexSession(file: string, runId: string, folders: SessionFolders): Promise<ImportedSession | null> {
+  const meta = await codexMeta(file, folders);
   if (!meta) return null;
   const events: AgentEvent[] = [{ type: "session.started", runId, ts: meta.startedAt, agent: "codex", externalSessionId: meta.sessionId, model: null }];
   const callNames = new Map<string, string>();

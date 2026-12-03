@@ -121,7 +121,6 @@
   flex-shrink: 0;
 }
 .usage-account-identity :is(h2, p),
-.usage-window-label :is(h3, p),
 .usage-credit h3 {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -178,10 +177,12 @@
 .usage-account-details[hidden] {
   display: none;
 }
-/* Limits sit side by side: a 48px ring, the share used as a stat, then the limit and its reset. */
+/* A limit is a 48px ring, the share left as a stat, then the limit's name and its reset, which are what the
+   card is read for: they are never cut short. Limits sit side by side only where each keeps room for its
+   words, and one to a row otherwise; a line too long for its column wraps. */
 .usage-windows {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 16px 20px;
 }
 .usage-window {

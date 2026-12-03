@@ -4,14 +4,15 @@ import { Button, Dialog, Field, Select } from "../components/ui";
 import { cn } from "../lib/cn";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { openThread } from "../lib/router";
-import { relativeTime } from "@openorc/client";
+import { useLayout } from "../lib/layout";
+import { relativeTime, threadResolved } from "@openorc/client";
 
 const agentLabel: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 
 function importEmptyState(projectId: string | undefined, loading: boolean, sessionCount: number) {
   if (!projectId) return <div className="text-base text-ink-3">Add a project first.</div>;
   if (loading) return <div className="text-base text-ink-3">Reading the CLIs' history…</div>;
-  if (sessionCount === 0) return <div className="text-base text-ink-3">Neither Claude Code nor Codex has sessions for this project.</div>;
+  if (sessionCount === 0) return <div className="text-base text-ink-3">Neither Claude Code nor Codex has sessions that started in this project’s folder or one of its worktrees.</div>;
   return null;
 }
 
@@ -56,7 +57,7 @@ export function ImportSessionsDialog({ open, projectId: given, onOpenChange }: {
       ) : null}
       {emptyState ?? (
         <>
-          <p className="text-sm text-ink-3 mb-2">Sessions you ran from a terminal in this repository. Each becomes a thread that continues where the terminal left off.</p>
+          <p className="text-sm text-ink-3 mb-2">Sessions you ran from a terminal in this repository or one of its worktrees. Each becomes a thread that continues where the terminal left off.</p>
           <div className="-mx-3 max-h-80 overflow-y-auto">
             {sessions.map((s) => {
               const done = Boolean(s.threadId);
@@ -90,6 +91,8 @@ export function ImportSessionsDialog({ open, projectId: given, onOpenChange }: {
                       onOpenChange(false);
                       const first = threads[0];
                       if (threads.length === 1 && first) openThread(first.id);
+                      // A session keeps its own dates, so an old one is filed under Resolved: open it, so what came in is on screen.
+                      else if (threads.some((thread) => threadResolved(thread, Date.now()))) useLayout.getState().openSection("resolved", projectId);
                     },
                   },
                 );

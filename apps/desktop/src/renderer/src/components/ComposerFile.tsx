@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Attachment } from "../lib/composer-attachments";
 import { cn } from "../lib/cn";
 import { formatBytes } from "../lib/file-imports";
 import { FileText, X } from "./icons";
+import { ImageViewerDialog } from "./ThreadImages";
 import { TextButton } from "./ui";
 import "./composer-file.css";
 
@@ -23,10 +24,16 @@ export function ComposerFile({
   /** What the person can do about a refusal, under its words. */
   after?: ReactNode;
 }) {
+  const [viewing, setViewing] = useState(false);
   const chip = (
     <div className="composer-attachment">
       {attachment.url ? (
-        <img src={attachment.url} alt={attachment.name} className="composer-thumbnail" onError={previewFailed} />
+        <>
+          <button type="button" className="composer-thumbnail-open" aria-label={`View image: ${attachment.name}`} onClick={() => setViewing(true)}>
+            <img src={attachment.url} alt={attachment.name} className="composer-thumbnail" onError={previewFailed} />
+          </button>
+          <ImageViewerDialog image={viewing ? { src: attachment.url, label: attachment.name, path: null } : null} onClose={() => setViewing(false)} />
+        </>
       ) : (
         <span className="composer-file">
           <FileText size={18} />

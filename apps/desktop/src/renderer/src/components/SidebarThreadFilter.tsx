@@ -21,11 +21,20 @@ export function SidebarThreadFilter({ workspaces }: { workspaces: readonly Group
   const pinned = useLayout((s) => s.pinnedOnly);
   const hidden = useLayout((s) => s.hiddenWorkspaces);
   const setPinnedOnly = useLayout((s) => s.setPinnedOnly);
+  const subagentsHidden = useLayout((s) => s.hideSubagents);
   const projectId = useLayout(focusedProject);
   const filtered = workspaces.filter((workspace) => hidden.includes(workspace.id)).length;
   return (
     <Menu.Root>
-      <Menu.Trigger render={<IconButton aria-label={threadFilterLabel({ pinnedOnly: pinned, hidden: filtered })} size="xs" className={cn("no-drag", (pinned || filtered > 0) && "text-accent-ink")} />}>
+      <Menu.Trigger
+        render={
+          <IconButton
+            aria-label={threadFilterLabel({ pinnedOnly: pinned, hidden: filtered, subagentsHidden })}
+            size="xs"
+            className={cn("no-drag", (pinned || filtered > 0 || subagentsHidden) && "text-accent-ink")}
+          />
+        }
+      >
         {/* Pins show their own mark, so the pinned list never looks like the whole one. */}
         {pinned ? <Pin size={16} /> : <Funnel size={16} />}
       </Menu.Trigger>
@@ -50,6 +59,11 @@ export function SidebarThreadFilter({ workspaces }: { workspaces: readonly Group
                 {value ? "Pinned threads" : "All threads"}
               </Menu.Item>
             ))}
+            <Menu.Separator className={menuSeparator} />
+            <Menu.CheckboxItem className={menuItem} checked={!subagentsHidden} onCheckedChange={(shown) => useLayout.getState().setHideSubagents(!shown)}>
+              <Check size={13} className={subagentsHidden ? "text-transparent" : "text-accent-ink"} />
+              Subagents
+            </Menu.CheckboxItem>
             {workspaces.length ? (
               <>
                 <Menu.Separator className={menuSeparator} />

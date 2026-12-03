@@ -29,15 +29,18 @@ export interface ComposerDictationState {
   toggle: () => void;
 }
 
+/** What dictation needs of the place it writes in: where spoken words start, and the keyboard back afterwards. */
+export type DictatedDraft = Pick<ComposerEditorHandle, "speak" | "focus">;
+
 const typingElsewhere = (target: EventTarget | null, shell: HTMLElement | null) =>
   target instanceof HTMLElement && !shell?.contains(target) && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
 /**
- * Dictation for one composer. Spoken words are written into its draft where the caret was, as they are heard; the
+ * Dictation for one composer, or for a field that writes like one. Spoken words are written into its draft where the caret was, as they are heard; the
  * draft takes no typing meanwhile. Escape takes the words back out, and the keyboard returns to the draft however the
  * recording ends. A draft that becomes another conversation's ends the recording, since its words belong to the first.
  */
-export function useComposerDictation(editor: RefObject<ComposerEditorHandle | null>, shell: RefObject<HTMLElement | null>, draftKey: string | undefined): ComposerDictationState {
+export function useComposerDictation(editor: RefObject<DictatedDraft | null>, shell: RefObject<HTMLElement | null>, draftKey: string | undefined): ComposerDictationState {
   const owner = useId();
   const phase = useDictation((s) => (s.take?.owner === owner ? s.take.phase : null));
   const toggle = useCallback(() => {
@@ -68,6 +71,28 @@ export function useComposerDictation(editor: RefObject<ComposerEditorHandle | nu
     return () => window.removeEventListener("keydown", onKey, true);
   }, [phase, shell]);
   return { owner, phase, toggle };
+}
+
+/**
+ * Attaching while dictating. A screenshot pasted mid-sentence is attached as it would be while typing: a file is no
+ * part of the words, so it cannot cross what is being said. Pasted words still wait for the recording to end, as
+ * typing does. The draft has no keyboard while it is spoken into, so the paste is heard on the window.
+ */
+export function useDictatedPaste(dictation: ComposerDictationState, shell: RefObject<HTMLElement | null>, attach: (files: File[]) => void): void {
+  const latest = useLatest(attach);
+  const dictating = Boolean(dictation.phase);
+  useEffect(() => {
+    if (!dictating) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (!files.length || typingElsewhere(event.target, shell.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      latest.current(files);
+    };
+    window.addEventListener("paste", onPaste, true);
+    return () => window.removeEventListener("paste", onPaste, true);
+  }, [dictating, shell, latest]);
 }
 
 /**

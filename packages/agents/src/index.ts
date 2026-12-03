@@ -51,7 +51,19 @@ export { readCodexUsage, consumeCodexReset, type CodexUsageOptions, type CodexAc
 export { readClaudeUsage, type ClaudeUsageResult, type ClaudeUsageOptions } from "./claude/usage.js";
 export { SHARED_CLAUDE_CONFIG_DIR, claudeConfigDir } from "./claude/config-dir.js";
 export { StdioJsonRpc, stripAnsi } from "./jsonrpc.js";
-export { listClaudeSessions, listCodexSessions, readClaudeSession, readCodexSession, claudeProjectDir, codexSessionsDir, type SessionFile, type ImportedSession, type SessionCache } from "./import.js";
+export {
+  listClaudeSessions,
+  listCodexSessions,
+  readClaudeSession,
+  readCodexSession,
+  claudeProjectDir,
+  codexSessionsDir,
+  sessionFolders,
+  type SessionFile,
+  type ImportedSession,
+  type SessionCache,
+  type SessionFolders,
+} from "./import.js";
 export {
   releaseOf,
   sessionId,

@@ -831,14 +831,29 @@
 .composer-attachment {
   position: relative;
 }
+/* A picture keeps its own shape at the row's height, so what is attached can be told at a glance; only one far
+   wider or narrower than a screen is cropped. It opens at full size. */
+.composer-thumbnail-open {
+  display: block;
+  border-radius: var(--radius-lg);
+  cursor: zoom-in;
+}
+.composer-thumbnail-open:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .composer-thumbnail {
-  width: 56px;
+  display: block;
+  width: auto;
+  min-width: 40px;
+  max-width: 160px;
   height: 56px;
   border-radius: var(--radius-lg);
   object-fit: cover;
   background: var(--surface-2);
 }
 .composer-uploading {
+  width: 56px;
   animation: composer-uploading 1.2s ease-in-out infinite alternate;
 }
 @keyframes composer-uploading {
@@ -923,6 +938,13 @@
 }
 .quote-note {
   display: grid;
+  gap: 8px;
+}
+/* Under the note: its microphone, which opens leftward into the room beside it as the message's does, then Save. */
+.quote-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 /* The whole passage, where the chip cut it short: as much as fits, then it scrolls. */
@@ -1378,6 +1400,53 @@
 .model-picker-account .model-picker-row-meta {
   flex-shrink: 0;
   margin-left: auto;
+}
+/* The account in use, over its models, on the rows' own grid: its name starts where a model's does, what it has left
+   sits under it, and the way to its settings stands in the column the rows' checks use. Neither line wraps, so the
+   head is as tall for every account and the models never shift as accounts change. */
+.model-picker-account-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  height: 52px;
+  padding: 0 12px 0 10px;
+}
+.model-picker-account-words {
+  display: grid;
+  min-width: 0;
+}
+.model-picker-account-words > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-picker-account-name {
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: var(--leading-21);
+}
+.model-picker-account-left {
+  color: var(--ink-4);
+  font-size: var(--text-xs);
+  line-height: var(--leading-18);
+}
+/* A 15px glyph, as a row's check is, in a round key that reaches past it without moving it off the checks' line. */
+.model-picker-account-manage {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 -6.5px;
+  border-radius: var(--radius-pill);
+  color: var(--ink-3);
+  transition:
+    background-color var(--duration-quick) var(--ease-out),
+    color var(--duration-quick) var(--ease-out);
+}
+.model-picker-account-manage:hover {
+  background: var(--surface-2);
+  color: var(--ink);
 }
 .model-picker-message {
   margin: 0;

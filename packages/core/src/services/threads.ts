@@ -122,9 +122,9 @@ export class ThreadService {
   list(filter: RpcParams<"threads.list"> = {}): ThreadSummary[] {
     return threads
       .list(this.db, { ...filter, ...(filter.includeChildren || filter.needsYou ? { attentionIds: this.runs.attentionThreadIds() } : {}) })
-      .map(({ hiddenChildren, treeActivityAt, ...thread }) => ({
+      .map(({ hiddenChildren, hiddenSubagents, treeActivityAt, ...thread }) => ({
         ...this.summarize(thread),
-        ...(hiddenChildren === undefined ? {} : { hiddenChildren }),
+        ...(hiddenChildren === undefined ? {} : { hiddenChildren, hiddenSubagents }),
         ...(treeActivityAt === undefined ? {} : { treeActivityAt }),
       }));
   }

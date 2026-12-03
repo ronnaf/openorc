@@ -85,43 +85,51 @@ function SubagentMark({ status }: { status: SubagentCard["status"] }) {
   return <X size={15} data-tone="bad" />;
 }
 
-function LaneHead({ card, model, now }: { card: SubagentCard; model: string; now: number }) {
+/**
+ * A lane's way into its thread: the mark, title, kind and model and how long it ran, and under them the lane's line,
+ * so the title and its line are one thing to point at and to read.
+ */
+function LaneHead({ card, model, now, line }: { card: SubagentCard; model: string; now: number; line: string | undefined }) {
   const quiet = card.status === "completed" || card.status === "running";
+  const working = card.status === "running";
   return (
     <button className="subagent-card-link" onClick={() => openThread(card.threadId)} aria-label={`Open ${card.title}`}>
-      <span className="subagent-card-mark">
-        <SubagentMark status={card.status} />
+      <span className="subagent-card-row">
+        <span className="subagent-card-mark">
+          <SubagentMark status={card.status} />
+        </span>
+        <span className="subagent-card-name">{card.title}</span>
+        <span className="subagent-card-meta subagent-card-kind" data-tip={card.agentType}>
+          {[kindName(card.agentType), model].filter(Boolean).join(" · ")}
+        </span>
+        {quiet ? null : <span className="subagent-card-meta">{subagentStatusLabel[card.status]}</span>}
+        <span className="subagent-card-meta tabular">{workDuration((card.endedAt ?? now) - card.startedAt)}</span>
+        <ArrowUpRight size={13} className="subagent-card-open" />
       </span>
-      <span className="subagent-card-name">{card.title}</span>
-      <span className="subagent-card-meta subagent-card-kind" data-tip={card.agentType}>
-        {[kindName(card.agentType), model].filter(Boolean).join(" · ")}
-      </span>
-      {quiet ? null : <span className="subagent-card-meta">{subagentStatusLabel[card.status]}</span>}
-      <span className="subagent-card-meta tabular">{workDuration((card.endedAt ?? now) - card.startedAt)}</span>
-      <ArrowUpRight size={13} className="subagent-card-open" />
+      {line ? (
+        <span className="subagent-card-progress motion-swap" data-live={working || undefined}>
+          <span key={line} className={working ? "motion-arrive" : undefined}>
+            {line}
+          </span>
+        </span>
+      ) : null}
     </button>
   );
 }
 
 function SubagentLane({ card, model, now, open, toggle }: { card: SubagentCard; model: string; now: number; open: boolean; toggle(): void }) {
-  const working = card.status === "running";
   const result = card.result ? firstSentence(card.result) : undefined;
-  const line = working ? card.progress : result;
+  const line = card.status === "running" ? card.progress : result;
   return (
     <li className="subagent-card" data-status={card.status}>
       <div className="subagent-card-heading">
-        <LaneHead card={card} model={model} now={now} />
-        <IconButton size="xs" aria-label={`Details for ${card.title}`} aria-expanded={open} onClick={toggle}>
-          <ChevronRight size={13} className={open ? "work-chevron rotate-90" : "work-chevron"} />
-        </IconButton>
+        <LaneHead card={card} model={model} now={now} line={open ? undefined : line} />
+        <span className="subagent-card-toggle">
+          <IconButton size="xs" aria-label={`Details for ${card.title}`} aria-expanded={open} onClick={toggle}>
+            <ChevronRight size={13} className={open ? "work-chevron rotate-90" : "work-chevron"} />
+          </IconButton>
+        </span>
       </div>
-      {line && !open ? (
-        <div className="subagent-card-progress motion-swap" data-live={working || undefined}>
-          <span key={line} className={working ? "motion-arrive" : undefined}>
-            {line}
-          </span>
-        </div>
-      ) : null}
       {open ? <LaneDetail card={card} /> : null}
     </li>
   );

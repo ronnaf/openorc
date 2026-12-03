@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import { percentLeft, sessionWindow, weeklyWindow, type ClaudeAccountConnection, type ProviderUsage, type RpcParams } from "@openorc/protocol";
 import { ensureRpc, useRpcs } from "../lib/client";
 import { openProject, useRouter, type SettingsSection } from "../lib/router";
-import { Check } from "./icons";
+import { Check, Settings } from "./icons";
 import { useHostedControlReason } from "./HostedConversationBoundary";
 import { HostedControlReason } from "./HostedControlReason";
 
@@ -11,7 +11,7 @@ import { HostedControlReason } from "./HostedControlReason";
  * on OpenOrc Cloud the person's accounts for the thread's agent, in that agent's section.
  */
 export interface PickerAccounts {
-  accounts: readonly Pick<ClaudeAccountConnection, "id" | "name" | "status">[];
+  accounts: readonly Pick<ClaudeAccountConnection, "id" | "name" | "status" | "color">[];
   current: string;
   choose: (id: string) => void;
   /** Why choosing is off for now, as while a turn runs. */
@@ -61,17 +61,120 @@ export function warmAccountUsage(accounts: PickerAccounts | undefined) {
   return { onPointerEnter: warm, onFocus: warm };
 }
 
-/** What an account has left, the 5-hour window then the week's, or why it says nothing. */
-function usageWords(usage: ProviderUsage | undefined, loading: boolean): { text: string; title: string } | null {
-  if (!usage) return loading ? { text: "…", title: "Checking usage" } : null;
-  if (usage.status === "disconnected") return { text: "Not signed in", title: "Not signed in" };
+/** What an account has left, the 5-hour window then the week's, or why it says nothing: short for a row, in full as `title`, and as one line under a name. */
+function usageWords(usage: ProviderUsage | undefined, loading: boolean): { text: string; title: string; line: string } | null {
+  if (!usage) return loading ? { text: "…", title: "Checking usage", line: "Checking usage" } : null;
+  if (usage.status === "disconnected") return { text: "Not signed in", title: "Not signed in", line: "Not signed in" };
   const left = (window: ReturnType<typeof weeklyWindow>) => (window ? percentLeft(window) : null);
   const session = left(sessionWindow(usage.windows));
   const week = left(weeklyWindow(usage.windows));
   const parts = [session === null ? null : `${Math.round(session)}% 5h`, week === null ? null : `${Math.round(week)}% wk`].filter(Boolean);
   if (!parts.length) return null;
   const title = [session === null ? null : `${Math.round(session)}% left in 5 hours`, week === null ? null : `${Math.round(week)}% left this week`].filter(Boolean).join(" · ");
-  return { text: parts.join(" · "), title };
+  // Under a name, "left" is said once: the week's share reads on from the 5 hours'.
+  const line = session === null || week === null ? title : `${Math.round(session)}% left in 5 hours · ${Math.round(week)}% this week`;
+  return { text: parts.join(" · "), title, line };
+}
+
+/** Each signed-in account's usage, read for all at once and filled in as each answers. */
+function useAccountUsage(accounts: PickerAccounts | undefined) {
+  const ready = readable(accounts?.accounts ?? []);
+  const reads = useRpcs(
+    "providers.usage",
+    ready.map((account) => (accounts?.usage ?? usageParams)(account.id)),
+    { staleTime: 60_000 },
+  );
+  return (id: string) => {
+    const read = reads[ready.findIndex((account) => account.id === id)];
+    return usageWords(read?.data, Boolean(read?.isPending));
+  };
+}
+
+/**
+ * This Mac's Claude accounts in Claude's own section stand in the picker's rail, one mark each in its own color, in
+ * place of a list over the models; any other accounts (a cloud thread's, or Claude's under another agent) stay a list.
+ */
+export function railedAccounts(accounts: PickerAccounts | undefined): PickerAccounts | undefined {
+  return accounts && !accounts.cloud && (accounts.section ?? "claude") === "claude" ? accounts : undefined;
+}
+
+/** An account as the rail draws it: its mark's color, what its tip says, and whether it can be chosen now. */
+export interface RailAccount {
+  id: string;
+  label: string;
+  tip: string;
+  color: string | undefined;
+  current: boolean;
+  disabled: boolean;
+}
+
+/** The rail's entry for each of this Mac's Claude accounts, or null where accounts are not in the rail. */
+export function useRailAccounts(accounts: PickerAccounts | undefined, disabled: boolean | undefined): { entries: RailAccount[]; choose: (id: string) => void } | null {
+  const railed = railedAccounts(accounts);
+  const usageOf = useAccountUsage(railed);
+  if (!railed) return null;
+  const entries = railed.accounts.map((account): RailAccount => {
+    const current = account.id === railed.current;
+    const reason = current ? null : (unavailable[account.status] ?? railed.blocked ?? null);
+    const said = reason ?? usageOf(account.id)?.title;
+    return {
+      id: account.id,
+      label: `Claude · ${account.name}`,
+      tip: [account.name, said].filter(Boolean).join(" · "),
+      color: account.color,
+      current,
+      disabled: !current && Boolean(disabled || reason),
+    };
+  });
+  return { entries, choose: railed.choose };
+}
+
+/**
+ * The account in use, over its models: its name, what it has left under it, and the way to Manage accounts in the
+ * column the rows' checks use. Both lines keep to one line, so the models start at the same place for every account.
+ */
+function AccountHead({ accounts }: { accounts: PickerAccounts }) {
+  const usageOf = useAccountUsage(accounts);
+  const clearError = useRef(accounts.clearError);
+  clearError.current = accounts.clearError;
+  useEffect(() => () => clearError.current?.(), []);
+  const account = accounts.accounts.find((each) => each.id === accounts.current);
+  const apart = accounts.current === accounts.outside ? "Not in this project" : null;
+  const said = (account && unavailable[account.status]) ?? apart ?? (account && usageOf(account.id)?.line);
+  return (
+    <div className="model-picker-group" role="group" aria-label="Claude account">
+      <div className="model-picker-account-head">
+        <span className="model-picker-account-words">
+          <span className="model-picker-account-name">{account?.name ?? "Claude account"}</span>
+          {said ? <span className="model-picker-account-left tabular">{said}</span> : null}
+        </span>
+        <button
+          type="button"
+          className="model-picker-account-manage"
+          aria-label="Manage accounts"
+          data-tip="Manage accounts"
+          onClick={() => useRouter.getState().navigate({ view: "settings", section: accounts.manage ?? "connections" })}
+        >
+          <Settings size={15} />
+        </button>
+      </div>
+      {accounts.blocked ? (
+        <p role="status" className="model-picker-message">
+          {accounts.blocked}
+        </p>
+      ) : null}
+      {accounts.error ? (
+        <p role="alert" className="model-picker-message text-bad">
+          {accounts.error}
+        </p>
+      ) : null}
+      {accounts.project ? (
+        <button type="button" className="model-picker-text-action" onClick={() => openProject(accounts.project!.id)}>
+          {accounts.project.name}’s accounts
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -97,7 +200,8 @@ export function PickerAccountRows({
   const cloudReason = useHostedControlReason("claudeAccount");
   if (searching) return null;
   const offered = cloudReason && !accounts?.cloud ? undefined : accounts;
-  if (offered && section === (offered.section ?? "claude")) return <AccountRows accounts={offered} disabled={disabled} moveRowFocus={moveRowFocus} />;
+  if (offered && section === (offered.section ?? "claude"))
+    return railedAccounts(offered) ? <AccountHead accounts={offered} /> : <AccountRows accounts={offered} disabled={disabled} moveRowFocus={moveRowFocus} />;
   if (cloudReason && !offered && section === "claude")
     return (
       <HostedControlReason label="Claude account" reason={cloudReason}>
@@ -110,13 +214,7 @@ export function PickerAccountRows({
 }
 
 function AccountRows({ accounts, disabled, moveRowFocus }: { accounts: PickerAccounts; disabled?: boolean | undefined; moveRowFocus: (event: KeyboardEvent<HTMLButtonElement>) => void }) {
-  const ready = readable(accounts.accounts);
-  const reads = useRpcs(
-    "providers.usage",
-    ready.map((account) => (accounts.usage ?? usageParams)(account.id)),
-    { staleTime: 60_000 },
-  );
-  const usageOf = (id: string) => reads[ready.findIndex((account) => account.id === id)];
+  const usageOf = useAccountUsage(accounts);
   const clearError = useRef(accounts.clearError);
   clearError.current = accounts.clearError;
   useEffect(() => () => clearError.current?.(), []);
@@ -139,8 +237,7 @@ function AccountRows({ accounts, disabled, moveRowFocus }: { accounts: PickerAcc
         const current = account.id === accounts.current;
         const reason = current ? null : unavailable[account.status];
         const apart = account.id === accounts.outside ? "Not in this project" : null;
-        const read = usageOf(account.id);
-        const usage = usageWords(read?.data, Boolean(read?.isPending));
+        const usage = usageOf(account.id);
         return (
           <button
             key={account.id}

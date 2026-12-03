@@ -6,8 +6,8 @@ export function createDesignClaudeAccountsRpc() {
     defaultId: "claude-cli",
     accounts: [
       { id: "claude-cli", name: "Personal", kind: "cli", enabled: true, createdAt: 0, status: "ready", email: "personal@example.test", organization: null, message: null },
-      { id: "work", name: "Work", kind: "managed", enabled: true, createdAt: 1, status: "ready", email: "work@example.test", organization: "Example Company", message: null },
-      { id: "client", name: "Client project", kind: "managed", enabled: true, createdAt: 2, status: "signed_out", email: null, organization: null, message: null },
+      { id: "work", name: "Work", kind: "managed", enabled: true, createdAt: 1, status: "ready", email: "work@example.test", organization: "Example Company", message: null, color: "#5b8fea" },
+      { id: "client", name: "Client project", kind: "managed", enabled: true, createdAt: 2, status: "signed_out", email: null, organization: null, message: null, color: "#57b477" },
     ],
   };
   return (method: string, params: Record<string, unknown>): unknown => {
@@ -37,6 +37,8 @@ export function createDesignClaudeAccountsRpc() {
           account.status = params.enabled ? "signed_out" : "disabled";
         }
         if (params.makeDefault) accounts.defaultId = account.id;
+        if (typeof params.color === "string") account.color = params.color;
+        if (params.color === null) delete account.color;
         return structuredClone(account);
       }
       if (method === "claude.accounts.login") {

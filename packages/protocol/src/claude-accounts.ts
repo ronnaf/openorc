@@ -14,12 +14,31 @@ export function notCarriedOver(name: string): string {
 }
 
 export const ClaudeAccountId = z.string().min(1).max(100);
+
+/**
+ * The colors an account's Claude mark can take, so two accounts can be told apart wherever the mark stands for one:
+ * mid-tones that hold on a light ground and a dark one. An account with none wears Claude's own.
+ */
+export const CLAUDE_ACCOUNT_COLORS: readonly { name: string; hex: string }[] = [
+  { name: "Red", hex: "#e0605a" },
+  { name: "Pink", hex: "#db6ba5" },
+  { name: "Purple", hex: "#9b7be8" },
+  { name: "Blue", hex: "#5b8fea" },
+  { name: "Teal", hex: "#3fa7a0" },
+  { name: "Green", hex: "#57b477" },
+  { name: "Yellow", hex: "#c9a227" },
+  { name: "Gray", hex: "#8c9099" },
+];
+export const ClaudeAccountColor = z.string().regex(/^#[0-9a-f]{6}$/);
+
 export const ClaudeAccount = z.object({
   id: ClaudeAccountId,
   name: z.string().trim().min(1).max(80),
   kind: z.enum(["cli", "managed"]),
   enabled: z.boolean(),
   createdAt: z.number(),
+  /** The color of its Claude mark; Claude's own when it has none. */
+  color: ClaudeAccountColor.optional(),
 });
 export type ClaudeAccount = z.infer<typeof ClaudeAccount>;
 
@@ -37,7 +56,14 @@ export interface ClaudeAccounts {
 export const claudeAccountRpcParams = {
   "claude.accounts.list": z.object({ refresh: z.boolean().optional() }),
   "claude.accounts.add": z.object({ name: ClaudeAccount.shape.name }),
-  "claude.accounts.update": z.object({ id: ClaudeAccountId, name: ClaudeAccount.shape.name.optional(), enabled: z.boolean().optional(), makeDefault: z.literal(true).optional() }),
+  /** `color`: the account's mark takes it; null gives it Claude's own again. */
+  "claude.accounts.update": z.object({
+    id: ClaudeAccountId,
+    name: ClaudeAccount.shape.name.optional(),
+    enabled: z.boolean().optional(),
+    makeDefault: z.literal(true).optional(),
+    color: ClaudeAccountColor.nullable().optional(),
+  }),
   "claude.accounts.login": z.object({ id: ClaudeAccountId }),
   "claude.accounts.cancelLogin": z.object({ id: ClaudeAccountId }),
 };

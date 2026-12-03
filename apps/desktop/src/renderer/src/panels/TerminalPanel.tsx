@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RotateCcw, Square, Terminal } from "../components/icons";
 import { Button, Empty, IconButton, TextButton } from "../components/ui";
 import { PanelBar, PanelBarMeta, PanelNotice } from "../components/PanelBar";
-import { typeAtPrompt } from "../lib/terminal-requests";
+import { requestKeys, typeAtPrompt } from "../lib/terminal-requests";
 import { useTheme } from "../lib/theme";
 import { openTerminalScreen, type TerminalScreen } from "./terminal-screen";
 import { terminalTheme } from "./terminal-theme";
@@ -116,8 +116,9 @@ export function TerminalPanel({ id, cwd }: { id: string; cwd: string }) {
     let live = true;
     let offData = (): void => {};
     let offExit = (): void => {};
-    // Commands asked for elsewhere, such as signing in.
-    const requests = typeAtPrompt(id, (command) => api.write(id, `${command}\r`));
+    // What is asked for elsewhere, such as signing in or running a reply's shell block.
+    let shell: string | null = null;
+    const requests = typeAtPrompt(id, (request) => api.write(id, requestKeys(request, { name: shell, pastes: term.modes.bracketedPasteMode })));
     // Before the open, not after: main sends nothing for a shell nobody is
     // watching, so anything written during the round trip would be held back
     // rather than queued. Attached first, those bytes are in the snapshot the
@@ -125,8 +126,9 @@ export function TerminalPanel({ id, cwd }: { id: string; cwd: string }) {
     api.attach(id);
     void (async () => {
       try {
-        const { backlog, running, exitCode, stayedIn: kept } = await api.open({ id, cwd, cols: term.cols, rows: term.rows });
+        const { backlog, running, exitCode, stayedIn: kept, shell: named } = await api.open({ id, cwd, cols: term.cols, rows: term.rows });
         if (!live) return;
+        shell = named ?? null;
         setStayedIn(kept ?? null);
         if (backlog) term.write(backlog);
         // Subscribing here rather than before the call is what keeps the replay

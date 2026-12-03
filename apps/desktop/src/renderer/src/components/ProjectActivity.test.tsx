@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectActivity } from "./ProjectActivity";
 
-const reads = vi.hoisted(() => ({ data: undefined as Activity | undefined, params: [] as RpcParams<"projects.activity">[] }));
+const reads = vi.hoisted(() => ({ data: undefined as Activity | undefined, params: [] as RpcParams<"projects.activity">[], importable: [] as { threadId: string | null }[] }));
 vi.mock("../lib/client", () => ({
   ensureRpc: vi.fn(),
-  useRpc: (_method: string, params: RpcParams<"projects.activity">) => {
+  useRpc: (method: string, params: RpcParams<"projects.activity">) => {
+    if (method === "threads.importable") return { data: reads.importable };
     reads.params.push(params);
     return { data: reads.data && { days: reads.data.days.slice(0, params.boundaries.length - 1) } };
   },
@@ -15,6 +16,7 @@ afterEach(() => {
   cleanup();
   reads.data = undefined;
   reads.params = [];
+  reads.importable = [];
 });
 
 const quiet = { turns: 0, steps: 0, threads: 0, agents: [] };

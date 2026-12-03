@@ -406,7 +406,7 @@ export const threads = {
       attentionIds?: readonly string[];
       claudeAccountId?: string;
     } = {},
-  ): (Thread & { hiddenChildren?: number; treeActivityAt?: number })[] {
+  ): (Thread & { hiddenChildren?: number; hiddenSubagents?: number; treeActivityAt?: number })[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (filter.projectId) {
@@ -437,9 +437,9 @@ export const threads = {
     else if (kind === "done") where.push("archived_at IS NULL AND done_at IS NOT NULL");
     else if (kind === "archived") where.push("archived_at IS NOT NULL");
     const statement = threadListStatement(db, filter, { where, args, order: threadListOrder(kind, filter.orderBy), limit: threadListLimit(filter) });
-    return (db.stmt(statement.sql).all(...statement.args) as unknown as (ThreadRow & { hidden_children?: number; tree_activity?: number | null })[]).map((row) => ({
+    return (db.stmt(statement.sql).all(...statement.args) as unknown as (ThreadRow & { hidden_children?: number; hidden_subagents?: number; tree_activity?: number | null })[]).map((row) => ({
       ...threadFromRow(row),
-      ...(row.hidden_children === undefined ? {} : { hiddenChildren: row.hidden_children }),
+      ...(row.hidden_children === undefined ? {} : { hiddenChildren: row.hidden_children, hiddenSubagents: row.hidden_subagents ?? 0 }),
       ...(row.tree_activity == null ? {} : { treeActivityAt: row.tree_activity }),
     }));
   },

@@ -158,21 +158,22 @@ const showReviewer = (review: PullRequestReview | null) =>
     </QueryClientProvider>,
   );
 
-async function accountRows() {
+/** The picker's rail, where each Claude account of this Mac has its own mark. */
+async function accountRail() {
   fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));
-  return within(await screen.findByRole("group", { name: "Claude account" }));
+  return within(await screen.findByRole("group", { name: "Model providers" }));
 }
 
 it("offers a Claude model the project's accounts, checked on the review conversation's, and starts a fresh review on another", async () => {
   modelReviews([work, client]);
   showReviewer(draft(0));
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Review again/ }).disabled).toBe(false));
-  const rows = await accountRows();
-  expect(rows.getByRole("button", { name: /^Work/ }).getAttribute("aria-pressed")).toBe("true");
-  expect(rows.getByRole("button", { name: /^Client/ }).getAttribute("aria-pressed")).toBe("false");
+  const rail = await accountRail();
+  expect(rail.getByRole("button", { name: "Claude · Work" }).getAttribute("aria-pressed")).toBe("true");
+  expect(rail.getByRole("button", { name: "Claude · Client" }).getAttribute("aria-pressed")).toBe("false");
 
-  fireEvent.click(rows.getByRole("button", { name: /^Client/ }));
-  expect(rows.getByRole("button", { name: /^Client/ }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(rail.getByRole("button", { name: "Claude · Client" }));
+  expect(rail.getByRole("button", { name: "Claude · Client" }).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: /Start review/ }));
   await waitFor(() =>
     expect(started()).toEqual([{ projectId: "project", number: 7, reviewer: { agent: "claude", model: "claude-sonnet-5", effort: null, fastMode: false }, claudeAccountId: "client" }]),
@@ -183,14 +184,14 @@ it("holds a review on another account while accounts are kept separate and the d
   modelReviews([work, client], { separate: true });
   showReviewer(draft(1));
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Review again/ }).disabled).toBe(false));
-  const rows = await accountRows();
+  const rail = await accountRail();
 
-  fireEvent.click(rows.getByRole("button", { name: /^Client/ }));
+  fireEvent.click(rail.getByRole("button", { name: "Claude · Client" }));
   const start = screen.getByRole<HTMLButtonElement>("button", { name: /Start review/ });
   expect(start.disabled).toBe(true);
   expect(start.getAttribute("data-tip")).toBe(DRAFT_ON_ANOTHER_ACCOUNT);
   // Back on the conversation's account, the round goes on there, draft and all.
-  fireEvent.click(rows.getByRole("button", { name: /^Work/ }));
+  fireEvent.click(rail.getByRole("button", { name: "Claude · Work" }));
   expect(screen.getByRole<HTMLButtonElement>("button", { name: /Review again/ }).disabled).toBe(false);
 });
 

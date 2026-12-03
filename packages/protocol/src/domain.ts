@@ -272,6 +272,8 @@ export function isDetachedCopy(thread: Pick<Thread, "worktreePath" | "branch">):
 export const ThreadSummary = Thread.extend({
   /** Direct children omitted from this list response, after paging and visibility exceptions. */
   hiddenChildren: z.number().int().nonnegative().optional(),
+  /** How many of those are subagents; absent from a core that does not count them apart. */
+  hiddenSubagents: z.number().int().nonnegative().optional(),
   /** Root ordering includes activity in children omitted from this page. */
   treeActivityAt: z.number().optional(),
   subagent: z

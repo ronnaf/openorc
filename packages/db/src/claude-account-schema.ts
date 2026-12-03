@@ -15,3 +15,6 @@ ALTER TABLE schedules ADD COLUMN claude_account_id TEXT REFERENCES claude_accoun
 UPDATE schedules SET claude_account_id = 'claude-cli';
 CREATE INDEX runs_claude_account ON runs(claude_account_id, started_at) WHERE agent = 'claude';
 `;
+
+/** The color of an account's Claude mark; null wears Claude's own. */
+export const claudeAccountColorMigration = `ALTER TABLE claude_accounts ADD COLUMN color TEXT;`;

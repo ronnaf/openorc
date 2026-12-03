@@ -15,7 +15,20 @@ export const harnessLogos = { claude: claudeLogo, codex: openaiLogo, opencode: o
   string
 >;
 
-/** The harness mark at icon size. Dark marks invert in dark themes through the `data-provider` attribute. */
-export function HarnessLogo({ id, size = 16, className }: { id: HarnessId; size?: number; className?: string }) {
+/**
+ * The harness mark at icon size. Dark marks invert in dark themes through the `data-provider` attribute. `tint` draws
+ * the mark's shape in that color in place of its own, as a Claude account's color does.
+ */
+export function HarnessLogo({ id, size = 16, className, tint }: { id: HarnessId; size?: number; className?: string; tint?: string | undefined }) {
+  if (tint)
+    return (
+      <span
+        className={cn("harness-logo harness-logo-tinted", className)}
+        data-provider={id}
+        data-tint={tint}
+        aria-hidden="true"
+        style={{ width: size, height: size, backgroundColor: tint, maskImage: `url("${harnessLogos[id]}")` }}
+      />
+    );
   return <img className={cn("harness-logo", className)} data-provider={id} src={harnessLogos[id]} alt="" width={size} height={size} aria-hidden="true" />;
 }

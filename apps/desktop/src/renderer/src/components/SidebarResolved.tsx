@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { useRpcMutation } from "../lib/client";
 import { threadDragId, useDraggedThread } from "../lib/thread-drag";
@@ -49,15 +49,19 @@ export const PROJECT_RESOLVED = "project-resolved";
 /**
  * A project's Resolved, the last part of its rows: the word and a chevron, folded until the person opens it. Folded, it
  * still holds the open thread when that one is resolved. While a thread it would take is dragged, it stands out as a
- * place to drop it, and lights while one is held over it.
+ * place to drop it, and lights while one is held over it. With nothing resolved it is not drawn, so a list of new
+ * projects is not a column of the same empty label; it comes up only as the place to drop a dragged thread.
  */
 export function ProjectResolved({
   open,
+  empty,
   onToggle,
   accepts,
   children,
 }: {
   open: boolean;
+  /** The project has no resolved thread. */
+  empty: boolean;
   onToggle: () => void;
   /** Whether a dragged thread can be put here. */
   accepts: (id: string) => boolean;
@@ -67,7 +71,16 @@ export function ProjectResolved({
   const dragged = useDraggedThread();
   const inviting = Boolean(dragged && accepts(dragged));
   const [arriving, setArriving] = useState(false);
-  const drop = useThreadDrop(accepts, (id) => resolve(id, true));
+  // A thread dropped here keeps the label up until the count has it, or the label would blink away under the drop.
+  const [took, setTook] = useState(false);
+  const drop = useThreadDrop(accepts, (id) => {
+    setTook(true);
+    resolve(id, true);
+  });
+  useEffect(() => {
+    if (!empty) setTook(false);
+  }, [empty]);
+  if (empty && !inviting && !took) return null;
   return (
     <div className={PROJECT_RESOLVED} data-open={open || undefined} data-inviting={inviting || undefined} data-drop={drop.over || undefined} {...drop.props}>
       <button

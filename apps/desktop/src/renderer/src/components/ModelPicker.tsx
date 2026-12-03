@@ -20,7 +20,7 @@ import { AccountUsage } from "./AccountUsage";
 import { useComposerControl } from "./composer-read-only";
 import { CoversPreview } from "../lib/browser-preview";
 import { useClaudeAccountId } from "../lib/claude-account";
-import { PickerAccountRows, warmAccountUsage, type PickerAccounts } from "./ModelPickerAccounts";
+import { PickerAccountRows, railedAccounts, useRailAccounts, warmAccountUsage, type PickerAccounts } from "./ModelPickerAccounts";
 import { useRpc } from "../lib/client";
 import { cn } from "../lib/cn";
 import { useRouter } from "../lib/router";
@@ -65,9 +65,11 @@ function modelRowMeta(model: ModelOption): ReactNode {
   return null;
 }
 
-function pickerTriggerIcon(value: ModelChoice | null, modelSize: number): ReactNode {
-  if (value && isHarnessId(value.agent)) return <HarnessLogo id={value.agent} size={modelSize} />;
-  return null;
+/** The mark of the choice's agent; Claude's in the color of the account the choice runs on, where it has one. */
+function pickerTriggerIcon(value: ModelChoice | null, modelSize: number, accounts?: PickerAccounts): ReactNode {
+  if (!value || !isHarnessId(value.agent)) return null;
+  const account = value.agent === "claude" ? railedAccounts(accounts) : undefined;
+  return <HarnessLogo id={value.agent} size={modelSize} tint={account?.accounts.find((each) => each.id === account.current)?.color} />;
 }
 
 /** A saved choice for a disabled agent asks for a new choice without changing the saved draft or thread. */
@@ -291,6 +293,7 @@ function ModelBrowser({
     );
   };
 
+  const railAccounts = useRailAccounts(accounts, disabled);
   // Fast shows only where it can run, or while a saved request is on so it can be turned off.
   const fastShown = showFast && !orclingSettings && (fastAvailable || fast);
   return (
@@ -302,6 +305,7 @@ function ModelBrowser({
         enabled={enabled}
         orclings={Boolean(orclings)}
         system={system.data}
+        accounts={railAccounts}
         fast={
           fastShown
             ? {
@@ -518,9 +522,9 @@ function TriggerEffort({ label }: { label: string }) {
   return <span className="composer-model-effort">{label}</span>;
 }
 
-function ComposerTriggerIcon({ orcling, value, unset }: { orcling: Orcling | null; value: ModelChoice | null; unset: PickerUnset | undefined }) {
+function ComposerTriggerIcon({ orcling, value, unset, accounts }: { orcling: Orcling | null; value: ModelChoice | null; unset: PickerUnset | undefined; accounts: PickerAccounts | undefined }) {
   if (orcling) return <OrclingAvatar orcling={orcling} size={14} />;
-  return <>{pickerTriggerIcon(value, 14) ?? unset?.icon}</>;
+  return <>{pickerTriggerIcon(value, 14, accounts) ?? unset?.icon}</>;
 }
 
 function composerModelName(orclings: OrclingPickerChoices | undefined, current: ModelOption | undefined, value: ModelChoice | null, unset: PickerUnset | undefined): string {
@@ -593,7 +597,7 @@ export function ComposerModelPicker({
         }}
       >
         <Popover.Trigger ref={popup.trigger} disabled={control.disabled} className="composer-model-trigger" aria-label="Model and effort" {...warmAccountUsage(accounts)} data-tip={control.reason}>
-          <ComposerTriggerIcon orcling={chosenOrcling(orclings)} value={value} unset={unset} />
+          <ComposerTriggerIcon orcling={chosenOrcling(orclings)} value={value} unset={unset} accounts={accounts} />
           {fast ? (
             <Zap size={13} aria-label={fastBlocked ? "Fast mode can't run" : "Fast mode requested"} className="composer-fast-indicator shrink-0" data-blocked={fastBlocked || undefined} />
           ) : null}

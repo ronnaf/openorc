@@ -1082,6 +1082,10 @@ span.property-chip {
   flex-shrink: 0;
   object-fit: contain;
 }
+/* A mark in a color that is not its own: its shape cut from that color. */
+.harness-logo-tinted {
+  mask: center / contain no-repeat;
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .harness-provider-logo[data-provider="codex"],
   :root:not([data-theme="light"]) .harness-provider-logo[data-provider="opencode"],

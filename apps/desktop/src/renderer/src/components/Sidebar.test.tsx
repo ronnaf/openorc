@@ -210,7 +210,7 @@ it("fetches another child page and keeps rows while loading", async () => {
     id: `child-${i}`,
     title: `Child ${i}`,
     parentThreadId: parent.id,
-    parentRelation: "subagent" as const,
+    parentRelation: "started" as const,
     createdAt: i,
     activity: i === 0 ? ("running" as const) : ("idle" as const),
   }));
@@ -749,7 +749,7 @@ it("hides a workspace unticked in the filter, keeping the menu open, and names h
   mountSidebar();
   await screen.findByRole("button", { name: /Other notes/ });
   fireEvent.click(screen.getByRole("button", { name: "Filter threads" }));
-  expect((await screen.findAllByRole("menuitemcheckbox")).map((item) => item.textContent)).toEqual(["First project", "Second project"]);
+  expect((await screen.findAllByRole("menuitemcheckbox")).map((item) => item.textContent)).toEqual(["Subagents", "First project", "Second project"]);
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "First project" }));
   await waitFor(() => expect(drawnProjects()).toEqual(["Second project"]));
   await new Promise((resolve) => setTimeout(resolve, 300));

@@ -4,6 +4,7 @@ import { useScrollEdges } from "../lib/use-scroll-edges";
 import { HarnessLogo } from "./HarnessLogo";
 import { fastStatus } from "./ModelPickerEffort";
 import { Orcling as OrclingIcon, Zap } from "./icons";
+import type { RailAccount } from "./ModelPickerAccounts";
 import { useHostedControlReason } from "./HostedConversationBoundary";
 import { HostedControlReason } from "./HostedControlReason";
 
@@ -24,6 +25,7 @@ export function ModelPickerRail({
   orclings,
   system,
   fast,
+  accounts,
 }: {
   section: PickerSection;
   onSectionChange: (section: PickerSection) => void;
@@ -31,6 +33,8 @@ export function ModelPickerRail({
   orclings: boolean;
   system: SystemInfo | undefined;
   fast: FastOption | null;
+  /** This Mac's Claude accounts, each with its own mark in place of Claude's one; choosing one shows Claude's models on it. */
+  accounts?: { entries: RailAccount[]; choose: (id: string) => void } | null;
 }) {
   const selected = useRef<HTMLButtonElement>(null);
   const edges = useScrollEdges();
@@ -57,6 +61,25 @@ export function ModelPickerRail({
           </button>
         ) : null}
         {enabled.map((id) => {
+          if (id === "claude" && accounts)
+            return accounts.entries.map((account) => (
+              <button
+                key={account.id}
+                ref={section === id && account.current ? selected : undefined}
+                type="button"
+                className="model-picker-rail-button"
+                aria-label={account.label}
+                aria-pressed={section === id && account.current}
+                data-tip={account.tip}
+                disabled={account.disabled}
+                onClick={() => {
+                  onSectionChange(id);
+                  if (!account.current) accounts.choose(account.id);
+                }}
+              >
+                <HarnessLogo id={id} size={20} tint={account.color} />
+              </button>
+            ));
           const hint = providerHint(system ? harnessInfo(system, id) : null);
           const label = `${harnessName(id)}${hint ? ` · ${hint}` : ""}`;
           return (

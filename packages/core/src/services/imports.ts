@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
-import { listClaudeSessions, listCodexSessions, readClaudeSession, readCodexSession, type SessionFile } from "@openorc/agents";
+import { listClaudeSessions, listCodexSessions, readClaudeSession, readCodexSession, sessionFolders, type SessionFile, type SessionFolders } from "@openorc/agents";
 import { audit, projects, runs, threads, type Db, type LedgerWriter } from "@openorc/db";
-import { isHarnessId, type AgentKind, type HarnessId, type ImportableSession, type Thread } from "@openorc/protocol";
+import { worktree } from "@openorc/git";
+import { isHarnessId, type AgentKind, type HarnessId, type ImportableSession, type Project, type Thread } from "@openorc/protocol";
 
 /** Each harness keeps its sessions in its own on-disk format; a harness without a reader cannot be imported yet. */
 const sessionReaders: Partial<Record<HarnessId, typeof readClaudeSession>> = { codex: readCodexSession, claude: readClaudeSession };
@@ -15,7 +16,7 @@ import type { ToolImageStore } from "./tool-images.js";
  * along so the next message continues where the terminal left off.
  */
 export class ImportService {
-  /** Session files already read, by path and modification time, so a second look at the history is instant. */
+  /** Session files already read, by project, path and modification time, so a second look at the history is instant. */
   private readonly known = new Map<string, { mtimeMs: number; file: SessionFile }>();
 
   constructor(
@@ -29,12 +30,14 @@ export class ImportService {
   async importable(projectId: string): Promise<ImportableSession[]> {
     const project = projects.get(this.db, projectId);
     if (!project) throw new Error(`project ${projectId} not found`);
+    const folders = await this.folders(project);
+    const cache = (p: string) => this.cached(projectId, p);
     const [claude, codex] = await Promise.all([
-      listClaudeSessions(project.rootPath, undefined, (p) => this.cached(p)).catch(() => [] as SessionFile[]),
-      listCodexSessions(project.rootPath, undefined, (p) => this.cached(p)).catch(() => [] as SessionFile[]),
+      listClaudeSessions(folders, undefined, cache).catch(() => [] as SessionFile[]),
+      listCodexSessions(folders, undefined, cache).catch(() => [] as SessionFile[]),
     ]);
     const all = [...claude, ...codex];
-    for (const s of all) this.known.set(s.path, { mtimeMs: (await stat(s.path).catch(() => ({ mtimeMs: 0 }))).mtimeMs, file: s });
+    for (const s of all) this.known.set(`${projectId}\n${s.path}`, { mtimeMs: (await stat(s.path).catch(() => ({ mtimeMs: 0 }))).mtimeMs, file: s });
     return all
       .sort((a, b) => b.startedAt - a.startedAt)
       .map((s) => ({ agent: s.agent, path: s.path, sessionId: s.sessionId, title: s.title, messages: s.messages, startedAt: s.startedAt, threadId: this.threadFor(s) }));
@@ -47,8 +50,17 @@ export class ImportService {
     return runs.threadForSession(this.db, s.sessionId);
   }
 
-  private async cached(file: string): Promise<SessionFile | null | undefined> {
-    const hit = this.known.get(file);
+  /** Where the project's sessions ran: its root and every worktree git still lists for it. */
+  private async folders(project: Project): Promise<SessionFolders> {
+    const worktrees = await worktree.list(project.rootPath).catch(() => []);
+    return sessionFolders(
+      project.rootPath,
+      worktrees.map((w) => w.path),
+    );
+  }
+
+  private async cached(projectId: string, file: string): Promise<SessionFile | null | undefined> {
+    const hit = this.known.get(`${projectId}\n${file}`);
     if (!hit) return undefined;
     const s = await stat(file).catch(() => null);
     return s && s.mtimeMs === hit.mtimeMs ? hit.file : undefined;
@@ -57,6 +69,7 @@ export class ImportService {
   async import(projectId: string, sessions: { agent: AgentKind; path: string }[]): Promise<Thread[]> {
     const project = projects.get(this.db, projectId);
     if (!project) throw new Error(`project ${projectId} not found`);
+    const folders = await this.folders(project);
     const out: Thread[] = [];
     for (const s of sessions) {
       const existing = threads.getByImport(this.db, s.path);
@@ -65,7 +78,7 @@ export class ImportService {
         continue;
       }
       const runId = randomUUID();
-      const read = isHarnessId(s.agent) ? ((await sessionReaders[s.agent]?.(s.path, runId, project.rootPath)) ?? null) : null;
+      const read = isHarnessId(s.agent) ? ((await sessionReaders[s.agent]?.(s.path, runId, folders)) ?? null) : null;
       if (!read) {
         this.log.warn(`could not read ${s.agent} session at ${s.path}`);
         continue;

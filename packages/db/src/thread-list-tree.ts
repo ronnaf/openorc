@@ -64,7 +64,7 @@ export function threadTreeSql(where: string, order: string, limit: string): stri
     selected AS (SELECT * FROM threads WHERE id IN (SELECT id FROM forest WHERE root_id IN (
       SELECT id FROM page UNION SELECT id FROM roots WHERE id IN (SELECT id FROM ancestry)
     ))),
-    ranked AS (SELECT id, parent_thread_id, ROW_NUMBER() OVER (PARTITION BY parent_thread_id ORDER BY COALESCE(parent_relation, '') = 'subagent', created_at DESC, id) AS position FROM selected),
+    ranked AS (SELECT id, parent_thread_id, COALESCE(parent_relation, '') = 'subagent' AS subagent, ROW_NUMBER() OVER (PARTITION BY parent_thread_id ORDER BY COALESCE(parent_relation, '') = 'subagent', created_at DESC, id) AS position FROM selected),
     allowed AS (SELECT id, parent_thread_id FROM ranked WHERE position <= COALESCE(
       (SELECT value FROM json_each((SELECT child_limits FROM options)) WHERE key = ranked.parent_thread_id), ${THREAD_CHILD_PAGE})
       OR id IN (SELECT id FROM required)),
@@ -72,8 +72,8 @@ export function threadTreeSql(where: string, order: string, limit: string): stri
       SELECT id FROM roots WHERE id IN (SELECT id FROM selected)
       UNION SELECT a.id FROM allowed a JOIN visible v ON a.parent_thread_id = v.id
     ),
-    hidden AS (SELECT parent_thread_id, COUNT(*) AS n FROM ranked WHERE id NOT IN (SELECT id FROM visible) GROUP BY parent_thread_id)
-    SELECT threads.*, COALESCE(hidden.n, 0) AS hidden_children, latest.tree_activity FROM threads
+    hidden AS (SELECT parent_thread_id, COUNT(*) AS n, SUM(subagent) AS subagents FROM ranked WHERE id NOT IN (SELECT id FROM visible) GROUP BY parent_thread_id)
+    SELECT threads.*, COALESCE(hidden.n, 0) AS hidden_children, COALESCE(hidden.subagents, 0) AS hidden_subagents, latest.tree_activity FROM threads
       LEFT JOIN hidden ON hidden.parent_thread_id = threads.id LEFT JOIN latest ON latest.root_id = threads.id
       WHERE threads.id IN (SELECT id FROM visible) ORDER BY ${order}`;
 }

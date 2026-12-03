@@ -246,7 +246,7 @@ export class ClaudeAccountService {
     return account;
   }
 
-  update(input: { id: string; name?: string; enabled?: boolean; makeDefault?: true }): ClaudeAccount {
+  update(input: { id: string; name?: string; enabled?: boolean; makeDefault?: true; color?: string | null }): ClaudeAccount {
     if (input.enabled === false && (this.busy(input.id) || this.signingIn(input.id))) throw new Error("Finish this account's active sessions and sign-in before disabling it.");
     const account = claudeAccounts.update(this.db, input);
     this.invalidate(input.id);

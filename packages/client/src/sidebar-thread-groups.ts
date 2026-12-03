@@ -118,6 +118,12 @@ export function toggleSidebarFold(collapsed: readonly string[], key: string): st
   return collapsed.includes(key) ? collapsed.filter((saved) => saved !== key) : [...collapsed, key];
 }
 
+/** The saved keys with a project's section showing its threads: the project unfolded, and the section open. */
+export function openSidebarSection(collapsed: readonly string[], fold: SidebarFold, projectId: string): string[] {
+  const unfolded = collapsed.filter((saved) => saved !== sidebarFoldKey.project(projectId));
+  return sidebarSectionOpen(unfolded, fold, projectId) ? unfolded : toggleSidebarFold(unfolded, sidebarFoldKey[fold](projectId));
+}
+
 /** Match expanded rows, including opt-in snoozed rows. Single-project browsing ignores project folds. */
 export function visibleSidebarThreadIds(
   sections: readonly { id: string; list?: ThreadSummary[]; pinned: ThreadSummary[]; rest: ThreadSummary[]; snoozed: ThreadSummary[] }[],

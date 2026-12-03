@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Po
 import { HarnessLogo } from "./HarnessLogo";
 import { ensureRpc, useRpc } from "../lib/client";
 import { ACTIVITY_WEEKS, activityLevels, activityParams, activitySummary, dayDetail, dayLabel, formatCount } from "../lib/project-activity";
+import { useUi } from "../lib/ui";
 
 /** Each week's column is at least this wide; a narrower pane drops the oldest weeks rather than squeezing the dots. */
 const WEEK_PX = 12;
@@ -24,6 +25,20 @@ function useWeeksThatFit() {
     return () => observer.disconnect();
   }, []);
   return { ref, weeks };
+}
+
+/** A project with no turns here yet may have a history in the terminal: the place its year would show offers to bring it in. */
+function ImportOffer({ projectId }: { projectId: string }) {
+  const sessions = useRpc("threads.importable", { projectId }, { staleTime: 5 * 60_000 });
+  const fresh = sessions.data?.filter((session) => !session.threadId).length ?? 0;
+  if (fresh === 0) return null;
+  return (
+    <p className="new-thread-activity-readout">
+      <button type="button" className="text-accent-ink hover:underline" onClick={() => useUi.getState().setImportSessions(true, projectId)}>
+        Import {formatCount(fresh)} terminal {fresh === 1 ? "session" : "sessions"}
+      </button>
+    </p>
+  );
 }
 
 /**
@@ -49,6 +64,8 @@ export function ProjectActivity({ projectId }: { projectId: string }) {
   const since = firstActive >= 7 ? params.boundaries[offset + firstActive]! : null;
   const summary = activitySummary({ turns, steps, since, weeks, now: Date.now() });
   const detail = shown === null ? undefined : days?.[shown];
+  // Read, and no turn in the year.
+  const quiet = days !== undefined && !days.some((day) => day.turns > 0);
 
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const index = (event.target as HTMLElement).dataset["day"];
@@ -59,7 +76,7 @@ export function ProjectActivity({ projectId }: { projectId: string }) {
 
   return (
     <div ref={ref} className="new-thread-activity">
-      {days && days.some((day) => day.turns > 0) ? (
+      {days && !quiet ? (
         <>
           <div className="new-thread-activity-readout motion-swap">
             <p aria-hidden={hovered !== null}>{summary}</p>
@@ -102,6 +119,7 @@ export function ProjectActivity({ projectId }: { projectId: string }) {
           </div>
         </>
       ) : null}
+      {quiet ? <ImportOffer projectId={projectId} /> : null}
     </div>
   );
 }

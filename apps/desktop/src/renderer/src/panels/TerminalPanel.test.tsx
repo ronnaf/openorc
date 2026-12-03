@@ -22,6 +22,7 @@ vi.mock("@xterm/xterm", () => ({
       return { dispose() {} };
     }
     dispose() {}
+    modes = { bracketedPasteMode: true };
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({
@@ -34,6 +35,7 @@ vi.mock("@xterm/addon-fit", () => ({
 vi.mock("./terminal-theme", () => ({ terminalTheme: () => ({}) }));
 
 const PROMPT = "\x1b[?2004h";
+const TAKEN = "\x1b[?2004l";
 let output: (chunk: string) => void;
 const terminal = {
   attach: vi.fn(),
@@ -88,6 +90,33 @@ it("types into a shell already waiting at its prompt as soon as the command is a
   await openShell("thread:open");
   act(() => runInTerminal({ kind: "thread", id: "open" }, "claude auth login"));
   expect(terminal.write).toHaveBeenCalledWith("thread:open", "claude auth login\r");
+});
+
+it("holds what is asked while a command runs in the shell, and types it at the next prompt", async () => {
+  await openShell("thread:busy");
+  // The line was taken after the prompt was drawn: `cat`, say, has the keyboard.
+  act(() => output(`repo % ${PROMPT}cat${TAKEN}\r\n`));
+  act(() => runInTerminal({ kind: "thread", id: "busy" }, "claude auth login"));
+  expect(terminal.write).not.toHaveBeenCalled();
+  act(() => output(`repo % ${PROMPT}`));
+  expect(terminal.write).toHaveBeenCalledExactlyOnceWith("thread:busy", "claude auth login\r");
+  // What was typed is running now, so a second request waits for its prompt too.
+  act(() => runInTerminal({ kind: "thread", id: "busy" }, "claude auth status"));
+  expect(terminal.write).toHaveBeenCalledTimes(1);
+});
+
+it("hands a script to zsh as one paste of a here-document, and to a shell it does not know as its lines", async () => {
+  const script = "# don't skip this\necho one\n# old; echo two\n";
+  terminal.open.mockResolvedValueOnce({ backlog: `repo % ${PROMPT}`, running: true, exitCode: null, shell: "zsh" });
+  await openShell("thread:zsh");
+  act(() => runInTerminal({ kind: "thread", id: "zsh" }, script, "script"));
+  expect(terminal.write).toHaveBeenLastCalledWith("thread:zsh", "\x1b[200~. /dev/fd/3 3<<'OPENORC_RUN'\r# don't skip this\recho one\r# old; echo two\rOPENORC_RUN\x1b[201~\r");
+  cleanup();
+
+  terminal.open.mockResolvedValueOnce({ backlog: `> ${PROMPT}`, running: true, exitCode: null, shell: "fish" });
+  await openShell("thread:fish");
+  act(() => runInTerminal({ kind: "thread", id: "fish" }, script, "script"));
+  expect(terminal.write).toHaveBeenLastCalledWith("thread:fish", "\x1b[200~# don't skip this\recho one\r# old; echo two\x1b[201~\r");
 });
 
 it("waits for a shell that never marks its prompt to go quiet", async () => {

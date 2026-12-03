@@ -5,6 +5,8 @@ export const RUNNING_SETTLE_MS = 8000;
 
 /** zsh and bash turn bracketed paste back on as they draw the next prompt: the typed command has ended. */
 export const PROMPT_READY = "\x1b[?2004h";
+/** And off again as they take the line typed there: a command is running until the next prompt. */
+export const LINE_TAKEN = "\x1b[?2004l";
 
 export interface CommandSettleWatcher {
   /** Keystrokes the user sent to the shell. */

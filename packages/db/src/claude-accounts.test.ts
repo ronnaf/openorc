@@ -86,3 +86,16 @@ it("takes an account under the id another host gave it, renaming and enabling it
   expect(claudeAccounts.put(db, { id: "claude-cli", name: "Personal" })).toMatchObject({ id: "claude-cli", name: "Personal", kind: "cli" });
   expect(claudeAccounts.list(db).map((account) => account.id)).toEqual(["claude-cli", made.id]);
 });
+
+it("keeps an account's color, gives Claude's own back for null, and leaves it alone when another thing changes", () => {
+  const { db } = fixture();
+  const work = claudeAccounts.add(db, "Work");
+  expect(work.color).toBeUndefined();
+  expect(claudeAccounts.update(db, { id: work.id, color: "#5b8fea" }).color).toBe("#5b8fea");
+  // A rename says nothing about the color.
+  expect(claudeAccounts.update(db, { id: work.id, name: "Day job" })).toMatchObject({ name: "Day job", color: "#5b8fea" });
+  expect(claudeAccounts.list(db).find((account) => account.id === work.id)?.color).toBe("#5b8fea");
+  expect(claudeAccounts.update(db, { id: work.id, color: null }).color).toBeUndefined();
+  expect(claudeAccounts.get(db, work.id).color).toBeUndefined();
+  expect(() => claudeAccounts.update(db, { id: work.id, color: "blue" })).toThrow();
+});

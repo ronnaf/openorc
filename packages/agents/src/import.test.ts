@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { claudeProjectDir, listClaudeSessions, listCodexSessions, readClaudeSession, readCodexSession } from "./import.js";
+import { claudeProjectDir, listClaudeSessions, listCodexSessions, readClaudeSession, readCodexSession, sessionFolders } from "./import.js";
 
 let home: string;
 const cwd = "/Users/someone/dev/demo";
@@ -70,8 +70,8 @@ afterAll(async () => {
 
 describe("import", () => {
   it("reads a Claude transcript into events, skipping meta lines and tool results' user rows", async () => {
-    const [file] = await listClaudeSessions(cwd, home);
-    const session = await readClaudeSession(file?.path as string, "run-1", cwd);
+    const [file] = await listClaudeSessions(sessionFolders(cwd), home);
+    const session = await readClaudeSession(file?.path as string, "run-1", sessionFolders(cwd));
     expect(session?.events.map((e) => e.type)).toEqual([
       "session.started",
       "message.completed",
@@ -88,10 +88,10 @@ describe("import", () => {
   });
 
   it("lists and reads Codex rollouts, dropping developer and injected user messages", async () => {
-    const list = await listCodexSessions(cwd, home);
+    const list = await listCodexSessions(sessionFolders(cwd), home);
     expect(list.map((s) => s.sessionId)).toEqual(["s-codex"]);
     expect(list[0]?.title).toBe("Rename the export button");
-    const session = await readCodexSession(list[0]?.path as string, "run-2", cwd);
+    const session = await readCodexSession(list[0]?.path as string, "run-2", sessionFolders(cwd));
     expect(session?.events.map((e) => e.type)).toEqual([
       "session.started",
       "message.completed",
@@ -130,7 +130,7 @@ describe("import", () => {
           .map((line) => JSON.stringify(line))
           .join("\n") + "\n",
       );
-      const claude = await readClaudeSession(claudeFile, "recovered-claude-run", cwd);
+      const claude = await readClaudeSession(claudeFile, "recovered-claude-run", sessionFolders(cwd));
       expect(claude?.events).toContainEqual(expect.objectContaining({ type: "message.completed", text: "Keep this user request" }));
       expect(claude?.events).toContainEqual(expect.objectContaining({ type: "message.completed", text: "Keep this reply" }));
       expect(claude?.events).toContainEqual(expect.objectContaining({ type: "tool.completed", toolCallId: "read-1", output: "file content" }));
@@ -149,12 +149,53 @@ describe("import", () => {
           .map((line) => JSON.stringify(line))
           .join("\n") + "\n",
       );
-      const codex = await readCodexSession(codexFile, "recovered-codex-run", cwd);
+      const codex = await readCodexSession(codexFile, "recovered-codex-run", sessionFolders(cwd));
       expect(codex?.events).toContainEqual(expect.objectContaining({ type: "message.completed", text: "Keep this Codex request" }));
       expect(codex?.events).toContainEqual(expect.objectContaining({ type: "thinking.delta", text: "Reasoning survives" }));
       expect(codex?.lastReply).toBe("Keep this Codex reply");
     } finally {
       await rm(fixtureHome, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a project's folders", () => {
+  const row = (sessionId: string, at: string, text: string) => ({ type: "user", sessionId, cwd: at, timestamp: "2026-09-05T10:00:00.000Z", message: { role: "user", content: text } });
+  const write = (dir: string, name: string, rows: unknown[]) => mkdir(dir, { recursive: true }).then(() => writeFile(path.join(dir, name), rows.map((r) => JSON.stringify(r)).join("\n") + "\n"));
+
+  it("finds sessions under a path the project has since left, in its worktrees, and under their given names", async () => {
+    const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "openorc-import-moved-")));
+    try {
+      const fixtureHome = path.join(base, "home");
+      const root = path.join(base, "now", "repo");
+      const before = path.join(base, "before");
+      const tree = path.join(base, "trees", "feature");
+      await mkdir(root, { recursive: true });
+      await mkdir(tree, { recursive: true });
+      await symlink(path.join(base, "now"), before);
+      const old = path.join(before, "repo");
+      const gone = path.join(old, ".claude", "worktrees", "calm-hopper");
+      await write(claudeProjectDir(root, fixtureHome), "here.jsonl", [row("here", root, "Started here"), { type: "ai-title", aiTitle: "Claude's name", sessionId: "here" }]);
+      await write(claudeProjectDir(old, fixtureHome), "old.jsonl", [
+        row("old", old, "Started at the old path"),
+        { type: "ai-title", aiTitle: "Claude's name" },
+        { type: "custom-title", customTitle: "My name" },
+      ]);
+      // The old path's folder opens with a file that names no folder; its sessions are still the project's.
+      await write(claudeProjectDir(old, fixtureHome), "0000-summary.jsonl", [{ type: "summary", summary: "Earlier work" }]);
+      await write(claudeProjectDir(tree, fixtureHome), "tree.jsonl", [row("tree", tree, "Started in a worktree")]);
+      await write(claudeProjectDir(gone, fixtureHome), "gone.jsonl", [row("gone", gone, "Started in a worktree since removed")]);
+      await write(claudeProjectDir("/elsewhere", fixtureHome), "other.jsonl", [row("other", "/elsewhere", "Another project")]);
+
+      const list = await listClaudeSessions(sessionFolders(root, [tree]), fixtureHome);
+      expect(Object.fromEntries(list.map((s) => [s.sessionId, s.title]))).toEqual({
+        here: "Claude's name",
+        old: "My name",
+        tree: "Started in a worktree",
+        gone: "Started in a worktree since removed",
+      });
+    } finally {
+      await rm(base, { recursive: true, force: true });
     }
   });
 });

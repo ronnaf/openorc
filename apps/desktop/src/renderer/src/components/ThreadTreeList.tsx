@@ -1,8 +1,8 @@
-import type { ThreadSummary } from "@openorc/protocol";
+import { isSubagentThread, type ThreadSummary } from "@openorc/protocol";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { subthreadStatuses, threadAncestors, threadBranchPath, threadPageBranchPath, threadChildren, threadTreeRows, type ThreadTreeRow } from "@openorc/client";
-import { useLayout } from "../lib/layout";
-import { ChevronDown } from "./icons";
+import { subagentsFoldKey, subthreadStatuses, threadAncestors, threadBranchPath, threadPageBranchPath, threadChildren, threadTreeRows, type ThreadTreeRow } from "@openorc/client";
+import { sidebarSubagents, useLayout } from "../lib/layout";
+import { ChevronDown, ChevronRight } from "./icons";
 import { rowHasState, ThreadRow, type RowProject } from "./ThreadLibraryRow";
 
 export function ThreadTreeList({
@@ -27,10 +27,18 @@ export function ThreadTreeList({
   useLayoutEffect(() => {
     useLayout.getState().revealThreads(JSON.parse(ancestorsKey) as string[]);
   }, [activeId, ancestorsKey]);
-  const rows = new Map(threadTreeRows(roots, all, saved, activeId ? [activeId] : [], childLimits).map((row) => [row.thread.id, row]));
+  const subagents = useLayout(sidebarSubagents);
+  const rows = new Map(threadTreeRows(roots, all, saved, activeId ? [activeId] : [], childLimits, subagents).map((row) => [row.thread.id, row]));
   const children = threadChildren(all);
   const subthreads = subthreadStatuses(all);
   const visited = new Set<string>();
+  // Opening a parent's subagents reads on past its first few sub threads, unless the person already asked for more.
+  const foldSubagents = ({ thread, subagents: group }: ThreadTreeRow) => {
+    useLayout.getState().toggleCollapsed(subagentsFoldKey(thread.id));
+    if (!group?.open && !(thread.id in (childLimits ?? {}))) onShowMore?.(thread.projectId, thread.id);
+  };
+  /** Whether rows come after a parent's subagents' label: some of them listed, or its row for what it holds back. */
+  const trails = (row: ThreadTreeRow, agents: readonly ThreadSummary[]) => agents.some((child) => rows.has(child.id)) || Boolean(row.hiddenChildren);
   const render = (thread: ThreadSummary): ReactNode => {
     const row = rows.get(thread.id);
     if (!row || visited.has(thread.id)) return null;
@@ -38,6 +46,8 @@ export function ThreadTreeList({
     const { depth, hasChildren, expanded } = row;
     const project = projects?.get(thread.projectId);
     const below = subthreads.get(thread.id) ?? null;
+    const kids = children.get(thread.id) ?? [];
+    const agents = kids.filter(isSubagentThread);
     return (
       <div key={thread.id} className="sidebar-tree-node" data-child={depth > 0 || undefined}>
         <BranchRow row={row} marked={rowHasState(thread, below) || (hasChildren && expanded)} onToggle={hasChildren ? () => toggle(thread.id, expanded) : undefined}>
@@ -45,7 +55,9 @@ export function ThreadTreeList({
         </BranchRow>
         {expanded && hasChildren ? (
           <div className="sidebar-tree-children" data-capped={depth >= 3 || undefined}>
-            {children.get(thread.id)?.map(render)}
+            {kids.filter((child) => !isSubagentThread(child)).map(render)}
+            {row.subagents ? <SubagentsLabel row={row} follows={trails(row, agents)} onToggle={() => foldSubagents(row)} /> : null}
+            {agents.map(render)}
             {row.hiddenChildren ? (
               <BranchRow row={row} paging>
                 <button className="browser-load-more" aria-label={`Show ${row.hiddenChildren} more in ${thread.title}`} onClick={() => onShowMore?.(thread.projectId, thread.id)}>
@@ -61,6 +73,30 @@ export function ThreadTreeList({
   return roots.map(render);
 }
 
+/**
+ * The label a parent's subagents stand under, apart from the threads a person can talk to: the word, how many, and a
+ * chevron, in the day labels' ink and size with their hairline. It starts folded; pressing it lists them or folds them
+ * away again. `follows`: rows come after it, so the parent's branch runs on through it.
+ */
+function SubagentsLabel({ row, follows, onToggle }: { row: ThreadTreeRow; follows: boolean; onToggle: () => void }) {
+  const { count = 0, open = false } = row.subagents ?? {};
+  return (
+    <BranchRow row={row} paging label through={follows}>
+      <button
+        type="button"
+        className="sidebar-subagents-toggle no-drag"
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} ${count} ${count === 1 ? "subagent" : "subagents"} of ${row.thread.title}`}
+        onClick={onToggle}
+      >
+        Subagents
+        <span className="tabular">{count}</span>
+        <ChevronRight size={12} className="sidebar-subagents-chevron" />
+      </button>
+    </BranchRow>
+  );
+}
+
 /** The branch starts under the parent title and ends before the child's state mark, 24px ahead of its title. */
 const MARK_X = 16;
 const STEP = 24;
@@ -73,7 +109,25 @@ const LEAD = 24;
  * of its title line, where the phone keeps it: the chevron points down while its sub threads are folded and turns up
  * as they open.
  */
-function BranchRow({ row, children, marked = true, paging = false, onToggle }: { row: ThreadTreeRow; children: ReactNode; marked?: boolean; paging?: boolean; onToggle?: () => void }) {
+function BranchRow({
+  row,
+  children,
+  marked = true,
+  paging = false,
+  label = false,
+  through = false,
+  onToggle,
+}: {
+  row: ThreadTreeRow;
+  children: ReactNode;
+  marked?: boolean;
+  /** A row of the parent's own among its sub threads, not a thread: what it holds back, or its subagents' label. */
+  paging?: boolean;
+  label?: boolean;
+  /** The parent's branch runs past this row to rows after it. */
+  through?: boolean;
+  onToggle?: () => void;
+}) {
   const element = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ height: 32, mid: 16, title: 16 });
   useLayoutEffect(() => {
@@ -98,12 +152,16 @@ function BranchRow({ row, children, marked = true, paging = false, onToggle }: {
     measure();
     return () => observer.disconnect();
   }, []);
-  const indent = Math.min(row.depth + Number(paging), 3) * STEP;
+  // A parent's row for what it holds back is a step in, with its sub threads; alone under the parent it is the
+  // parent's own line, and starts where the parent's title does.
+  const alone = paging && !label && !row.visibleChildren;
+  const indent = Math.min(row.depth + Number(paging && !alone), 3) * STEP;
   return (
     <div
       ref={element}
       className="sidebar-tree-item"
       data-row={paging ? undefined : row.thread.id}
+      data-alone={alone || undefined}
       data-parent={onToggle ? true : undefined}
       data-subagents-start={(!paging && row.subagentsStart) || undefined}
     >
@@ -120,7 +178,9 @@ function BranchRow({ row, children, marked = true, paging = false, onToggle }: {
         </button>
       ) : null}
       <svg aria-hidden className="sidebar-tree-lines" style={{ left: -indent }} width={MARK_X + 16 + indent} height={size.height}>
-        <path d={(paging ? threadPageBranchPath : threadBranchPath)(row, { markX: MARK_X, step: STEP, endInset: marked ? END_INSET : END_INSET - LEAD, mid: size.mid, height: size.height + 2 })} />
+        <path
+          d={`${(paging ? threadPageBranchPath : threadBranchPath)(row, { markX: MARK_X, step: STEP, endInset: marked ? END_INSET : END_INSET - LEAD, mid: size.mid, height: size.height + 2 })}${through ? ` M${MARK_X + (Math.min(row.depth + 1, 3) - 1) * STEP} 0V${size.height + 2}` : ""}`}
+        />
       </svg>
     </div>
   );

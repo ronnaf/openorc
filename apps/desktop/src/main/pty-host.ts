@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import os from "node:os";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { COMMAND_SETTLE_MS, commandSettleWatcher, type CommandSettleWatcher } from "../shared/command-settle";
 import { hostDistro } from "./host";
 import { loginShellEnv } from "./shell-env";
@@ -62,6 +62,8 @@ export interface TerminalAttachment {
   exitCode: number | null;
   /** Where a shell that was running a command when its panel moved to another folder still is. */
   stayedIn?: string;
+  /** The shell's program by its file name, such as `zsh`: how the panel knows the way that shell reads a script. */
+  shell?: string;
 }
 
 /**
@@ -214,6 +216,8 @@ export class PtyHost {
     private readonly settleMs = COMMAND_SETTLE_MS,
     /** Where main looks at a directory the window named, once the name itself has been checked. The path itself, except for a shell inside a WSL distribution. */
     private readonly folder: (cwd: string) => string = (cwd) => cwd,
+    /** The program every shell here runs, by its file name. */
+    private readonly shell: string | null = null,
   ) {}
 
   private updating = false;
@@ -251,7 +255,7 @@ export class PtyHost {
     const session = await start.session;
     // Killed before it ever ran. Nothing was installed, so there is nothing to
     // replay and nothing to draw beyond saying so.
-    if (!session) return { backlog: "", running: false, exitCode: null };
+    if (!session) return { backlog: "", running: false, exitCode: null, ...this.named() };
     return this.replay(session, cwd);
   }
 
@@ -407,8 +411,12 @@ export class PtyHost {
   private replay(session: Session, requested: string): TerminalAttachment {
     this.stopTimer(session);
     session.pending = "";
-    const attachment = { backlog: session.scrollback.read(), running: !session.exited, exitCode: session.exitCode };
+    const attachment = { backlog: session.scrollback.read(), running: !session.exited, exitCode: session.exitCode, ...this.named() };
     return session.cwd === requested ? attachment : { ...attachment, stayedIn: session.cwd };
+  }
+
+  private named(): Pick<TerminalAttachment, "shell"> {
+    return this.shell ? { shell: this.shell } : {};
   }
 
   private flush(id: string, session: Session): void {
@@ -433,6 +441,11 @@ export class PtyHost {
 export function terminalShell(env: NodeJS.ProcessEnv = process.env, accountShell: () => string | null = currentAccountShell): string {
   if (process.platform === "win32") return env["COMSPEC"] ?? "powershell.exe";
   return accountShell() || env["SHELL"] || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
+}
+
+/** The panel shell's program by its file name. Inside a WSL distribution it is whichever shell the account has there, which this side cannot tell. */
+export function terminalShellName(): string | null {
+  return hostDistro() ? null : basename(terminalShell()).replace(/\.exe$/i, "");
 }
 
 function currentAccountShell(): string | null {
@@ -570,6 +583,7 @@ export function installPtyHost(ipcMain: Electron.IpcMain, options: { getWindow: 
     undefined,
     undefined,
     (cwd) => hostDistro()?.toHost(cwd) ?? cwd,
+    terminalShellName(),
   );
   host = live;
 

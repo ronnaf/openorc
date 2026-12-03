@@ -121,7 +121,7 @@ it("serves bounded child pages with counts and keeps older native work and ordin
   expect(page.map((thread) => thread.id)).toEqual(expect.arrayContaining([parent.id, children[0]!.threadId, ordinary.id]));
   // The ordinary child leads the page as a conversation you can talk to, ahead of newer subagents.
   expect(page).toHaveLength(7);
-  expect(page.find((thread) => thread.id === parent.id)).toMatchObject({ hiddenChildren: 15 });
+  expect(page.find((thread) => thread.id === parent.id)).toMatchObject({ hiddenChildren: 15, hiddenSubagents: 15 });
   expect(page.find((thread) => thread.id === ordinary.id)?.activity).toBe("waiting");
   expect(conversations.list({ projectId: project.id, includeChildren: true, childLimits: { [parent.id]: 17 } })).toHaveLength(19);
   const selected = conversations.list({ projectId: project.id, includeChildren: true, selectedId: children[1]!.threadId });

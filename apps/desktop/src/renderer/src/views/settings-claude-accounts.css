@@ -4,6 +4,51 @@
 .settings-account-row {
   align-items: center;
 }
+/* The account's mark leads its name: a round key the size of a small control, its glyph the mark in the account's
+   color. Its colors open under it as a row of round swatches, the chosen one ringed. */
+.settings-account-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.settings-account-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--control-md);
+  height: var(--control-md);
+  border-radius: var(--radius-pill);
+  background: var(--control-fill);
+  transition: background-color var(--duration-quick) var(--ease-out);
+}
+.settings-account-mark:hover,
+.settings-account-mark[data-popup-open] {
+  background: var(--surface-3);
+}
+.settings-account-colors {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+}
+.settings-account-swatch {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--swatch, var(--control-fill));
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  transition: outline-color var(--duration-quick) var(--ease-out);
+}
+.settings-account-swatch[aria-pressed="true"] {
+  outline-color: var(--ink);
+}
+.settings-account-swatch:focus-visible {
+  outline-color: var(--ring);
+}
 .settings-account-title {
   display: flex;
   align-items: center;

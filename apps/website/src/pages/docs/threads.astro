@@ -13,7 +13,7 @@ import { docHref } from "../../data/docs";
       <li>Click <strong>New thread</strong> at the top of the sidebar, or press <kbd>⌘N</kbd>. (On Windows and Linux, use <kbd>Ctrl</kbd> wherever this page shows <kbd>⌘</kbd>.)</li>
       <li>The page asks <strong>What should we work on in</strong> and names a project. Click the project's name to pick another one, or choose <strong>Add project</strong> at the bottom of the list.</li>
       <li>In the composer's bottom row, the branch button says where the thread works, such as <strong>Works in the local checkout on main</strong>. Click it to choose <strong>Local checkout</strong> for the repository as it is now, <strong>Worktree</strong> for a branch and folder of its own, or <strong>OpenOrc Cloud</strong> for a machine in the cloud that keeps working while your Mac sleeps. In the Workspace, <strong>Choose folder</strong> picks the folder instead. See <a href={docHref("cloud-threads")}>Cloud threads</a>.</li>
-      <li>In the composer's bottom row, choose the agent and model, and the mode. For a Claude model, choose the Claude account in the same picker.</li>
+      <li>In the composer's bottom row, choose the agent and model, and the mode. For a Claude model, choose the Claude account in the same picker: each account has its own Claude mark in the picker's left rail, in the color you give it in <strong>Settings → Connections</strong>, and the composer's model pill wears the color of the account in use.</li>
       <li>Type your request and press <kbd>Enter</kbd>.</li>
     </ol>
     <p>Along the bottom of the page, a dot for each day of the past year shows how many turns the project's agents finished that day: the more turns, the larger and darker the dot. The line above counts the project's turns and steps, each step being one tool call such as a file read or a command. Point at a day to see its turns, steps, threads, and how they split between agents.</p>
@@ -116,7 +116,7 @@ import { docHref } from "../../data/docs";
     <p>At the sidebar's foot are your picture, name, and plan once you sign in to <a href={docHref("cloud")}>OpenOrc Cloud</a>, or <strong>Sign in</strong>, then the update button while an update waits, and <strong>Settings</strong>.</p>
     <p>Each row is one line. A cube of dots leads it when there's something to report, then comes the thread's title. The cube moves while the agent works, and how it moves follows the work, such as reading, editing, or running a command. It is amber while the thread waits for your approval or your answer, red when it failed, and whole when it has a result you haven't read. A thread at rest with a pull request shows the pull request's state instead. A cloud thread also shows a cloud at the end of its row. Hover a row for when it last worked, where it works, and its branch.</p>
     <p>A project's name leads with the project's icon, or with an open cube when it has none. The cube's top fills while the project's threads work, and turns amber when one of them waits on you.</p>
-    <p>Threads that an agent started, and the subagents an agent runs, sit under their parent thread. Click the chevron on the parent's row to fold or open them. See <a href={docHref("messaging")}>Threads working together</a>.</p>
+    <p>Threads that an agent started, and the subagents an agent runs, sit under their parent thread. Click the chevron on the parent's row to fold or open them. Subagents run in the background and take no messages, so they sit under their own <strong>Subagents</strong> label, after the threads you can talk to. The label starts folded and shows how many there are. Click it to list them, and again to fold them away. See <a href={docHref("messaging")}>Threads working together</a>.</p>
     <h3>How the list is grouped</h3>
     <p>The list groups threads by project, under each project's name. Projects start the day ordered by their latest work, the most recent first, and hold that order until the next day, so work in one project doesn't move it past another. A project you add during the day goes to the top. Threads in the Workspace come last, under <strong>No project</strong>.</p>
     <p>Inside a project, threads are listed by the day they last worked, the most recent first: today's with no label, then <strong>Yesterday</strong>. A thread with threads under it goes by the latest work anywhere among them. While your pointer or the keyboard is in the list, rows hold their places; a row that would arrive, leave, or move does so shortly after you leave the list.</p>
@@ -170,6 +170,10 @@ import { docHref } from "../../data/docs";
           <tr>
             <td><strong>Pinned threads</strong></td>
             <td>Lists only pinned threads.</td>
+          </tr>
+          <tr>
+            <td><strong>Subagents</strong></td>
+            <td>Ticked, a thread's subagents can be listed under it. Untick it to leave subagents out of the list.</td>
           </tr>
           <tr>
             <td>A workspace's name</td>
@@ -259,6 +263,7 @@ import { docHref } from "../../data/docs";
       <li>Check the sessions you want, or click <strong>Select all</strong>, then click <strong>Import</strong>.</li>
     </ol>
     <p>Each session becomes a thread that continues where the terminal left off. Sessions you already imported are marked <strong>imported</strong>.</p>
+    <p>The list holds the sessions that started in the project's folder or in one of its git worktrees. A project you moved keeps its earlier sessions as long as the old path still leads to it, for example through a symbolic link. A project with no threads yet offers the import on its New thread screen. An imported session keeps its own dates, so one from before yesterday is filed under the project's <strong>Resolved</strong>, which opens after the import.</p>
     <Callout>
       <p>OpenOrc looks for sessions in <code>~/.claude</code> and <code>~/.codex</code> only. Sessions kept elsewhere through <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code> don't appear.</p>
     </Callout>

@@ -1,6 +1,6 @@
 import type { ThreadSummary } from "@openorc/protocol";
 import { describe, expect, it } from "vitest";
-import { needingAlone, projectMeta, sidebarSectionOpen, sidebarThreadPage, threadListParams, toggleSidebarFold, visibleSidebarThreadIds } from "./sidebar-thread-groups.js";
+import { needingAlone, openSidebarSection, projectMeta, sidebarSectionOpen, sidebarThreadPage, threadListParams, toggleSidebarFold, visibleSidebarThreadIds } from "./sidebar-thread-groups.js";
 import { threadTreeRows, toggleThreadTree } from "./thread-tree.js";
 
 function thread(id: string, values: Partial<ThreadSummary> = {}): ThreadSummary {
@@ -123,6 +123,12 @@ describe("sidebar folds", () => {
   it("folds and opens a section by its key, leaving the others", () => {
     expect(toggleSidebarFold(["pinned:a"], "project:b")).toEqual(["pinned:a", "project:b"]);
     expect(toggleSidebarFold(["pinned:a", "project:b"], "project:b")).toEqual(["pinned:a"]);
+  });
+
+  it("opens a project's section, unfolding the project, and leaves one already open as it is", () => {
+    const opened = openSidebarSection(["project:p", "pinned:a"], "resolved", "p");
+    expect([sidebarSectionOpen(opened, "project", "p"), sidebarSectionOpen(opened, "resolved", "p"), sidebarSectionOpen(opened, "pinned", "a")]).toEqual([true, true, false]);
+    expect(openSidebarSection(opened, "resolved", "p")).toEqual(opened);
   });
 });
 

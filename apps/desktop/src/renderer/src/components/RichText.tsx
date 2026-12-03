@@ -1,9 +1,10 @@
 import { Component, memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Streamdown, type DiagramPlugin, type IconMap, type StreamdownProps } from "streamdown";
+import { defaultTranslations, Streamdown, type CustomRenderer, type DiagramPlugin, type IconMap, type StreamdownProps } from "streamdown";
 import { createCodePlugin } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import { Check, Copy, Download, ExternalLink, Maximize2, RotateCcw, X, ZoomIn, ZoomOut } from "./icons";
 import { WorkingMark } from "./StateMark";
+import { useTheme } from "../lib/theme";
 
 const icons = {
   CheckIcon: Check,
@@ -29,9 +30,29 @@ function loadDiagrams() {
       throw error;
     }));
 }
+/** Diagrams in the app's own type, light on light and dark on dark. One object per theme, so a diagram redraws only when the theme turns. */
+const diagramLooks = {
+  light: { config: { theme: "neutral", fontFamily: "var(--font-sans)" } },
+  dark: { config: { theme: "dark", fontFamily: "var(--font-sans)" } },
+} as const;
 const controls = { code: { copy: true, download: true }, table: { copy: true, download: true, fullscreen: true }, mermaid: { copy: true, download: true, fullscreen: true } };
 // Main validates destinations and routes links into the sandboxed sidebar.
 const linkSafety = { enabled: false };
+
+/**
+ * Streamdown's full screen views, a diagram's and a table's, close on Escape through a listener on the document, but
+ * their own contents stop the key on its way there: after a click inside, on a zoom key say, Escape did nothing. The
+ * window hears the key first and presses the view's own Exit, and the key goes no further, so it closes the view alone.
+ */
+function exitFullScreenOnEscape(event: KeyboardEvent) {
+  if (event.key !== "Escape") return;
+  const exits = document.querySelectorAll<HTMLButtonElement>(`[data-streamdown$="-fullscreen"] button[title="${defaultTranslations.exitFullscreen}"]`);
+  const exit = exits[exits.length - 1];
+  if (!exit) return;
+  event.stopImmediatePropagation();
+  exit.click();
+}
+if (typeof window !== "undefined") window.addEventListener("keydown", exitFullScreenOnEscape, true);
 
 /** A missing lazy formatter must never take the conversation and composer with it. */
 class FormattingBoundary extends Component<{ text: string; children: ReactNode }, { failed: boolean }> {
@@ -54,8 +75,13 @@ class FormattingBoundary extends Component<{ text: string; children: ReactNode }
   }
 }
 
+export interface RichTextProps extends StreamdownProps {
+  /** Draw the code blocks of the languages they name. Pass the same list every render. */
+  renderers?: CustomRenderer[];
+}
+
 /** One streaming-safe renderer for replies, task reports, and document previews. */
-export const RichText = memo(function RichText({ children, ...props }: StreamdownProps) {
+export const RichText = memo(function RichText({ children, renderers, ...props }: RichTextProps) {
   const hasDiagram = /(?:^|\n)\s*(?:`{3,}|~{3,})mermaid\b/.test(children ?? "");
   const [mermaid, setMermaid] = useState<DiagramPlugin>();
   const [diagramError, setDiagramError] = useState(false);
@@ -73,10 +99,21 @@ export const RichText = memo(function RichText({ children, ...props }: Streamdow
       active = false;
     };
   }, [hasDiagram, mermaid]);
-  const plugins = useMemo(() => ({ code, math, mermaid }), [mermaid]);
+  const plugins = useMemo(() => ({ code, math, mermaid, ...(renderers && { renderers }) }), [mermaid, renderers]);
+  const look = useTheme((s) => s.resolved);
   return (
     <FormattingBoundary text={children ?? ""}>
-      <Streamdown plugins={plugins} controls={controls} linkSafety={linkSafety} lineNumbers={false} codeBlockMaxHeight="480px" tableMaxHeight="480px" {...props} icons={icons}>
+      <Streamdown
+        plugins={plugins}
+        controls={controls}
+        linkSafety={linkSafety}
+        lineNumbers={false}
+        codeBlockMaxHeight="480px"
+        tableMaxHeight="480px"
+        mermaid={diagramLooks[look]}
+        {...props}
+        icons={icons}
+      >
         {children}
       </Streamdown>
       {diagramError && hasDiagram && (

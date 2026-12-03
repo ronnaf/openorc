@@ -24,7 +24,7 @@ it("pages children and fetches more for that parent, preserving an older running
     id: `child-${i}`,
     title: `Child ${i}`,
     parentThreadId: parent.id,
-    parentRelation: "subagent",
+    parentRelation: "started",
     createdAt: i,
     activity: i === 0 ? "running" : "idle",
   }));

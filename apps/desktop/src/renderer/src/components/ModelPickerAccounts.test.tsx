@@ -5,7 +5,8 @@ import type { ClaudeAccountConnection, Project, ProviderUsage, ThreadSummary } f
 import { queryClient, useRpc } from "../lib/client";
 import { core } from "../lib/rpc";
 import { useThreadAccounts } from "../lib/use-thread-accounts";
-import { PickerAccountRows } from "./ModelPickerAccounts";
+import { PickerAccountRows, useRailAccounts } from "./ModelPickerAccounts";
+import { ModelPickerRail } from "./ModelPickerRail";
 
 const host = vi.hoisted(() => ({ accounts: [] as ClaudeAccountConnection[], usage: {} as Record<string, Promise<unknown>>, separate: false }));
 vi.mock("../lib/rpc", () => ({
@@ -57,7 +58,14 @@ const project = (accounts?: string[]) =>
 function Rows({ thread, inProject }: { thread: Partial<ThreadSummary>; inProject?: Pick<Project, "id" | "name" | "settings"> }) {
   const shown = { id: "thread", agent: "claude", activity: "idle", claudeAccountId: "work", ...thread } as ThreadSummary;
   const accounts = useThreadAccounts(shown, inProject ?? project());
-  return accounts ? <PickerAccountRows section={shown.agent} searching={false} accounts={accounts} moveRowFocus={() => {}} /> : null;
+  const rail = useRailAccounts(accounts, false);
+  if (!accounts) return null;
+  return (
+    <>
+      <ModelPickerRail section={shown.agent as "claude"} onSectionChange={() => {}} enabled={[shown.agent as "claude"]} orclings={false} system={undefined} fast={null} accounts={rail} />
+      <PickerAccountRows section={shown.agent} searching={false} accounts={accounts} moveRowFocus={() => {}} />
+    </>
+  );
 }
 /** Says once the settings have reached the screen, so a test can tell rows that never show from rows not shown yet. */
 function SettingsLoaded() {
@@ -71,6 +79,9 @@ const show = (thread: Partial<ThreadSummary> = {}, inProject?: Pick<Project, "id
     </QueryClientProvider>,
   );
 const row = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+/** An account's own mark in the picker's rail. */
+const mark = (name: string) => screen.getByRole("button", { name: `Claude · ${name}` });
+const head = () => screen.getByRole("group", { name: "Claude account" });
 const switches = () => vi.mocked(core.call).mock.calls.filter(([method]) => method === "threads.switchClaudeAccount");
 
 beforeEach(() => {
@@ -84,15 +95,23 @@ afterEach(() => {
   vi.mocked(core.call).mockClear();
 });
 
-it("lists each account with what it has left, filled in as each read lands, the one in use checked", async () => {
+it("gives each account its own mark in the rail, with what it has left as each read lands, and heads the models with the one in use", async () => {
   let answer = (_: unknown) => {};
+  host.accounts = [account("work", "Work"), { ...account("personal", "Personal"), color: "#5b8fea" }, account("old", "Old", "signed_out")];
   host.usage = { work: Promise.resolve(usage(64, 80)), personal: new Promise((resolve) => (answer = resolve)) };
   show();
-  await waitFor(() => expect(row("Work").textContent).toContain("64% 5h · 80% wk"));
-  expect(row("Work").getAttribute("aria-pressed")).toBe("true");
-  expect(row("Personal").textContent).toContain("…");
+  await waitFor(() => expect(within(head()).getByText("64% left in 5 hours · 80% this week")).toBeTruthy());
+  expect(within(head()).getByText("Work")).toBeTruthy();
+  expect(mark("Work").getAttribute("aria-pressed")).toBe("true");
+  expect(mark("Work").dataset["tip"]).toBe("Work · 64% left in 5 hours · 80% left this week");
+  // Each mark wears its account's color; one with none wears Claude's own.
+  expect(mark("Personal").querySelector("[data-tint]")?.getAttribute("data-tint")).toBe("#5b8fea");
+  expect(mark("Work").querySelector("[data-tint]")).toBeNull();
+  expect(mark("Personal").dataset["tip"]).toBe("Personal · Checking usage");
   await act(async () => answer(usage(10, 30)));
-  await waitFor(() => expect(row("Personal").textContent).toContain("10% 5h · 30% wk"));
+  await waitFor(() => expect(mark("Personal").dataset["tip"]).toBe("Personal · 10% left in 5 hours · 30% left this week"));
+  // No list of accounts stands over the models any more.
+  expect(screen.queryByRole("button", { name: /^Personal/ })).toBeNull();
   const reads = vi
     .mocked(core.call)
     .mock.calls.filter(([method]) => method === "providers.usage")
@@ -100,18 +119,23 @@ it("lists each account with what it has left, filled in as each read lands, the 
   expect(reads).toContainEqual({ provider: "claude", claudeAccountId: "personal", maxAgeMs: 300_000 });
 });
 
-it("switches the conversation to another account; one that can't run stays listed with its reason", async () => {
+it("switches the conversation to the account whose mark is pressed; one that can't run keeps its mark with its reason", async () => {
   show();
-  expect((await screen.findByRole("button", { name: /^Old/ })).hasAttribute("disabled")).toBe(true);
-  expect(row("Old").textContent).toContain("Signed out");
-  await act(async () => void fireEvent.click(row("Personal")));
+  await screen.findByRole("group", { name: "Claude account" });
+  expect(mark("Old").hasAttribute("disabled")).toBe(true);
+  expect(mark("Old").dataset["tip"]).toBe("Old · Signed out");
+  await act(async () => void fireEvent.click(mark("Personal")));
   expect(switches()).toEqual([["threads.switchClaudeAccount", { id: "thread", claudeAccountId: "personal" }]]);
+  // The one in use is pressed again without moving anything.
+  await act(async () => void fireEvent.click(mark("Work")));
+  expect(switches()).toHaveLength(1);
 });
 
 it("waits for the turn to end, and leaves an Orcling on its own account", async () => {
   show({ activity: "running" });
   expect((await screen.findByRole("status")).textContent).toBe("Switch accounts when this turn ends.");
-  expect(row("Personal").hasAttribute("disabled")).toBe(true);
+  expect(mark("Personal").hasAttribute("disabled")).toBe(true);
+  expect(mark("Personal").dataset["tip"]).toBe("Personal · Switch accounts when this turn ends.");
   cleanup();
   show({ orclingId: "orcling" });
   expect((await screen.findByRole("status")).textContent).toBe("An Orcling keeps its own account.");
@@ -121,7 +145,7 @@ it("moves no conversation to another account while accounts are kept separate", 
   host.separate = true;
   show();
   expect((await screen.findByRole("status")).textContent).toBe("Accounts are kept separate, so this conversation stays on its account.");
-  expect(row("Personal").hasAttribute("disabled")).toBe(true);
+  expect(mark("Personal").hasAttribute("disabled")).toBe(true);
 });
 
 it("shows another agent's thread the Claude account its work belongs to only while accounts are kept separate", async () => {
@@ -146,10 +170,12 @@ it("offers only the accounts a project uses, keeps the thread's own apart, and o
   host.accounts = [account("work", "Work"), account("personal", "Personal"), account("client", "Client")];
   show({}, project(["personal", "client"]));
   const group = await screen.findByRole("group", { name: "Claude account" });
-  expect(within(group).getByText("Account")).toBeTruthy();
-  await waitFor(() => expect(within(group).getAllByRole("button", { pressed: false }).length).toBeGreaterThan(0));
-  expect(row("Work").textContent).toContain("Not in this project");
-  expect([row("Personal"), row("Client"), row("Work")].every(Boolean)).toBe(true);
+  // The thread's own account, which the project stopped using, heads the models and says so.
+  expect(within(group).getByText("Work")).toBeTruthy();
+  expect(within(group).getByText("Not in this project")).toBeTruthy();
+  expect([mark("Personal"), mark("Client"), mark("Work")].map((each) => each.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
   fireEvent.click(screen.getByRole("button", { name: "block8-workspace’s accounts" }));
   expect(useRouter.getState().route).toEqual({ view: "project", projectId: "p1" });
+  fireEvent.click(within(group).getByRole("button", { name: "Manage accounts" }));
+  expect(useRouter.getState().route).toEqual({ view: "settings", section: "connections" });
 });

@@ -1,6 +1,8 @@
 import { Menu } from "@base-ui/react/menu";
-import { useState } from "react";
-import type { ClaudeAccountConnection } from "@openorc/protocol";
+import { Popover } from "@base-ui/react/popover";
+import { useState, type CSSProperties } from "react";
+import { CLAUDE_ACCOUNT_COLORS, type ClaudeAccountConnection } from "@openorc/protocol";
+import { HarnessLogo } from "../components/HarnessLogo";
 import { ChevronDown, MoreHorizontal, Plus } from "../components/icons";
 import { menuItem, menuPopup, menuSeparator } from "../components/menu";
 import { Button, IconButton, Input } from "../components/ui";
@@ -107,12 +109,15 @@ function AccountRow({ account, isDefault }: { account: ClaudeAccountConnection; 
   const [editing, setEditing] = useState(false);
   return (
     <div className="settings-account-row" role="group" aria-label={account.name}>
-      <div className="min-w-0">
-        <div className="settings-account-title">
-          <h3>{account.name}</h3>
-          {isDefault ? <span className="settings-account-default">Default</span> : null}
+      <div className="settings-account-identity">
+        <AccountColor account={account} />
+        <div className="min-w-0">
+          <div className="settings-account-title">
+            <h3>{account.name}</h3>
+            {isDefault ? <span className="settings-account-default">Default</span> : null}
+          </div>
+          <p className="settings-account-meta">{accountMeta(account)}</p>
         </div>
-        <p className="settings-account-meta">{accountMeta(account)}</p>
       </div>
       <AccountActions
         account={account}
@@ -154,6 +159,48 @@ function AccountRow({ account, isDefault }: { account: ClaudeAccountConnection; 
         </form>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The account's Claude mark in its color, which is how the model picker and the composer tell accounts apart. Pressing
+ * it offers the colors: Claude's own first, then the rest; the choice is kept as it is pressed.
+ */
+function AccountColor({ account }: { account: ClaudeAccountConnection }) {
+  const update = useRpcMutation("claude.accounts.update");
+  const [open, setOpen] = useState(false);
+  const choose = (color: string | null) => {
+    update.mutate({ id: account.id, color });
+    setOpen(false);
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger className="settings-account-mark" aria-label={`Logo color for ${account.name}`} data-tip="Logo color">
+        <HarnessLogo id="claude" size={20} tint={account.color} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <CoversPreview />
+        <Popover.Positioner side="bottom" align="start" sideOffset={6} collisionPadding={8} className="z-40">
+          <Popover.Popup ref={floatingGround} className="floating-popover settings-account-colors" aria-label={`Logo color for ${account.name}`}>
+            <button type="button" aria-pressed={!account.color} aria-label="Claude’s own" data-tip="Claude’s own" className="settings-account-swatch" onClick={() => choose(null)}>
+              <HarnessLogo id="claude" size={16} />
+            </button>
+            {CLAUDE_ACCOUNT_COLORS.map((color) => (
+              <button
+                key={color.hex}
+                type="button"
+                aria-pressed={account.color === color.hex}
+                aria-label={color.name}
+                data-tip={color.name}
+                className="settings-account-swatch"
+                style={{ "--swatch": color.hex } as CSSProperties}
+                onClick={() => choose(color.hex)}
+              />
+            ))}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

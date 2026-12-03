@@ -104,6 +104,7 @@ export {
   sidebarThreadPage,
   threadListParams,
   toggleSidebarFold,
+  openSidebarSection,
   visibleSidebarThreadIds,
   type ProjectMeta,
   type SidebarFilter,
@@ -207,9 +208,11 @@ export {
   threadTreeOpen,
   threadTreeRoot,
   threadTreeRows,
+  subagentsFoldKey,
   toggleThreadTree,
   visibleThreadForest,
   type ThreadTreeRow,
+  type SubagentRows,
 } from "./thread-tree.js";
 export { formatBytes, formatTokens, relativeTime, shortSha, untilTime } from "./time.js";
 export { liveVerb, stateLabel, toolCallPresentation, type Tone, type ToolIconName } from "./tool-presentation.js";

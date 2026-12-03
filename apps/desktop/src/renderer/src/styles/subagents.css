@@ -19,9 +19,46 @@
 .sidebar-tree-children[data-capped] {
   margin-left: 0;
 }
+/* A parent that lists none of its sub threads has only its row for those it holds back: that row takes back the
+   children's step, so its words start under the parent's title and not a step past it with nothing to line up with. */
+.sidebar-tree-children:not([data-capped]) > .sidebar-tree-item[data-alone] {
+  margin-left: -24px;
+}
 /* A parent's subagents follow the threads you can talk to, set apart by a step of space the branch line runs through. */
 .sidebar-tree-item[data-subagents-start] {
   padding-top: 8px;
+}
+/* A parent's subagents stand under a label of their own, after the threads a person can talk to: the word, how many
+   and a chevron, in the day labels' ink and size with their hairline to the rows' end. Its words start where the
+   parent's title does. Folded, it is all there is of them; pressed, it lists them, and folds them away again. */
+.sidebar-subagents-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: var(--leading-18);
+  color: var(--ink-4);
+  text-align: left;
+  transition: color var(--duration-quick) var(--ease-out);
+}
+.sidebar-subagents-toggle:hover {
+  color: var(--ink);
+}
+.sidebar-subagents-toggle::after {
+  content: "";
+  flex: 1;
+  margin-left: 4px;
+  border-top: var(--hairline) solid var(--line);
+}
+.sidebar-subagents-chevron {
+  transition: transform var(--duration-resize) var(--ease-out);
+}
+.sidebar-subagents-toggle[aria-expanded="true"] > .sidebar-subagents-chevron {
+  transform: rotate(90deg);
 }
 .sidebar-tree-lines {
   position: absolute;
@@ -117,25 +154,40 @@
   border-left: 1.5px solid var(--line-strong);
   border-bottom-left-radius: 7px;
 }
+/* A lane is 44px, its title on the middle of that, where the trunk's elbow meets its mark. The lane's line sits under
+   the title inside the same link, so the pair is one fill under the pointer and one thing to press. */
 .subagent-card-heading {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   min-height: 44px;
 }
 .subagent-card-link {
-  display: flex;
-  align-items: center;
+  display: grid;
   flex: 1;
   min-width: 0;
-  gap: 8px;
-  padding: 8px 4px;
+  margin-block: 3.5px;
+  padding: 0 4px;
   text-align: left;
   border-radius: var(--radius-lg);
   transition: background var(--duration-leave) var(--ease-out);
 }
 .subagent-card-link:hover {
   background: var(--surface-2);
+}
+.subagent-card-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 37px;
+  gap: 8px;
+}
+/* The chevron keeps the title's line however tall the lane grows. */
+.subagent-card-toggle {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 44px;
 }
 .subagent-card-mark {
   display: grid;
@@ -179,13 +231,16 @@
   opacity: 0;
   transition: opacity var(--duration-leave) var(--ease-out);
 }
-.subagent-card-link:hover > .subagent-card-open,
-.subagent-card-link:focus-visible > .subagent-card-open {
+.subagent-card-link:hover .subagent-card-open,
+.subagent-card-link:focus-visible .subagent-card-open {
   opacity: 1;
 }
+/* The line is its title's: 6px under it and four times that from the next lane, so it reads with the title over it
+   and not as a row between two. It starts where the title does, past the mark. */
 .subagent-card-progress {
   overflow: hidden;
-  padding: 0 4px 10px 28px;
+  margin-top: -4px;
+  padding: 0 0 8px 24px;
   color: var(--ink-3);
   font-size: var(--text-xs);
   line-height: var(--leading-18);

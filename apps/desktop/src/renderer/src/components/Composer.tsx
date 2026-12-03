@@ -41,7 +41,7 @@ import { ComposerChoice } from "./ComposerChoice";
 import { ComposerReadOnly } from "./composer-read-only";
 import { ComposerDropZone, useComposerDrop } from "./ComposerDropZone";
 import { ComposerCommitChip } from "./ComposerCommitChip";
-import { ComposerDictation, useComposerDictation, useDictatedSend } from "./ComposerDictation";
+import { ComposerDictation, useComposerDictation, useDictatedPaste, useDictatedSend } from "./ComposerDictation";
 import { ComposerAddMenu, type AddOffers } from "./ComposerAddMenu";
 import { ComposerAsk } from "./ComposerAsk";
 import { ComposerInput, type ComposerLists } from "./ComposerInput";
@@ -268,6 +268,7 @@ export function Composer(props: ComposerProps) {
   const { value, onChange } = props;
   const editor = useRef<ComposerEditorHandle>(null);
   const dictation = useComposerDictation(editor, shell, props.draftKey);
+  useDictatedPaste(dictation, shell, (pasted) => void addFiles(pasted));
   const appendFiles = files.append;
   const quoted = useComposerQuotes(props.draftKey);
   const note = useDraftNote(props.notes, props.draftKey, value, attachments.length + uploading + quoted.quotes.length);

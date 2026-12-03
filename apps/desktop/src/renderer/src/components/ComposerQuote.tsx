@@ -1,41 +1,60 @@
 import { Popover } from "@base-ui/react/popover";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CoversPreview } from "../lib/browser-preview";
 import type { Quote } from "@openorc/client";
 import { floatingGround } from "../lib/use-anchor-ground";
+import { speakIntoField } from "../lib/dictation/spoken-field";
+import { ComposerDictation, useComposerDictation, useDictatedSend, type DictatedDraft } from "./ComposerDictation";
 import { composing } from "./composer-editor/shared";
 import { Quote as QuoteIcon, X } from "./icons";
 import { Button, Textarea } from "./ui";
 
-/** The note on a passage: Enter saves it, Shift and Enter starts a line. The passage shows where it is not already in view. */
+/**
+ * The note on a passage: Enter saves it, Shift and Enter starts a line. It can be spoken as the message can, by its
+ * microphone or the dictation shortcut while the keyboard is in it; saving mid-recording waits for the last words.
+ * The passage shows where it is not already in view.
+ */
 export function QuoteNote({ passage, note, focus, onSave }: { passage?: string; note: string; focus?: boolean; onSave: (note: string) => void }) {
   const [draft, setDraft] = useState(note);
-  const save = () => onSave(draft.trim());
+  const shell = useRef<HTMLFormElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const spoken = useRef<DictatedDraft>({
+    speak: () => speakIntoField(field.current!, setDraft),
+    focus: () => field.current?.focus(),
+  });
+  const dictation = useComposerDictation(spoken, shell, undefined);
+  const save = useDictatedSend(dictation, shell, () => onSave(draft.trim()));
   return (
     <form
+      ref={shell}
       className="quote-note"
       onSubmit={(event) => {
         event.preventDefault();
-        save();
+        save(false);
       }}
     >
       {passage ? <p className="quote-note-passage">{passage}</p> : null}
       <Textarea
+        ref={field}
         rows={3}
         autoFocus={focus}
         aria-label="Note"
-        placeholder="Add a note"
+        placeholder={dictation.phase ? "Listening…" : "Add a note"}
+        readOnly={Boolean(dictation.phase)}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || composing(event.nativeEvent)) return;
           event.preventDefault();
-          save();
+          save(false);
         }}
       />
-      <Button type="submit" size="sm" variant="primary" className="justify-self-end">
-        Save
-      </Button>
+      <div className="quote-note-foot">
+        <ComposerDictation dictation={dictation} />
+        <Button type="submit" size="sm" variant="primary">
+          Save
+        </Button>
+      </div>
     </form>
   );
 }

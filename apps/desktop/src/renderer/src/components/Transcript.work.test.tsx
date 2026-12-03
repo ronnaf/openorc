@@ -412,7 +412,7 @@ it("signs a signed-out Claude back in from the thread's Terminal, under the fold
   expect(useLayout.getState()).toMatchObject({ panelOpen: true, panelTab: "terminal", panelThreadId: "thread-1" });
   expect(useLayout.getState().panelRequest).toEqual({ tab: "terminal" });
   const typed: string[] = [];
-  const shell = typeAtPrompt("thread:thread-1", (command) => typed.push(command));
+  const shell = typeAtPrompt("thread:thread-1", (request) => typed.push(request.text));
   shell.output("\x1b[?2004h");
   shell.dispose();
   expect(typed).toEqual(["claude auth login"]);

@@ -4,8 +4,12 @@ import { z } from "zod";
 import type { Db } from "./database.js";
 import { settings } from "./memories.js";
 
-const columns = "id, name, kind, enabled, created_at AS createdAt";
-const row = ClaudeAccount.extend({ enabled: z.union([z.literal(0), z.literal(1)]).transform(Boolean) });
+const columns = "id, name, kind, enabled, created_at AS createdAt, color";
+const row = ClaudeAccount.extend({
+  enabled: z.union([z.literal(0), z.literal(1)]).transform(Boolean),
+  // A row with no color has none to give, so the account reads as wearing Claude's own.
+  color: ClaudeAccount.shape.color.nullable().transform((color) => color ?? undefined),
+});
 const defaultKey = "claude.defaultAccountId";
 
 export const claudeAccounts = {
@@ -35,15 +39,17 @@ export const claudeAccounts = {
     );
     return claudeAccounts.get(db, input.id);
   },
-  update(db: Db, input: { id: string; name?: string; enabled?: boolean; makeDefault?: true }): ClaudeAccount {
+  /** `color`: null takes the account's color away, so it wears Claude's own. */
+  update(db: Db, input: { id: string; name?: string; enabled?: boolean; makeDefault?: true; color?: string | null }): ClaudeAccount {
     return db.transaction(() => {
       const account = ClaudeAccount.parse({
         ...claudeAccounts.get(db, input.id),
         ...(input.name === undefined ? {} : { name: input.name }),
         ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+        ...(input.color === undefined ? {} : { color: input.color ?? undefined }),
       });
       if (!account.enabled && (input.makeDefault || claudeAccounts.defaultId(db) === account.id)) throw new Error("Choose another default account before disabling this one.");
-      db.stmt("UPDATE claude_accounts SET name = ?, enabled = ? WHERE id = ?").run(account.name, Number(account.enabled), account.id);
+      db.stmt("UPDATE claude_accounts SET name = ?, enabled = ?, color = ? WHERE id = ?").run(account.name, Number(account.enabled), account.color ?? null, account.id);
       if (input.makeDefault) settings.set(db, defaultKey, account.id);
       return account;
     });

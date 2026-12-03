@@ -7,11 +7,11 @@ import { subthreadStatuses } from "./thread-tree.js";
 const GROUPED_FOLDS: ReadonlySet<string> = new Set([sidebarFoldKey.pinned(SIDEBAR_LIST), sidebarFoldKey.snoozed(SIDEBAR_LIST), sidebarFoldKey.resolved(SIDEBAR_LIST)]);
 
 /**
- * Whether a saved fold names a part of the list grouped by project: a sub thread tree, a project's group or its
- * Resolved, Pinned, Snoozed, or the whole of Workspaces.
+ * Whether a saved fold names a part of the list grouped by project: a sub thread tree, a parent's subagents, a
+ * project's group or its Resolved, Pinned, Snoozed, or the whole of Workspaces.
  */
 export function liveGroupedFold(key: string): boolean {
-  return /^(thread-(open|closed)|project|resolved-open):/.test(key) || GROUPED_FOLDS.has(key);
+  return /^(thread-(open|closed)|subagents-open|project|resolved-open):/.test(key) || GROUPED_FOLDS.has(key);
 }
 
 /**
@@ -73,7 +73,7 @@ export function liveHiddenWorkspaces(hidden: readonly string[], known: readonly 
 }
 
 /** The filter button's name: the pinned filter when it is on, and how many workspaces it hides. */
-export function threadFilterLabel({ pinnedOnly, hidden }: { pinnedOnly: boolean; hidden: number }): string {
-  const parts = [pinnedOnly ? "Pinned threads" : null, hidden ? `${hidden} ${hidden === 1 ? "workspace" : "workspaces"} hidden` : null].filter(Boolean);
+export function threadFilterLabel({ pinnedOnly, hidden, subagentsHidden = false }: { pinnedOnly: boolean; hidden: number; subagentsHidden?: boolean }): string {
+  const parts = [pinnedOnly ? "Pinned threads" : null, hidden ? `${hidden} ${hidden === 1 ? "workspace" : "workspaces"} hidden` : null, subagentsHidden ? "subagents hidden" : null].filter(Boolean);
   return parts.length ? `Filter threads: ${parts.join(", ")}` : "Filter threads";
 }

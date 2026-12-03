@@ -2,7 +2,7 @@ import { useSpaceThread, useSpaceProjects } from "../lib/space-queries";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { isSubagentThread, WORKSPACE_ID, type ThreadSummary } from "@openorc/protocol";
-import { ALL_WORKSPACES, useLayout } from "../lib/layout";
+import { ALL_WORKSPACES, sidebarSubagents, useLayout } from "../lib/layout";
 import {
   type GroupProject,
   type ListLayout,
@@ -26,6 +26,7 @@ import {
   inShownWorkspaces,
   sidebarDayList,
   projectActivity,
+  resolvedBefore,
   sidebarFoldKey,
   sidebarGroupsGrow,
   SIDEBAR_LIST,
@@ -280,7 +281,8 @@ type ListPart = { roots: ThreadSummary[]; all: ThreadSummary[] };
  */
 function useListUpkeep({ activeId, pinnedOnly, pending, limit, loadMore }: ThreadList, list: SidebarDayList, shown: readonly ListPart[], children: ChildPages) {
   const collapsed = useLayout((s) => s.collapsed);
-  const orderKey = JSON.stringify(shown.flatMap(({ roots, all }) => threadTreeRows(roots, all, collapsed, activeId ? [activeId] : [], children.limits)).map((row) => row.thread.id));
+  const subagents = useLayout(sidebarSubagents);
+  const orderKey = JSON.stringify(shown.flatMap(({ roots, all }) => threadTreeRows(roots, all, collapsed, activeId ? [activeId] : [], children.limits, subagents)).map((row) => row.thread.id));
   useEffect(() => {
     useUi.getState().setThreadOrder(JSON.parse(orderKey) as string[]);
   }, [orderKey]);
@@ -348,6 +350,20 @@ function useProjectResolved(state: ThreadList, list: SidebarDayList, reading: re
 }
 
 /**
+ * The projects whose Resolved would list nothing, by the core's own count of each. One not counted yet, or by a core
+ * that does not count, is not taken for empty.
+ */
+function useEmptyResolved(projects: readonly GroupProject[], now: number): ReadonlySet<string> {
+  const quietBefore = resolvedBefore(now);
+  const counts = useRpcs(
+    "threads.resolvedCount",
+    projects.map((project) => ({ projectIds: [project.id], quietBefore })),
+    { refetchInterval: 60_000 },
+  );
+  return new Set(projects.filter((_, index) => counts[index]?.data === 0).map((project) => project.id));
+}
+
+/**
  * The threads grouped by project, in the order projects come and the most recently active first inside each, held still while
  * the pointer or the keyboard is in the list. Pinned threads lead in a group of their own that never scrolls away,
  * each project ends with its own Resolved, and snoozed threads follow the projects. A line at an edge names what calls
@@ -364,6 +380,7 @@ function ThreadGroups({ children, name }: { children: ChildPages; name: ReactNod
   const ready = !pending && !sidebarGroupsGrow({ end: list.end, hasMore: list.hasMore, limit: state.limit });
   const hidden = useLayout((s) => s.hiddenWorkspaces);
   const resolved = useProjectResolved(state, list, resolvedReads(shownProjects, list, collapsed, { pinnedOnly, hidden }), now);
+  const emptyResolved = useEmptyResolved(shownProjects, now);
   // Under the pinned filter the groups are empty; their layout is not kept, so the list comes back as it was.
   const allGroups = useGroupPages(list, shownProjects, collapsed, { ready: ready && !pinnedOnly, held: hold.held, now, workspaceResolved: resolved.holds(WORKSPACE_ID) });
   const { groups, everyHidden } = drawnGroups(allGroups, { pinnedOnly, hidden });
@@ -387,7 +404,7 @@ function ThreadGroups({ children, name }: { children: ChildPages; name: ReactNod
     const held = rows(part.roots, false, part.all);
     if (!groupOpen) return held;
     return (
-      <ProjectResolved open={part.open} onToggle={toggle(sidebarFoldKey.resolved(project.id))} accepts={takes(project.id)}>
+      <ProjectResolved open={part.open} empty={emptyResolved.has(project.id) && !part.roots.length && !part.pending} onToggle={toggle(sidebarFoldKey.resolved(project.id))} accepts={takes(project.id)}>
         {held}
         {part.open ? <ResolvedFeedback part={part} onShowMore={() => resolved.showMore(project.id)} /> : null}
       </ProjectResolved>

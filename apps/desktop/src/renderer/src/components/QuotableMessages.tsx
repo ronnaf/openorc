@@ -31,7 +31,11 @@ export function QuotableMessages({ children, onQuote }: { children: ReactNode; o
     // A click on selected words clears them only after the pointer lifts, so the selection is read a frame later.
     const read = () => requestAnimationFrame(() => setPicked(selectedPassage(element)));
     // A drag that starts in the messages may end anywhere; one that starts elsewhere, as in the note, is not theirs.
-    const begin = () => document.addEventListener("pointerup", read, { once: true });
+    // A right-click, or Control with a click on a Mac, asks for a menu: macOS selects the word under it, which is no
+    // passage the person picked to quote.
+    const begin = (event: PointerEvent) => {
+      if (event.button === 0 && !event.ctrlKey) document.addEventListener("pointerup", read, { once: true });
+    };
     element.addEventListener("pointerdown", begin);
     return () => {
       element.removeEventListener("pointerdown", begin);

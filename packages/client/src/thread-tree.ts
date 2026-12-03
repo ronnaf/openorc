@@ -37,6 +37,8 @@ export type ThreadTreeRow = {
   subagentsStart?: boolean;
   /** Direct children left behind this parent's page, including those not fetched yet. */
   hiddenChildren?: number;
+  /** The parent's subagents as a group under their own label: how many there are, and whether the label is open. */
+  subagents?: { count: number; open: boolean };
   visibleChildren?: number;
 };
 
@@ -124,16 +126,44 @@ export function subthreadStatuses(all: readonly ThreadSummary[]): Map<string, Th
   );
 }
 
+/**
+ * What a list does with a parent's subagents, which run in the background and take no messages: `listed` with its
+ * other sub threads; `folded` under a label of their own, which starts folded and the person opens; or `hidden`,
+ * left out. Folded or hidden, one working does not hold its row open, since the parent's mark says so.
+ */
+export type SubagentRows = "listed" | "folded" | "hidden";
+
+/** The saved key of a parent's subagents: they start folded, so it marks their opening. */
+export const subagentsFoldKey = (parentId: string) => `subagents-open:${parentId}`;
+
+/**
+ * The sub threads a parent shows of those read, what it leaves behind its paging row, and its subagents' label. The
+ * subagents a folded label or the filter keeps back are the label's own count, never the paging row's.
+ */
+function childPage(thread: ThreadSummary, siblings: readonly ThreadSummary[], page: { limit: number; open: boolean }, required: ReadonlySet<string>, subagents: SubagentRows) {
+  const lists = (child: ThreadSummary) => !isSubagentThread(child) || subagents === "listed" || (subagents === "folded" && page.open);
+  const shown = siblings.filter((child, index) => required.has(child.id) || (index < page.limit && lists(child)));
+  const unread = thread.hiddenChildren ?? 0;
+  const behind = unread + siblings.length - shown.length;
+  if (subagents === "listed") return { shown, hiddenChildren: behind };
+  const count = siblings.filter(isSubagentThread).length + (thread.hiddenSubagents ?? 0);
+  const kept = count - shown.filter(isSubagentThread).length;
+  const group = subagents === "folded" && count ? { count, open: page.open } : undefined;
+  return { shown, hiddenChildren: group?.open ? behind : behind - kept, group };
+}
+
 export function threadTreeRows(
   roots: readonly ThreadSummary[],
   all: readonly ThreadSummary[],
   saved: readonly string[],
   reveal: readonly string[] = [],
   limits: Readonly<Record<string, number>> = {},
+  subagents: SubagentRows = "listed",
 ): ThreadTreeRow[] {
   const children = threadChildren(all);
   const forced = threadAncestors(all, reveal);
-  const attention = all.filter((thread) => thread.activity !== "idle").map((thread) => thread.id);
+  const calls = (thread: ThreadSummary) => thread.activity !== "idle" && (subagents === "listed" || !isSubagentThread(thread) || (subagents === "folded" && thread.activity === "waiting"));
+  const attention = all.filter(calls).map((thread) => thread.id);
   const required = new Set([...reveal, ...forced, ...attention, ...threadAncestors(all, attention)]);
   const rows: ThreadTreeRow[] = [];
   const visited = new Set<string>();
@@ -141,24 +171,23 @@ export function threadTreeRows(
     if (visited.has(thread.id)) return;
     visited.add(thread.id);
     const expanded = threadTreeOpen(thread, children, saved, new Set(), forced);
-    const siblings = children.get(thread.id) ?? [];
-    const shown = siblings.filter((child, index) => index < (limits[thread.id] ?? THREAD_CHILD_PAGE) || required.has(child.id));
-    const hiddenChildren = (thread.hiddenChildren ?? 0) + siblings.length - shown.length;
+    const page = { limit: limits[thread.id] ?? THREAD_CHILD_PAGE, open: saved.includes(subagentsFoldKey(thread.id)) };
+    const { shown, hiddenChildren, group } = childPage(thread, children.get(thread.id) ?? [], page, required, subagents);
     rows.push({
       thread,
       depth,
-      hasChildren: children.has(thread.id) || hiddenChildren > 0,
+      hasChildren: shown.length > 0 || hiddenChildren > 0 || group !== undefined,
       expanded,
       last,
       continuing,
       hiddenChildren,
       visibleChildren: shown.length,
+      ...(group ? { subagents: group } : {}),
       ...(subagentsStart ? { subagentsStart } : {}),
     });
-    if (expanded)
-      shown.forEach((child, index) =>
-        visit(child, depth + 1, index === shown.length - 1, depth && !last ? [...continuing, depth] : continuing, index > 0 && isSubagentThread(child) && !isSubagentThread(shown[index - 1])),
-      );
+    // A label stands between a parent's subagents and its other sub threads, so only a list without one marks the step.
+    const steps = (child: ThreadSummary, index: number) => !group && index > 0 && isSubagentThread(child) && !isSubagentThread(shown[index - 1]);
+    if (expanded) shown.forEach((child, index) => visit(child, depth + 1, index === shown.length - 1, depth && !last ? [...continuing, depth] : continuing, steps(child, index)));
   };
   for (const root of roots) visit(root, 0, true, []);
   return rows;

@@ -154,6 +154,9 @@
 [data-streamdown="code-block-actions"] button,
 [data-streamdown="table-wrapper"] button,
 [data-streamdown="mermaid-block"] button {
+  /* A grid, so the glyph sits in the middle of the square the hover fills. */
+  display: inline-grid;
+  place-items: center;
   min-width: var(--control-md);
   min-height: var(--control-md);
   border-radius: var(--radius-sm);
@@ -234,8 +237,41 @@
   margin: 0;
   border-radius: 0;
 }
+/* A diagram sits on its block's fill with no frame of its own, and in a reply it is a picture: the block takes the
+   height the diagram needs, and the page scrolls over it. Where the block has room the diagram is drawn at its own
+   size, and where it has not it is fitted to the width; left to itself the picture's holder shrinks to a default
+   300px and the diagram with it. The fit stops at a width its labels can still be read at, and a narrower block
+   scrolls sideways over the diagram from its start. Zooming and moving belong to its full screen view, so here its keys are away and
+   the wheel and the pointer pass through, or scrolling a reply would stop at every diagram to zoom it. */
 [data-streamdown="mermaid-block"] {
-  padding: 12px;
+  padding: 4px 12px 12px;
+}
+[data-streamdown="mermaid-block"] > div:last-child {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* The block's actions hang from its head and reach 20px into the room under it, so the diagram starts below them. */
+[data-streamdown="mermaid-block"] [data-streamdown="mermaid"] {
+  overflow-x: auto;
+}
+[data-streamdown="mermaid-block"] [data-streamdown="mermaid"] > div {
+  min-height: 0;
+  padding: 24px 0 4px;
+  overflow: visible;
+  pointer-events: none;
+}
+[data-streamdown="mermaid-block"] [data-streamdown="mermaid"] > div > div:first-child:not(:only-child) {
+  display: none;
+}
+[data-streamdown="mermaid-block"] [data-streamdown="mermaid"] [role="img"] {
+  width: 100%;
+  justify-content: safe center;
+}
+/* The diagram's own style caps this at its drawn size, so a small one is never stretched. */
+[data-streamdown="mermaid-block"] [data-streamdown="mermaid"] [role="img"] > svg {
+  flex: none;
+  width: max(100%, 640px);
 }
 .prose-chat .katex-display {
   overflow-x: auto;

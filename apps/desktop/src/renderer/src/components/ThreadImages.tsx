@@ -1,7 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { defaultRehypePlugins, defaultUrlTransform, type Components, type ExtraProps, type StreamdownProps, type UrlTransform } from "streamdown";
-import { ChevronRight, Image, FolderOpen, X, ZoomIn, ZoomOut } from "./icons";
+import {
+  CodeBlock,
+  CodeBlockCopyButton,
+  CodeBlockDownloadButton,
+  defaultRehypePlugins,
+  defaultUrlTransform,
+  type Components,
+  type CustomRenderer,
+  type CustomRendererProps,
+  type ExtraProps,
+  type StreamdownProps,
+  type UrlTransform,
+} from "streamdown";
+import { ChevronRight, Image, FolderOpen, Play, X, ZoomIn, ZoomOut } from "./icons";
 import { WorkingMark } from "./StateMark";
 import { cn } from "../lib/cn";
 import { imageSource, isImagePath, localPath } from "../../../shared/image-paths";
@@ -15,6 +27,8 @@ import { RichText } from "./RichText";
 import { codePathLinks } from "../lib/code-path-links";
 import { rehypeMentionNames } from "../lib/mention-names";
 import { CoversPreview } from "../lib/browser-preview";
+import { runInTerminal } from "../lib/terminal-requests";
+import { FilePathMenu } from "./FilePathMenu";
 import { ImageDownload } from "./ImageDownload";
 
 /** The thread whose commits a reply's ids name: in its folder on this Mac, or in the cloud. */
@@ -84,21 +98,28 @@ export function ThreadMedia({
   return (
     <MediaContext.Provider value={context}>
       {children}
-      <BaseDialog.Root
-        open={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) select(null);
-        }}
-      >
-        <BaseDialog.Portal>
-          <CoversPreview />
-          <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/60" />
-          <BaseDialog.Popup aria-label="Image viewer" finalFocus={opener} className="image-viewer">
-            {selected ? <ImageViewer key={selected.src} image={selected} /> : null}
-          </BaseDialog.Popup>
-        </BaseDialog.Portal>
-      </BaseDialog.Root>
+      <ImageViewerDialog image={selected} onClose={() => select(null)} finalFocus={opener} />
     </MediaContext.Provider>
+  );
+}
+
+/** A picture at full size over the window, with zoom and the way to its file. Escape or a click outside closes it. */
+export function ImageViewerDialog({ image, onClose, finalFocus }: { image: ImageSelection | null; onClose: () => void; finalFocus?: RefObject<HTMLElement | null> }) {
+  return (
+    <BaseDialog.Root
+      open={image !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <BaseDialog.Portal>
+        <CoversPreview />
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/60" />
+        <BaseDialog.Popup aria-label="Image viewer" finalFocus={finalFocus} className="image-viewer">
+          {image ? <ImageViewer key={image.src} image={image} /> : null}
+        </BaseDialog.Popup>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
   );
 }
 
@@ -244,7 +265,7 @@ export function ThreadLink({ href = "", children }: ComponentProps<"a">) {
     else if (reference && fileScope) useLayout.getState().openFile({ ...reference, scope: fileScope });
     else if (path) window.openorc.revealFile(path);
   };
-  return (
+  const link = (
     <a
       href={href || undefined}
       target={external ? "_blank" : undefined}
@@ -256,9 +277,16 @@ export function ThreadLink({ href = "", children }: ComponentProps<"a">) {
         onClick();
       }}
       data-tip={path && !source ? `${fileScope ? "View code" : "Show in folder"}: ${path}${reference?.line ? `:${reference.line}` : ""}` : href}
-    >
+    />
+  );
+  if (!path || external) return cloneElement(link, undefined, children);
+  // Only a way of opening that differs from showing the file's folder is its own row in the menu.
+  const opens = (source && "View image") || (fileScope && "View code");
+  const view = opens ? { label: opens, open: onClick } : undefined;
+  return (
+    <FilePathMenu render={link} path={path} line={reference?.line} basePath={basePath} view={view}>
       {children}
-    </a>
+    </FilePathMenu>
   );
 }
 
@@ -325,6 +353,32 @@ export interface TextMarks {
 }
 
 /** Resolve relative citations in the workspace before Markdown's URL sanitizer runs. */
+/** The shells whose blocks can run, and the file each downloads as. */
+const shellFiles: Record<string, string> = { bash: "sh", sh: "sh", shell: "sh", zsh: "zsh" };
+
+/**
+ * A shell block: the code block every language gets, and Run where the conversation has a terminal on this Mac. Run
+ * opens that terminal, in the conversation's folder, and hands the block to its shell as a script.
+ */
+function ShellBlock({ code, language, isIncomplete }: CustomRendererProps) {
+  const { fileScope, commits } = useContext(MediaContext);
+  const terminal = fileScope && fileScope.kind !== "project" && !commits?.hosted ? fileScope : null;
+  const saveAs = `Download as .${shellFiles[language] ?? "sh"}`;
+  return (
+    <CodeBlock code={code} language={language} isIncomplete={isIncomplete} lineNumbers={false}>
+      {terminal ? (
+        <button type="button" className="p-1" data-tip="Run in terminal" aria-label="Run in terminal" disabled={isIncomplete} onClick={() => runInTerminal(terminal, code, "script")}>
+          <Play size={14} />
+        </button>
+      ) : null}
+      <CodeBlockDownloadButton code={code} language={language} title={undefined} data-tip={saveAs} aria-label={saveAs} />
+      <CodeBlockCopyButton title={undefined} data-tip="Copy" />
+    </CodeBlock>
+  );
+}
+
+const threadRenderers: CustomRenderer[] = [{ language: Object.keys(shellFiles), component: ShellBlock }];
+
 export function ThreadRichText({
   codePaths = false,
   marks,
@@ -359,7 +413,7 @@ export function ThreadRichText({
   const components = useMemo(() => (marks ? { ...threadMarkdownComponents, ...marks.components } : threadMarkdownComponents), [marks]);
   const text = typeof props.children === "string" ? citationLinks(props.children) : props.children;
   return (
-    <RichText {...props} components={components} rehypePlugins={rehypePlugins} urlTransform={threadUrlTransform}>
+    <RichText {...props} components={components} rehypePlugins={rehypePlugins} urlTransform={threadUrlTransform} renderers={threadRenderers}>
       {text}
     </RichText>
   );
