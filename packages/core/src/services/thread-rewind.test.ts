@@ -377,6 +377,27 @@ describe("rewinding a Claude conversation", () => {
     expect(await copied(client)).toBe('{"type":"user"}\n');
   });
 
+  it("carries on a rewound branch's own session, not the cut, once the conversation moved to another account", async () => {
+    const [work, personal] = ["Work", "Personal"].map((name) => core.claudeAccounts.add(name).id) as [string, string];
+    const folder = (id: string) => claudeConfigDir(undefined, core.claudeAccounts.environment(core.environment.current(), id).env);
+    const settings = { agent: "claude" as const, model: undefined, effort: undefined, attachments: undefined, mode: "act" as const, permissionMode: "trusted" as const };
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Moved", agent: "claude", model: null, mode: "act", permissionMode: "trusted", claudeAccountId: work });
+    const run = await core.threads.continueThread(thread.id, { ...settings, prompt: "First", promptMessageId: "m1" });
+    await turn(thread, "one\n");
+    await core.runs.send(run.id, "Second", { messageId: "m2" });
+    await turn(thread, "two\n");
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    await nextMessage(thread, "On the rewound branch", "m3");
+    await turn(thread, "three\n", "rewound-session");
+    await mkdir(path.join(folder(work), "projects", "-fixture"), { recursive: true });
+    await writeFile(path.join(folder(work), "projects", "-fixture", "rewound-session.jsonl"), '{"type":"user"}\n');
+
+    await core.threads.continueThread(thread.id, { ...settings, prompt: "Carry on", promptMessageId: "m4", claudeAccountId: personal });
+
+    expect(live().spec).toMatchObject({ resumeSessionId: "rewound-session", forkSession: true });
+    expect(live().spec.resumeSessionAt).toBeUndefined();
+  });
+
   it("records one rewind when the same rewind is asked for twice at once, as a double click does", async () => {
     const { thread } = await conversation();
     const both = await Promise.allSettled([

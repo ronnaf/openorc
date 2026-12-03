@@ -141,12 +141,12 @@ export class ThreadSessions {
 
 /**
  * The Claude session the branch a conversation shows now carries on in, once a run on it recorded one: since the
- * latest rewind, undo or redo, or ever when there is none. Null while the branch has none of its own yet.
+ * latest rewind, undo or redo, or ever when there is none. Null while the branch has none of its own yet. A session on
+ * another account still counts: the branch carries it over to the conversation's account rather than lose it.
  */
 export function shownBranchSession(db: Db, thread: Thread): string | null {
   const since = rewinds.latest(db, thread.id)?.branchSince ?? 0;
-  const own = runs.listForThread(db, thread.id).filter((run) => run.agent === "claude" && (run.orclingId ?? null) === (thread.orclingId ?? null));
-  return own.findLast((run) => run.startedAt >= since && run.externalSessionId)?.externalSessionId ?? null;
+  return runs.lastSession(db, { threadId: thread.id }, "claude", thread.orclingId ?? null, undefined, { since, anyAccount: true });
 }
 
 type SessionStart = Pick<StartRunInput, "resume" | "resumeFrom">;
