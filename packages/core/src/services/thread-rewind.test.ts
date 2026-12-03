@@ -349,6 +349,55 @@ describe("rewinding a Claude conversation", () => {
     expect(rewinds.list(core.db, thread.id)).toHaveLength(1);
   });
 
+  it("refuses, and leaves alone, a message that starts a turn while the rewind reads Claude's session", async () => {
+    const { thread, run } = await conversation();
+    cutPoint.mockImplementationOnce(async () => {
+      await core.runs.send(run.id, "Arrived meanwhile", { messageId: "late" });
+      return { at: "reply-to-first" };
+    });
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
+    expect(core.runs.threadActivity(thread.id)).toBe("running");
+    expect(said(run.id)).toContain("Arrived meanwhile");
+    expect(await notes()).toBe("two\n");
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+  });
+
+  it("refuses, and leaves showing, a message answered while the rewind reads Claude's session", async () => {
+    const { thread, run } = await conversation();
+    cutPoint.mockImplementationOnce(async () => {
+      await core.runs.send(run.id, "Arrived meanwhile", { messageId: "late" });
+      await turn(thread, "meanwhile\n");
+      return { at: "reply-to-first" };
+    });
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(said(run.id)).toContain("Arrived meanwhile");
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+  });
+
+  it("refuses an undo when a message arrives while it closes Claude", async () => {
+    const { thread } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const rewound = await nextMessage(thread, "hi", "m3");
+    await turn(thread, "hi\n", "fork-session");
+    const close = core.runs.closeAndWait.bind(core.runs);
+    let late = "";
+    vi.spyOn(core.runs, "closeAndWait").mockImplementationOnce(async (runId) => {
+      await close(runId);
+      late = (await nextMessage(thread, "Arrived meanwhile", "late")).runId;
+    });
+
+    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(said(late)).toEqual(["Arrived meanwhile"]);
+    expect(rewinds.latest(core.db, thread.id)?.branch).toBe("rewound");
+    expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toContain(rewound.runId);
+  });
+
   it("refuses conversations on other agents", async () => {
     const thread = threads.insert(core.db, { projectId: project.id, title: "Codex", agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
     await expect(core.threads.rewinds.preview({ id: thread.id, messageId: "m1" })).rejects.toThrow("Codex conversations can't be rewound yet.");

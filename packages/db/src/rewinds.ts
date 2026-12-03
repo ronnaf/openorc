@@ -205,6 +205,12 @@ export const rewinds = {
     return row?.role === "user" ? row.id : null;
   },
 
+  /** The id of the newest message anyone said in the conversation, shown or not; 0 before the first. */
+  lastMessageEvent(db: Db, threadId: string): number {
+    const row = db.stmt("SELECT COALESCE(MAX(e.id), 0) AS id FROM events e JOIN runs r ON r.id = e.run_id WHERE r.thread_id = ? AND e.kind = 'message.completed'").get(threadId) as { id: number };
+    return row.id;
+  },
+
   /** A user message the conversation still shows, by OpenOrc's id for it. */
   userMessage(db: Db, threadId: string, messageId: string): { eventId: number; runId: string; text: string; attachments: string[] } | null {
     const row = db

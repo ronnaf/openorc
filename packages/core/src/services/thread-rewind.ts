@@ -66,16 +66,15 @@ export class ThreadRewinds {
 
   private async rewindNow({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
     const thread = this.rewindable(id);
-    this.assertIdle(id);
-    this.deps.runs.ledger.flush();
+    const said = this.idleSince(id);
     const message = this.message(thread, messageId);
     const conversation = restore === "files" ? null : await this.cut(thread, message, messageId);
     const checkpoint = restore === "conversation" ? null : checkpointBefore(this.deps.db, id, message, messageId);
     if (restore !== "conversation" && !checkpoint) throw new Error(NO_CHECKPOINT);
-    await this.stopAgent(id);
+    await this.stopAgent(id, said);
     if (checkpoint) await this.restoreFiles(id, checkpoint.id);
     if (!conversation) return { draft: null };
-    this.deps.runs.ledger.flush();
+    this.assertUntouched(id, said);
     const { cut, sessionId } = conversation;
     const queued = this.deps.db.transaction(() => {
       rewinds.rewind(this.deps.db, {
@@ -104,9 +103,9 @@ export class ThreadRewinds {
     const latest = rewinds.latest(this.deps.db, id);
     if (latest?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
     if (latest.branch === to) return null;
-    this.assertIdle(id);
-    await this.stopAgent(id);
-    this.deps.runs.ledger.flush();
+    const said = this.idleSince(id);
+    await this.stopAgent(id, said);
+    this.assertUntouched(id, said);
     rewinds.switch(this.deps.db, rewindId, shownBranchSession(this.deps.db, thread));
     this.changed(id);
     return null;
@@ -141,8 +140,16 @@ export class ThreadRewinds {
     return thread;
   }
 
-  private assertIdle(id: string): void {
+  /** Refuses a conversation Claude is working in; otherwise, the newest message said in it so far. */
+  private idleSince(id: string): number {
     if (this.deps.runs.threadActivity(id) !== "idle") throw new Error(BUSY);
+    this.deps.runs.ledger.flush();
+    return rewinds.lastMessageEvent(this.deps.db, id);
+  }
+
+  /** Refuses once a message came in since `said`, as one from the phone or another agent can while a rewind waits: going on would cut it off or set it aside. */
+  private assertUntouched(id: string, said: number): void {
+    if (this.idleSince(id) !== said) throw new Error(BUSY);
   }
 
   private message(thread: Thread, messageId: string): ShownMessage {
@@ -167,8 +174,12 @@ export class ThreadRewinds {
   }
 
   /** Commands the agent left running stop, and its idle process closes, so the next message starts a run of its own. */
-  private async stopAgent(id: string): Promise<void> {
-    for (const command of this.deps.runs.threadBackgroundCommands(id)) await this.deps.runs.stopBackgroundCommand(id, command.id);
+  private async stopAgent(id: string, said: number): Promise<void> {
+    for (const command of this.deps.runs.threadBackgroundCommands(id)) {
+      this.assertUntouched(id, said);
+      await this.deps.runs.stopBackgroundCommand(id, command.id);
+    }
+    this.assertUntouched(id, said);
     const live = this.deps.runs.liveRunForThread(id);
     if (live) await this.deps.runs.closeAndWait(live.id);
   }
