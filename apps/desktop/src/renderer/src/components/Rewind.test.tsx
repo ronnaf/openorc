@@ -4,11 +4,12 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { queryClient } from "../lib/client";
+import { invalidateTags, queryClient } from "../lib/client";
 import { core } from "../lib/rpc";
 import type { ComposerHandle } from "./Composer";
 import { REWIND_CONFIRM, REWIND_WARNING, RewindDialog, RewindProvider, useRewindMarkers } from "./Rewind";
 import { localReviewThread } from "./test-fixtures/hosted-review";
+import { TipLayer } from "./TipLayer";
 import { UserMessage } from "./UserMessage";
 
 const preview: RewindPreview = {
@@ -20,15 +21,17 @@ const preview: RewindPreview = {
 };
 const claude = { ...localReviewThread, agent: "claude", activity: "idle", liveRunId: null } as ThreadSummary;
 let calls: { method: string; params: unknown }[];
+let compacted: string[];
 
 beforeEach(() => {
   calls = [];
+  compacted = ["m1"];
   vi.spyOn(core, "call").mockImplementation((async (method: string, params: unknown) => {
     calls.push({ method, params });
     if (method === "runs.listForThread") return [{ id: "own-run", threadId: claude.id }];
     if (method === "threads.rewindPreview") return preview;
     if (method === "threads.rewind") return { draft: { text: "Second\n\nQueued", attachments: ["/tmp/a.png"] } };
-    if (method === "threads.rewindBlocked") return { messageIds: ["m1"] };
+    if (method === "threads.rewindBlocked") return { messageIds: compacted };
     return null;
   }) as never);
 });
@@ -39,6 +42,12 @@ afterEach(() => {
 });
 
 const asked = (method: string) => calls.filter((call) => call.method === method).map((call) => call.params);
+/** The words the window's tip shows once the pointer rests on `element`. */
+const tipOn = (element: Element, words: string) => {
+  fireEvent.mouseOver(element);
+  return screen.findByText(words, { selector: ".tooltip-popup-tip" }, { timeout: 2_000 });
+};
+const follows = (earlier: Node, later: Node) => Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 function Markers({ turns }: { turns: { blocks: Block[] }[] }) {
   const markers = useRewindMarkers(turns);
@@ -46,20 +55,24 @@ function Markers({ turns }: { turns: { blocks: Block[] }[] }) {
     <>
       {markers.top}
       {turns.map((turn, index) => (
-        <div key={index}>{markers.after(turn.blocks)}</div>
+        <div key={index}>
+          <p>{turn.blocks.map((block) => ("text" in block ? block.text : "")).join(" ")}</p>
+          {markers.after(turn.blocks)}
+        </div>
       ))}
     </>
   );
 }
 
-const show = (thread: ThreadSummary, children: React.ReactNode, composer = createRef<ComposerHandle>()) =>
-  render(
-    <QueryClientProvider client={queryClient}>
-      <RewindProvider thread={thread} composer={composer}>
-        {children}
-      </RewindProvider>
-    </QueryClientProvider>,
-  );
+const tree = (thread: ThreadSummary, children: React.ReactNode, composer = createRef<ComposerHandle>()) => (
+  <QueryClientProvider client={queryClient}>
+    <RewindProvider thread={thread} composer={composer}>
+      {children}
+    </RewindProvider>
+    <TipLayer />
+  </QueryClientProvider>
+);
+const show = (...args: Parameters<typeof tree>) => render(tree(...args));
 
 it("offers rewind on the conversation's own messages in a Claude thread, and puts the message and the queue into the composer", async () => {
   const append = vi.fn();
@@ -83,23 +96,29 @@ it("offers rewind on the conversation's own messages in a Claude thread, and put
   expect(asked("threads.rewind")).toEqual([{ id: claude.id, messageId: "m2", restore: "all" }]);
 });
 
-it("turns Rewind off while Claude works, and for a message Claude compacted past, saying why", async () => {
+it("turns Rewind off while Claude works, and for a message Claude compacted past, saying why, read again when a turn ends", async () => {
   const running = { ...claude, activity: "running", liveRunId: "own-run" } as ThreadSummary;
   const view = show(running, <UserMessage id="m2" runId="own-run" text="Second" />);
   const busy = await screen.findByRole<HTMLButtonElement>("button", { name: "Rewind" });
   expect(busy.disabled).toBe(true);
-  expect(busy.parentElement?.getAttribute("data-tip")).toBe("Rewind is unavailable while Claude is working");
+  expect(await tipOn(busy, "Rewind is unavailable while Claude is working")).toBeTruthy();
 
   view.rerender(
-    <QueryClientProvider client={queryClient}>
-      <RewindProvider thread={claude} composer={createRef()}>
+    tree(
+      claude,
+      <>
         <UserMessage id="m1" runId="own-run" text="First" />
         <UserMessage id="m2" runId="own-run" text="Second" />
-      </RewindProvider>
-    </QueryClientProvider>,
+      </>,
+    ),
   );
   await waitFor(() => expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "Rewind" }).map((button) => button.disabled)).toEqual([true, false]));
-  expect(screen.getAllByRole("button", { name: "Rewind" })[0]!.parentElement?.getAttribute("data-tip")).toBe("Claude compacted the conversation after this message, so it can't go back to it.");
+  expect(await tipOn(screen.getAllByRole("button", { name: "Rewind" })[0]!, "Claude compacted the conversation after this message, so it can't go back to it.")).toBeTruthy();
+
+  // The core names the thread's runs when a turn ends, and a turn can compact the conversation.
+  compacted = ["m1", "m2"];
+  invalidateTags([`runs:thread:${claude.id}`], { immediate: true });
+  await waitFor(() => expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "Rewind" }).map((button) => button.disabled)).toEqual([true, true]));
 });
 
 it("shows no rewind in threads on other agents or in cloud threads", async () => {
@@ -149,26 +168,20 @@ it("marks where the conversation was rewound, offers Undo or Redo on the latest 
   fireEvent.click(screen.getByRole("button", { name: "Undo rewind" }));
   await waitFor(() => expect(asked("threads.rewindSwitch")).toEqual([{ id: claude.id, rewindId: "latest", to: "original" }]));
 
-  view.rerender(
-    <QueryClientProvider client={queryClient}>
-      <RewindProvider thread={{ ...claude, activity: "running", rewinds: [{ ...rewinds[1]!, branch: "original" }] }} composer={createRef()}>
-        <Markers turns={turns} />
-      </RewindProvider>
-    </QueryClientProvider>,
-  );
+  view.rerender(tree({ ...claude, activity: "running", rewinds: [{ ...rewinds[1]!, branch: "original" }] }, <Markers turns={turns} />));
   const redo = screen.getByRole<HTMLButtonElement>("button", { name: "Redo rewind" });
   expect(redo.disabled).toBe(true);
-  expect(redo.parentElement?.getAttribute("data-tip")).toBe("Wait for Claude to finish before switching back.");
+  expect(await tipOn(redo, "Wait for Claude to finish before switching back.")).toBeTruthy();
 });
 
 it("shows a marker once, after its own run, though every finished run ends in a block of the same id", () => {
-  const end = (runId: string): Block => ({ id: "status-end", kind: "status", tone: "muted", text: "Session ended", runId });
+  const end = (runId: string): Block => ({ id: "status-end", kind: "status", tone: "muted", text: `${runId} ended`, runId });
   const turns = [{ blocks: [end("first-run")] }, { blocks: [end("own-run")] }, { blocks: [end("later-run")] }];
   show({ ...claude, rewinds: [{ id: "latest", afterRunId: "own-run", branch: "rewound", undoable: true }] }, <Markers turns={turns} />);
   const [note, ...others] = screen.getAllByRole("note");
   expect(others).toHaveLength(0);
-  const turn = note!.parentElement!;
-  expect([...turn.parentElement!.children].indexOf(turn)).toBe(1);
+  expect(follows(screen.getByText("own-run ended"), note!)).toBe(true);
+  expect(follows(note!, screen.getByText("later-run ended"))).toBe(true);
 });
 
 it("shows one line, the newest, where several rewinds landed in the same place", () => {

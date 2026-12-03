@@ -58,7 +58,7 @@ import { useTurnFooters } from "../lib/turn-footers";
 import { AnswersBlocked, AsksDocked } from "./ask-answer";
 import { useHostedComposer } from "./HostedSendNotice";
 import { HostedConversationBoundary } from "./HostedConversationBoundary";
-import { RewindAtTop, RewindProvider } from "./Rewind";
+import { RewindAtTop, RewindProvider, topRewind } from "./Rewind";
 import { Composer, type ComposerHandle, type SlashCommand } from "./Composer";
 import { QuotableMessages } from "./QuotableMessages";
 import { ComposerChoice } from "./ComposerChoice";
@@ -177,7 +177,7 @@ function dockedAsks(heard: Parameters<typeof waitingAsks>[0], thread: ThreadSumm
 
 /** A conversation with nothing to show. One rewound to its first message shows nothing else, and keeps its Undo here. */
 function EmptyConversation({ thread, composer, title, hint }: { thread: ThreadSummary | null; composer: RefObject<ComposerHandle | null>; title: string; hint: string }) {
-  const rewoundToStart = thread?.rewinds?.some((rewind) => rewind.afterRunId === null);
+  const rewoundToStart = Boolean(topRewind(thread?.rewinds));
   return (
     <RewindProvider thread={rewoundToStart ? thread : null} composer={composer}>
       <Empty title={title} action={rewoundToStart ? <RewindAtTop /> : undefined}>
