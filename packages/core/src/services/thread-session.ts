@@ -141,6 +141,16 @@ export function forkStart(db: Db, parent: Thread): ForkStart | null {
   return { sessionId: from.sessionId, ...(from.at ? { at: from.at } : {}) };
 }
 
+/**
+ * The Claude session the branch a conversation shows carries on in, for a move that takes it along: its own, or the one
+ * an undo or redo goes back to. Null while a rewound branch has none of its own, since Claude would have to cut one.
+ */
+export function shownSession(db: Db, thread: Thread): string | null {
+  const start = rewindStart(db, thread);
+  if (!start) return shownBranchSession(db, thread);
+  return start.resumeFrom && !start.resumeFrom.fork ? start.resumeFrom.sessionId : null;
+}
+
 /** After a rewind, undo or redo, the shown branch's first Claude run picks up the session the rewind keeps for it. */
 function rewindStart(db: Db, thread: Thread, agent: AgentKind = "claude"): SessionStart | null {
   if (agent !== "claude") return null;

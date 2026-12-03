@@ -3,10 +3,10 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeF
 import os from "node:os";
 import path from "node:path";
 import { claudeSessionFile, hostHome, SessionRefused, sessionSlots, type AgentHome, type PackedSession, type SessionId } from "@openorc/agents";
-import { Db, projects, runs, threads } from "@openorc/db";
+import { Db, projects, rewinds, runs, threads } from "@openorc/db";
 import type { Thread } from "@openorc/protocol";
 import { spawn } from "node:child_process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentHomes } from "./agent-homes.js";
 import { AgentSessions, keptSessionsFolder, type AgentHomes } from "./agent-sessions.js";
 
@@ -57,6 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   db.close();
   await rm(root, { recursive: true, force: true });
 });
@@ -67,6 +68,26 @@ it("exports the thread's newest session with the CLI's version, and nothing befo
   expect(packed!.parts[0]!.bytes.toString("utf8")).toBe(line(worktree, "Start on the Mac"));
   runs.update(db, "run-1", { externalSessionId: null });
   expect(await sessions().export(thread)).toBeNull();
+});
+
+it("exports the session of the branch a rewound thread shows, and none while that branch has none of its own", async () => {
+  const rewound = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f" as SessionId;
+  // Each step a second after the last, as a person takes them, so no run starts in the same instant as a rewind.
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1000 });
+  const later = () => vi.setSystemTime(Date.now() + 1000);
+  rewinds.rewind(db, { threadId: thread.id, messageId: "m2", eventId: 1, originalSession: ID, forkFromSession: ID, forkAt: "reply-to-first" });
+  // Claude would have to cut the session it has to forget what was rewound, and only the transcript can go.
+  expect(await sessions().export(thread)).toBeNull();
+
+  later();
+  runs.insert(db, { id: "run-2", taskId: null, threadId: thread.id, agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+  runs.update(db, "run-2", { externalSessionId: rewound });
+  await writeFile(claudeSessionFile(mac, worktree, rewound), line(worktree, "On the rewound branch"));
+  expect(await sessions().export(thread)).toMatchObject({ sessionId: rewound });
+
+  later();
+  rewinds.switch(db, rewinds.latest(db, thread.id)!.id, rewound);
+  expect(await sessions().export(thread)).toMatchObject({ sessionId: ID });
 });
 
 it("exports the session Claude wrote under the real path of a thread's folder reached through a link", async () => {
