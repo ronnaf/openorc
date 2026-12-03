@@ -8,6 +8,7 @@ import { CheckpointsPanel } from "../panels/CheckpointsPanel";
 import { CommitsPanel, type CommitSource } from "../panels/CommitsPanel";
 import { MemoryPanel } from "../panels/MemoryPanel";
 import { OrclingPanel } from "../panels/OrclingPanel";
+import { OverviewPanel } from "../panels/OverviewPanel";
 import { TaskDetailsPanel } from "../panels/TaskDetailsPanel";
 import { ThreadTasksPanel } from "../panels/ThreadTasksPanel";
 import { FileExplorer } from "../panels/FileExplorer";
@@ -55,6 +56,8 @@ type ThreadTool = Exclude<Extract<PanelPage, { kind: "tool" }>["tool"], "termina
 
 function ThreadContent({ context, tool }: { context: Extract<PanelContext, { kind: "thread" }>; tool: ThreadTool }) {
   switch (tool) {
+    case "overview":
+      return <OverviewPanel key={context.thread.id} context={context} />;
     case "plan":
       return <ConversationPlan key={context.thread.id} thread={context.thread} />;
     case "tasks":

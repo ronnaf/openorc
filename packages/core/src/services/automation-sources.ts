@@ -1,4 +1,4 @@
-import { GitError, run } from "@openorc/git";
+import { GitError, pullRequestChecks, run } from "@openorc/git";
 
 /** A pull request as an automation reads it: who opened it, its branch and newest commit, and how that commit's checks came out. */
 export type Pull = {
@@ -28,20 +28,11 @@ export function checkFinding(line: string): { id: string; words: string } {
   return tab > 0 ? { id: line.slice(0, tab), words: line.slice(tab + 1).trim() } : { id: line, words: line };
 }
 
-const FAILED = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"]);
-const RUNNING = new Set(["PENDING", "EXPECTED"]);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** GitHub lists two kinds of check: a run, finished once its status says so, and a status another service set. */
 function checks(rollup: unknown): Pick<Pull, "failed" | "settled"> {
-  const failed: string[] = [];
-  let settled = true;
-  for (const item of Array.isArray(rollup) ? (rollup as Record<string, unknown>[]) : []) {
-    const isRun = item.__typename === "CheckRun";
-    if (isRun ? item.status !== "COMPLETED" : RUNNING.has(text(item.state))) settled = false;
-    else if (FAILED.has(text(isRun ? item.conclusion : item.state))) failed.push(text(item.name) || text(item.context) || "A check");
-  }
-  return { failed, settled };
+  const { failed, running } = pullRequestChecks(rollup);
+  return { failed, settled: running === 0 };
 }
 
 function pullOf(item: Record<string, unknown>): Pull | null {

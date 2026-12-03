@@ -1,6 +1,7 @@
 export { ClaudeAdapter, claudePermissionMode, type ClaudeAdapterOptions } from "./claude/adapter.js";
 export { listClaudeModels, type ClaudeCatalog, type ClaudeModel } from "./claude/models.js";
 export { claudeFastModeReason } from "./claude/fast-mode.js";
+export { CLAUDE_WRITE_TOOL, claudeCreatedFile } from "./claude/created-file.js";
 export { ClaudeStreamParser } from "./claude/stream-json.js";
 export { CodexExecParser } from "./codex/exec-json.js";
 export { withCodexConnection } from "./codex/connection.js";

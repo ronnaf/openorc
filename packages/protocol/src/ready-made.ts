@@ -19,6 +19,10 @@ export type ReadyMadeAutomation =
   | { id: string; kind: "schedule"; name: string; what: string; prompt: string; everyMinutes: number }
   | { id: string; kind: "rule"; name: string; what: string; trigger: AutomationTrigger; actions: readonly AutomationAction[] };
 
+/** What an agent is told when a pull request's checks fail, by the ready-made rule and by a thread's Overview alike. */
+export const FIX_FAILED_CHECKS_PROMPT =
+  "The checks on this pull request failed. Read the logs of the failed checks, find the cause, fix it and push. If a check failed for a reason outside this change, say so and leave it rather than working around it.";
+
 export const READY_MADE_AUTOMATIONS: readonly ReadyMadeAutomation[] = [
   {
     id: "plan_first",
@@ -59,8 +63,7 @@ export const READY_MADE_AUTOMATIONS: readonly ReadyMadeAutomation[] = [
       {
         kind: "agent",
         choice: null,
-        prompt:
-          "The checks on this pull request failed. Read the logs of the failed checks, find the cause, fix it and push. If a check failed for a reason outside this change, say so and leave it rather than working around it.",
+        prompt: FIX_FAILED_CHECKS_PROMPT,
       },
     ],
   },

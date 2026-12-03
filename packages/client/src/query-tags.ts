@@ -169,6 +169,10 @@ const idReadTags: MethodRules = {
   // Only the conversation's own sends and turns change what was said last, so other threads' activity leaves it be.
   "threads.lastMessage": (p) => [`thread:${String(p["id"])}`],
   "threads.checkpoints": (p) => [`checkpoints:${String(p["id"])}`],
+  // A thread's Overview: GitHub, the folder's files and its ports all change outside the app, so each is read on a pace of its own.
+  "threads.pullRequest": (p) => [`threadpr:${String(p["id"])}`],
+  "threads.outputs": (p) => [`outputs:${String(p["id"])}`],
+  "threads.servers": (p) => [`servers:${String(p["id"])}`],
   "teamChat.state": (p) => ["team-chat", `team-chat:${String(p["spaceId"])}`],
   "teamChat.conversation": (p) => ["team-chat", `team-chat:${String(p["spaceId"])}`, `team-chat:${String(p["spaceId"])}:${String(p["conversationId"])}`],
   "teamChat.timeline": (p) => ["team-chat", `team-chat:${String(p["spaceId"])}`, `team-chat:${String(p["spaceId"])}:${String(p["conversationId"])}`],
@@ -332,6 +336,8 @@ const idInvalidations: MethodRules = {
     taskTag(p),
   ]),
   "threads.delete": (p) => ["threads", "tasks", "inbox", `thread:${String(p["id"])}`, `importable:${String(p["projectId"])}`],
+  ...each(["threads.pullRequestReady", "threads.pullRequestMerge"], (p) => [`threadpr:${String(p["id"])}`]),
+  "threads.stopServer": (p) => [`servers:${String(p["id"])}`],
   ...each(["threads.start", "threads.fork", "threads.import"], (p) => ["threads", "tasks", "inbox", `thread:${String(p["id"])}`, `importable:${String(p["projectId"])}`]),
   "threads.update": (p) => ["threads", "tasks", "inbox", `thread:${String(p["id"])}`, `runs:thread:${String(p["id"])}`, `importable:${String(p["projectId"])}`, ...scopedTask(p)],
   ...each(["threads.implementPlan", "threads.compact", "threads.queue", "threads.send"], (p) => ["threads", `thread:${String(p["id"])}`, `runs:thread:${String(p["id"])}`]),

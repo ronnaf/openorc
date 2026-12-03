@@ -17,6 +17,7 @@ export {
 } from "./github.js";
 export { grepWorkingTree, type GrepLimits, type GrepLine, type GrepQuery, type GrepResult } from "./grep.js";
 export { commitAll, createPr, hasGh, pullRequestTemplate, push, unpushedCommits, type UnpushedCommits } from "./publish.js";
+export { markPullRequestReady, mergePullRequest, pullRequestChecks, pullRequestStatus } from "./pull-request-status.js";
 export { pinObject, unpinAll } from "./refs.js";
 export {
   changedFiles,

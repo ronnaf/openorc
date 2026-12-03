@@ -60,7 +60,7 @@ export function useThreadControls(
  * The thread's background commands, each cloud terminal named as its Terminal tab here is, so no two read alike, and
  * one no tab shows keeping its name while it runs.
  */
-function useNamedCommands(thread: ThreadSummary | null): BackgroundCommand[] {
+export function useNamedCommands(thread: ThreadSummary | null): BackgroundCommand[] {
   const session = usePanelSessions((state) => (thread ? state.sessions[`thread:${thread.id}`] : undefined));
   const kept = useRef<{ threadId: string; numbers: Map<string, number> } | null>(null);
   const commands = thread?.backgroundCommands ?? [];

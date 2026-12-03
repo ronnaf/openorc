@@ -254,7 +254,7 @@ export function ThreadImage({
   );
 }
 
-export function ThreadLink({ href = "", children }: ComponentProps<"a">) {
+export function ThreadLink({ href = "", className, children }: ComponentProps<"a">) {
   const { basePath, openImage, fileScope } = useContext(MediaContext);
   const reference = fileReference(href, basePath);
   const path = reference?.path ?? null;
@@ -268,6 +268,7 @@ export function ThreadLink({ href = "", children }: ComponentProps<"a">) {
   const link = (
     <a
       href={href || undefined}
+      className={className}
       target={external ? "_blank" : undefined}
       rel={external ? "noopener noreferrer" : undefined}
       onClick={(event) => {

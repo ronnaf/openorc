@@ -76,6 +76,13 @@ export const ANSWERS: { [M in RoutedMethod]: Answer<M> | ReturnType<typeof refus
   "threads.lastMessage": lastMessage,
   "threads.plans": refused(HOSTED_REASONS.plans),
   "threads.checkpoints": refused(HOSTED_REASONS.checkpoints),
+  // The Overview reads a cloud thread's pull request, files and servers from this Mac, which holds none of them.
+  "threads.pullRequest": NOT_YET,
+  "threads.pullRequestReady": NOT_YET,
+  "threads.pullRequestMerge": NOT_YET,
+  "threads.outputs": NOT_YET,
+  "threads.servers": NOT_YET,
+  "threads.stopServer": NOT_YET,
   "orclings.reactions": refused(HOSTED_REASONS.reactions),
   "review.comments.list": refused(HOSTED_REASONS.comments),
   "tasks.list": refused(HOSTED_REASONS.tasks),

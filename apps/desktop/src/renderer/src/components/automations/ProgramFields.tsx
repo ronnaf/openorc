@@ -149,7 +149,6 @@ export function ProgramFields({
         label="What to watch for"
         maxLength={200}
         rows={2}
-        showEffort={false}
         placeholder="Describe what to watch for, such as: someone messages me on Slack"
       />
     );

@@ -246,3 +246,36 @@ function eventKindFilter(options: ListEventsOptions): string {
   if (options.includeRaw) return "";
   return "AND e.kind <> 'raw'";
 }
+
+/** One event that may say a thread's agent made a file, with only the fields that say so. */
+export interface FileCreationRow {
+  ts: number;
+  kind: string;
+  /** A `file.changed` event's file and what happened to it. */
+  path: string | null;
+  change: string | null;
+  /** What a write tool said when it finished. */
+  output: string | null;
+  /** The file of an image the agent generated. */
+  imagePath: string | null;
+}
+
+/**
+ * The events of a thread's runs that can name a file its agent created, newest first: a file an agent reported
+ * changing, what `writeTool` said on finishing, and an image an agent generated. Deciding which of them did make a
+ * file is the reader's.
+ */
+export function fileCreationRows(db: Db, threadId: string, writeTool: string, limit: number): FileCreationRow[] {
+  const body = "COALESCE(a.content, e.payload)";
+  return db
+    .stmt(
+      `SELECT e.ts AS ts, e.kind AS kind, json_extract(${body}, '$.path') AS path, json_extract(${body}, '$.kind') AS change,
+        substr(json_extract(${body}, '$.output'), 1, 2000) AS output, json_extract(${body}, '$.imagePath') AS imagePath
+       FROM runs r JOIN events e ON e.run_id = r.id
+       LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
+       WHERE r.thread_id = ? AND (e.kind = 'file.changed' OR (e.kind = 'tool.completed' AND e.tool_name = ?)
+         OR (e.kind = 'activity.updated' AND e.payload LIKE '%"imagePath"%'))
+       ORDER BY e.ts DESC LIMIT ?`,
+    )
+    .all(threadId, writeTool, limit) as unknown as FileCreationRow[];
+}

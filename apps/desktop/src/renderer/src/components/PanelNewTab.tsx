@@ -18,7 +18,7 @@ export function PanelNewTab({ context, onTool, onNavigate, recentUrls }: { conte
         <div className="panel-tool-grid">
           {tabsFor(context).map((tool) => {
             const { icon: Icon, label } = panelTools[tool];
-            const control = tool === "device" ? null : hostedPanelControl(tool);
+            const control = tool === "device" || tool === "overview" ? null : hostedPanelControl(tool);
             const reason = control ? availability.reason(control) : null;
             if (reason)
               return (

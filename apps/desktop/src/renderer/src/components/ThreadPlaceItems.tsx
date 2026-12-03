@@ -141,7 +141,7 @@ function PlaceRow({ parts: M, icon, label, title, tag, children }: { parts: Menu
 const placeIcons = { branch: GitBranch, pull: GitPullRequest, folder: Folder } as const;
 
 /** The branch the thread works on, read live from the checkout since the checkout can switch under it, and the folder it works in on this Mac. */
-function useBranchPlace(thread: ThreadSummary) {
+export function useBranchPlace(thread: ThreadSummary) {
   const checkout = thread.workspaceMode === "current";
   const here = !placeOf(thread).elsewhere;
   const live = useRpc("projects.checkoutBranch", { id: thread.projectId }, { enabled: checkout && here, staleTime: 0 });

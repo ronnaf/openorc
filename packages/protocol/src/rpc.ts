@@ -74,6 +74,7 @@ import { orclingRpcParams, type OrclingRpcResults } from "./orclings.js";
 import { previewRpcParams, type PreviewRpcResults } from "./preview.js";
 import { projectRpcParams, type ProjectRpcResults } from "./projects.js";
 import { BranchName, pullRequestRpcParams, type PullRequestRpcResults } from "./pull-requests.js";
+import { threadOverviewRpcParams, type ThreadOverviewRpcResults } from "./thread-overview.js";
 import { remoteRpcParams, type RemoteRpcResults } from "./remote.js";
 import { slackRpcParams, type SlackStatus } from "./slack.js";
 import type { TaskCheckoutState } from "./task-checkout.js";
@@ -122,6 +123,7 @@ export const rpcParams = {
   ...taskRpcParams,
   ...slackRpcParams,
   ...pullRequestRpcParams,
+  ...threadOverviewRpcParams,
   ...orclingRpcParams,
   ...projectRpcParams,
   ...taskRefineRpcParams,
@@ -558,6 +560,7 @@ export interface RpcResults
     ThreadCollaborationRpcResults,
     CloudRemoteRpcResults,
     PullRequestRpcResults,
+    ThreadOverviewRpcResults,
     OrclingRpcResults,
     ProjectRpcResults,
     TaskRefineRpcResults,

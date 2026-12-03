@@ -17,8 +17,8 @@ import type { FileReference } from "../../../shared/file-reference";
 import { withFileScope } from "./file-scope";
 import { navigationScope } from "./navigation-scope";
 
-/** The shared panel tools, and the desktop's own Device panel. */
-export type PanelTab = PanelTool | "device";
+/** The shared panel tools, and the desktop's own Overview and Device panels. */
+export type PanelTab = PanelTool | "overview" | "device";
 /** One turn's saved diff, opened from its change card. */
 export type ChangeSelection = { kind: "thread" } & Omit<RpcParams<"threads.turnChanges">, "includePatch">;
 export type FileSelection = FileReference & { scope: RpcParams<"files.read">["scope"]; column?: number; endColumn?: number };

@@ -527,6 +527,7 @@ export const CircleUser = icon(
   </>,
 );
 export const Signal = icon("Signal", <path d="M5 20v-3 M10 20v-7 M15 20V9 M20 20V5" />);
+export const Pulse = icon("Pulse", <path d="M3 12h4l2.5-6.5 4.5 13 2.5-6.5H21" />);
 export const List = icon("List", <path d="M4 6h1 M9 6h11 M4 12h1 M9 12h11 M4 18h1 M9 18h11" />);
 export const ListChecks = icon("ListChecks", <path d="m3 6 1.5 1.5L7 5 M11 6h9 M3 12l1.5 1.5L7 11 M11 12h9 M3 18l1.5 1.5L7 17 M11 18h9" />);
 export const ListTodo = icon(

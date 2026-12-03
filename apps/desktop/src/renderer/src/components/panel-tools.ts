@@ -3,7 +3,7 @@ import { pageLabel, panelToolLabels, tabsFor as sharedTabsFor } from "@openorc/c
 import type { FileSelection, PanelTab } from "../lib/layout";
 import { pageType, type PanelPage } from "../lib/panel-tabs";
 import { fileIcon } from "./FileGlyph";
-import { BookText, Brain, FileDiff, FileText, Folder, GitCommitHorizontal, Globe, History, ListTodo, Orcling, SlidersHorizontal, Smartphone, Terminal } from "./icons";
+import { BookText, Brain, FileDiff, FileText, Folder, GitCommitHorizontal, Globe, History, ListTodo, Orcling, Pulse, SlidersHorizontal, Smartphone, Terminal } from "./icons";
 
 export type PanelContext =
   | { kind: "thread"; thread: ThreadSummary; project: Project; task?: Task }
@@ -14,6 +14,7 @@ export type PanelContext =
 
 export const panelTools = {
   newtab: { label: panelToolLabels.newtab, icon: Globe },
+  overview: { label: "Overview", icon: Pulse },
   browser: { label: panelToolLabels.browser, icon: Globe },
   changes: { label: panelToolLabels.changes, icon: FileDiff },
   terminal: { label: panelToolLabels.terminal, icon: Terminal },
@@ -57,10 +58,14 @@ export function panelFileScope(context: PanelContext): FileSelection["scope"] {
   return { kind: "project", id: context.project.id };
 }
 
-/** Available tools are launchers, never tabs opened on the user's behalf. The Device panel is the desktop's own. */
+/**
+ * Available tools are launchers, never tabs opened on the user's behalf. Overview, a thread's facts on one page, and
+ * the Device panel are the desktop's own.
+ */
 export function tabsFor(context: PanelContext): PanelTab[] {
   const tools: PanelTab[] = sharedTabsFor(context);
-  return context.kind === "thread" || context.kind === "task" ? [...tools, "device"] : tools;
+  if (context.kind === "thread") return ["overview", ...tools, "device"];
+  return context.kind === "task" ? [...tools, "device"] : tools;
 }
 
 /** A tab's name: a page's title or host, a shell's number, a file's name, else its tool's. */

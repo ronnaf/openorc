@@ -16,10 +16,13 @@ import {
   hasGh,
   headCommit,
   log,
+  markPullRequestReady,
+  mergePullRequest,
   onRemote,
   originUrl,
   patchAgainst,
   patchSinceTree,
+  pullRequestStatus,
   pullRequestTemplate,
   push,
   unpushedCommits,
@@ -39,9 +42,10 @@ import type {
   Snapshot,
   Task,
   Thread,
+  ThreadPullRequest,
   WorkspaceChanges,
 } from "@openorc/protocol";
-import { isDetachedCopy, reviewCommentPlace, WORKSPACE_ID } from "@openorc/protocol";
+import { checksPassed, isDetachedCopy, reviewCommentPlace, WORKSPACE_ID } from "@openorc/protocol";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -289,6 +293,37 @@ export class ReviewService {
       audit.record(this.db, { actor: "user", action: "thread.pr", resourceType: "thread", resourceId: thread.id, metadata: { url, ...phoneOrigin() } });
       return { url };
     });
+  }
+
+  /** The thread's pull request as GitHub has it now, or null without one. A state that changed there is kept on the thread. */
+  async threadPullRequest(thread: Thread, project: Project): Promise<ThreadPullRequest | null> {
+    if (!thread.prUrl) return null;
+    const pull = await pullRequestStatus(await this.threadCwd(thread, project), thread.prUrl);
+    if (pull.state !== thread.prState) threads.update(this.db, thread.id, { prState: pull.state });
+    return pull;
+  }
+
+  /** Takes the thread's draft pull request out of draft. */
+  async markThreadPrReady(thread: Thread, project: Project): Promise<void> {
+    if (!thread.prUrl) throw new Error("This thread has no pull request.");
+    await markPullRequestReady(await this.threadCwd(thread, project), thread.prUrl);
+    audit.record(this.db, { actor: "user", action: "thread.pr.ready", resourceType: "thread", resourceId: thread.id, metadata: { url: thread.prUrl, ...phoneOrigin() } });
+  }
+
+  /**
+   * Merges the thread's pull request, once it is out of draft and every check has passed as GitHub has them now: a
+   * merge cannot be taken back, and the window's own read of the checks may be a minute old.
+   */
+  async mergeThreadPr(thread: Thread, project: Project): Promise<void> {
+    if (!thread.prUrl) throw new Error("This thread has no pull request.");
+    const cwd = await this.threadCwd(thread, project);
+    const pull = await pullRequestStatus(cwd, thread.prUrl);
+    if (pull.state !== "open") throw new Error(`This pull request is already ${pull.state}.`);
+    if (pull.isDraft) throw new Error("This pull request is still a draft.");
+    if (!checksPassed(pull.checks))
+      throw new Error(pull.checks.failed.length > 0 ? "A check failed, so the pull request was not merged." : "Checks are still running, so the pull request was not merged.");
+    await mergePullRequest(cwd, thread.prUrl);
+    audit.record(this.db, { actor: "user", action: "thread.pr.merge", resourceType: "thread", resourceId: thread.id, metadata: { url: thread.prUrl, ...phoneOrigin() } });
   }
 
   /** Opens the pull request, saying plainly when gh refused because its target branch isn't on GitHub. */

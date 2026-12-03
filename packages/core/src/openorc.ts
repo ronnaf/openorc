@@ -74,6 +74,7 @@ import { createSystemHandlers } from "./handlers/system.js";
 import { createUsageHandlers } from "./handlers/usage.js";
 import { createThreadLaunchHandlers } from "./handlers/thread-launch.js";
 import { createThreadMessagesHandlers } from "./handlers/thread-messages.js";
+import { createThreadOverviewHandlers } from "./handlers/thread-overview.js";
 import { createThreadQueriesHandlers } from "./handlers/thread-queries.js";
 import { createThreadWorkspaceHandlers } from "./handlers/thread-workspace.js";
 import { composeHandlers, type Handlers } from "./handlers/types.js";
@@ -772,6 +773,7 @@ export class OpenOrc {
       createEventsHandlers({ frames: this.frames, ledger: this.ledger, db: this.db, runService: this.runs }),
       createMcpAppsHandlers({ runService: this.runs }),
       createReviewThreadHandlers({ review: this.review, db: this.db, invalidate }),
+      createThreadOverviewHandlers({ review: this.review, db: this.db, invalidate }),
       createReviewCommentsHandlers({ review: this.review, invalidate }),
       createReviewWorkspaceHandlers({ review: this.review, db: this.db, taskCheckout: this.taskCheckout, invalidate }),
       createFilesHandlers({ db: this.db, files: this.files, folders: () => this.cloudFolders }),

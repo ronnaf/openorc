@@ -9,7 +9,8 @@ import { HostedControlReason } from "./HostedControlReason";
 export function hostedUnavailablePanel(context: PanelContext, page: PanelPage, reason: (control: HostedControl) => string | null) {
   if (context.kind !== "thread" || context.thread.owner?.brain !== "hosted") return null;
   const tool = unavailableTool(page);
-  if (!tool) return null;
+  // The Overview is this window's own page, and leaves out what a cloud thread's does not have.
+  if (!tool || tool === "overview") return null;
   const control = hostedPanelControl(tool);
   // Changes, publishing and the terminal read the server themselves, and say its reason when it has one.
   if (!control || control === "changes" || control === "publishing" || control === "terminal") return null;
