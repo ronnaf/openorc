@@ -16,7 +16,7 @@
   }
 }
 
-/* A turn: the prompt, 28px, then the agent's head where it has one, receipt, work, reply, change card and end 14px
+/* A turn: the prompt, 42px (room for its copy, fork and rewind with 8px clear), then the agent's head where it has one, receipt, work, reply, change card and end 14px
    apart. The next turn follows 24px later. */
 .work-turn {
   display: flex;
@@ -28,14 +28,14 @@
   margin-top: 0;
 }
 .work-turn > .transcript-block:has(> .journal-prompt):not(:last-child) {
-  margin-bottom: 14px;
+  margin-bottom: 28px;
 }
 .work-turn + .work-turn {
   margin-top: 24px;
 }
-/* A prompt whose answer came as a turn of its own still sits 28px above it. */
+/* A prompt whose answer came as a turn of its own still sits 42px above it. */
 .work-turn:has(> .transcript-block:last-child > .journal-prompt) + .work-turn {
-  margin-top: 28px;
+  margin-top: 42px;
 }
 /* Margins rather than gap, so the work folding away takes its spacing with it. */
 .work-section {
@@ -165,6 +165,8 @@
 .journal-message-actions {
   position: absolute;
   top: 100%;
+  /* A gap under the bubble, kept inside the actions so the pointer stays on the message on its way down. */
+  padding-top: 4px;
   right: 0;
   display: flex;
   align-items: center;
@@ -893,6 +895,10 @@ button.system-notice-name:focus-visible {
     opacity var(--duration-arrive) var(--ease-out),
     filter var(--duration-arrive) var(--ease-out),
     translate var(--duration-arrive) var(--ease-out);
+}
+/* A prompt's copy, fork and rewind hang below its box, where skipping its paint would clip them. */
+.transcript-block:has(> .journal-prompt) {
+  content-visibility: visible;
 }
 @starting-style {
   [data-transcript][data-arrivals] .transcript-block {

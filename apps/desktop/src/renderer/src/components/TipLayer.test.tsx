@@ -58,3 +58,17 @@ it("leaves a tip that only repeats the element's own uncut words closed", () => 
   pass(1000);
   expect(tip()).toBeNull();
 });
+
+it("opens a data-tip-instant element's tip at once", () => {
+  render(
+    <>
+      <span data-tip="Rewind is unavailable while Claude is working" data-tip-instant>
+        <button aria-label="Rewind" />
+      </span>
+      <TipLayer />
+    </>,
+  );
+  fireEvent.mouseOver(screen.getByRole("button", { name: "Rewind" }));
+  pass(0);
+  expect(tip()).toBe("Rewind is unavailable while Claude is working");
+});

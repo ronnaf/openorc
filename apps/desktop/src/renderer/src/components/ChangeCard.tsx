@@ -8,7 +8,7 @@ type ChangeFile = TurnFileChanges["files"][number] & { countLabel?: string };
 
 export const fileCount = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 
-function Counts({ added, removed, className }: { added: number | null; removed: number | null; className?: string }) {
+export function Counts({ added, removed, className }: { added: number | null; removed: number | null; className?: string }) {
   if (added === null && removed === null) return <span className={cn("change-counts", className)}>Binary</span>;
   return (
     <span className={cn("change-counts", className)}>

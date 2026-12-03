@@ -31,7 +31,7 @@ import {
   type WorkspaceMode,
   type HostedFileScope,
 } from "@openorc/protocol";
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useConversationSettings, useConversationTranscript, useRpc, useRpcMutation, useSubmit } from "../lib/client";
 import { useThreadAccounts } from "../lib/use-thread-accounts";
 import { MessageMarks, useMessageMarks } from "./MarkedText";
@@ -58,6 +58,7 @@ import { useTurnFooters } from "../lib/turn-footers";
 import { AnswersBlocked, AsksDocked } from "./ask-answer";
 import { useHostedComposer } from "./HostedSendNotice";
 import { HostedConversationBoundary } from "./HostedConversationBoundary";
+import { RewindAtTop, RewindProvider, topRewind } from "./Rewind";
 import { Composer, type ComposerHandle, type SlashCommand } from "./Composer";
 import { QuotableMessages } from "./QuotableMessages";
 import { ComposerChoice } from "./ComposerChoice";
@@ -174,6 +175,18 @@ function dockedAsks(heard: Parameters<typeof waitingAsks>[0], thread: ThreadSumm
   };
 }
 
+/** A conversation with nothing to show. One rewound to its first message shows nothing else, and keeps its Undo here. */
+function EmptyConversation({ thread, composer, title, hint }: { thread: ThreadSummary | null; composer: RefObject<ComposerHandle | null>; title: string; hint: string }) {
+  const rewoundToStart = Boolean(topRewind(thread?.rewinds));
+  return (
+    <RewindProvider thread={rewoundToStart ? thread : null} composer={composer}>
+      <Empty title={title} action={rewoundToStart ? <RewindAtTop /> : undefined}>
+        {hint}
+      </Empty>
+    </RewindProvider>
+  );
+}
+
 /**
  * What a conversation's transcript reads from around it: whose voice each turn is, the marks its messages are drawn
  * with, its turns' change footers, and in a cloud thread others are in, who sent each turn and wrote each message.
@@ -182,28 +195,35 @@ function TranscriptContext({
   voice,
   marks,
   footers,
-  threadId,
   answersBlocked = null,
   together = null,
   notes,
+  thread,
+  composer,
   children,
 }: {
+  /** The conversation, which rewind works in too, and the composer a rewound message goes back to. */
+  thread: ThreadSummary | null;
+  composer: RefObject<ComposerHandle | null>;
   answersBlocked?: string | null;
   notes?: ThreadNotesValue | undefined;
   together?: ComponentProps<typeof ThreadVoicesContext.Provider>["value"];
   voice: ComponentProps<typeof ConversationVoice.Provider>["value"];
   marks: ComponentProps<typeof MessageMarks.Provider>["value"];
   footers: ComponentProps<typeof TurnChangesProvider>["footers"];
-  threadId: ComponentProps<typeof TurnChangesProvider>["threadId"];
   children: ReactNode;
 }) {
   return (
     <ConversationVoice.Provider value={voice}>
       <MessageMarks.Provider value={marks}>
-        <TurnChangesProvider footers={footers} threadId={threadId}>
+        <TurnChangesProvider footers={footers} threadId={thread?.id}>
           <AnswersBlocked.Provider value={answersBlocked}>
             <ThreadVoicesContext.Provider value={together}>
-              <AsksDocked.Provider value>{notes ? <ThreadNotesContext.Provider value={notes}>{children}</ThreadNotesContext.Provider> : children}</AsksDocked.Provider>
+              <AsksDocked.Provider value>
+                <RewindProvider thread={thread} composer={composer}>
+                  {notes ? <ThreadNotesContext.Provider value={notes}>{children}</ThreadNotesContext.Provider> : children}
+                </RewindProvider>
+              </AsksDocked.Provider>
             </ThreadVoicesContext.Provider>
           </AnswersBlocked.Provider>
         </TurnChangesProvider>
@@ -313,7 +333,7 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   function renderTranscript() {
     if (heard && heard.blocks.length > 0)
       return (
-        <TranscriptContext voice={voice} marks={marks} footers={footers} threadId={threadId} answersBlocked={answersBlocked} together={together.voices} notes={notes}>
+        <TranscriptContext voice={voice} marks={marks} footers={footers} answersBlocked={answersBlocked} together={together.voices} notes={notes} thread={thread} composer={composer}>
           <Transcript
             working={working}
             media={{ ...(links ? { basePath: links, fileScope: conversation } : { fileLinks: "cite" }), commits }}
@@ -329,7 +349,7 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
         </TranscriptContext>
       );
     if (runsQuery.isLoading) return null;
-    return orclings.empty ?? <Empty title={conversationEmptyTitle({ count: runs.length, firstTaskRun })}>{runs.length === 0 ? emptyHint : ""}</Empty>;
+    return orclings.empty ?? <EmptyConversation thread={thread} composer={composer} title={conversationEmptyTitle({ count: runs.length, firstTaskRun })} hint={runs.length === 0 ? emptyHint : ""} />;
   }
   return (
     <div className="conversation-pane h-full min-w-0 flex flex-col min-h-0">
