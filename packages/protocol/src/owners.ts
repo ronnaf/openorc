@@ -188,7 +188,7 @@ export const OWNER_ROUTES: { [M in RoutedMethod]: OwnerRoute<M> } & { [M in Excl
   "threads.restore": byId,
   "threads.restorePreview": byId,
   "threads.rewindPreview": byId,
-  "threads.rewindHold": byId,
+  "threads.rewindBlocked": byId,
   "threads.rewind": byId,
   "threads.rewindSwitch": byId,
   "orclings.ask": byThreadId,

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "../lib/client";
 import { core } from "../lib/rpc";
 import type { ComposerHandle } from "./Composer";
-import { REWIND_WARNING, RewindDialog, RewindProvider, useRewindMarkers } from "./Rewind";
+import { REWIND_CONFIRM, REWIND_WARNING, RewindDialog, RewindProvider, useRewindMarkers } from "./Rewind";
 import { localReviewThread } from "./test-fixtures/hosted-review";
 import { UserMessage } from "./UserMessage";
 
@@ -28,6 +28,7 @@ beforeEach(() => {
     if (method === "runs.listForThread") return [{ id: "own-run", threadId: claude.id }];
     if (method === "threads.rewindPreview") return preview;
     if (method === "threads.rewind") return { draft: { text: "Second\n\nQueued", attachments: ["/tmp/a.png"] } };
+    if (method === "threads.rewindBlocked") return { messageIds: ["m1"] };
     return null;
   }) as never);
 });
@@ -79,26 +80,26 @@ it("offers rewind on the conversation's own messages in a Claude thread, and put
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
 
   await waitFor(() => expect(append).toHaveBeenCalledWith("Second\n\nQueued", ["/tmp/a.png"]));
-  expect(asked("threads.rewindHold")).toEqual([{ id: claude.id, hold: true }]);
   expect(asked("threads.rewind")).toEqual([{ id: claude.id, messageId: "m2", restore: "all" }]);
-  expect(asked("runs.interrupt")).toEqual([]);
 });
 
-it("stops a running turn first, and opens the dialog only once Claude is idle", async () => {
+it("turns Rewind off while Claude works, and for a message Claude compacted past, saying why", async () => {
   const running = { ...claude, activity: "running", liveRunId: "own-run" } as ThreadSummary;
   const view = show(running, <UserMessage id="m2" runId="own-run" text="Second" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
+  const busy = await screen.findByRole<HTMLButtonElement>("button", { name: "Rewind" });
+  expect(busy.disabled).toBe(true);
+  expect(busy.parentElement?.getAttribute("data-tip")).toBe("Rewind is unavailable while Claude is working");
 
-  await waitFor(() => expect(asked("runs.interrupt")).toEqual([{ runId: "own-run" }]));
-  expect(screen.queryByRole("dialog")).toBeNull();
   view.rerender(
     <QueryClientProvider client={queryClient}>
       <RewindProvider thread={claude} composer={createRef()}>
+        <UserMessage id="m1" runId="own-run" text="First" />
         <UserMessage id="m2" runId="own-run" text="Second" />
       </RewindProvider>
     </QueryClientProvider>,
   );
-  expect(await screen.findByRole("dialog", { name: "Rewind to this message?" })).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "Rewind" }).map((button) => button.disabled)).toEqual([true, false]));
+  expect(screen.getAllByRole("button", { name: "Rewind" })[0]!.parentElement?.getAttribute("data-tip")).toBe("Claude compacted the conversation after this message, so it can't go back to it.");
 });
 
 it("shows no rewind in threads on other agents or in cloud threads", async () => {
@@ -123,16 +124,17 @@ it("quotes the message, lists the files with their counts and the commands it st
   expect(onRewind).toHaveBeenCalledWith("conversation");
 });
 
-it("greys out the file options with the reason when the files can't go back, and rewinds the conversation only", () => {
-  const onRewind = vi.fn();
-  const reason = "There's no checkpoint from just before this message.";
-  render(<RewindDialog preview={{ ...preview, checkpointId: null, files: [], filesBlocked: reason }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={onRewind} />);
-  const select = screen.getByRole<HTMLSelectElement>("combobox");
-  expect(select.value).toBe("conversation");
-  expect([...select.options].filter((option) => option.disabled).map((option) => option.text)).toEqual(["Files and conversation", "Files only"]);
-  expect(screen.getByText(reason)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Rewind" }));
-  expect(onRewind).toHaveBeenCalledWith("conversation");
+it("only confirms when there are no files to put back, and rewinds the conversation", () => {
+  for (const nothing of [{ files: [] }, { checkpointId: null, files: [], filesBlocked: "There's no checkpoint from just before this message." }]) {
+    const onRewind = vi.fn();
+    render(<RewindDialog preview={{ ...preview, ...nothing }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={onRewind} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(REWIND_WARNING)).toBeNull();
+    expect(screen.getByText(REWIND_CONFIRM)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Rewind" }));
+    expect(onRewind).toHaveBeenCalledWith("conversation");
+    cleanup();
+  }
 });
 
 it("marks where the conversation was rewound, offers Undo or Redo on the latest only, and greys it out while Claude works", async () => {
@@ -167,4 +169,15 @@ it("shows a marker once, after its own run, though every finished run ends in a 
   expect(others).toHaveLength(0);
   const turn = note!.parentElement!;
   expect([...turn.parentElement!.children].indexOf(turn)).toBe(1);
+});
+
+it("shows one line, the newest, where several rewinds landed in the same place", () => {
+  const turns = [{ blocks: [{ id: "reply", kind: "message", role: "assistant", text: "OK", streaming: false, runId: "own-run" } as Block] }];
+  const rewinds = [
+    { id: "first", afterRunId: "own-run", branch: "rewound" as const, undoable: false },
+    { id: "second", afterRunId: "own-run", branch: "rewound" as const, undoable: false },
+    { id: "latest", afterRunId: "own-run", branch: "rewound" as const, undoable: true },
+  ];
+  show({ ...claude, rewinds }, <Markers turns={turns} />);
+  expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual(["Rewound here · Undo rewind"]);
 });

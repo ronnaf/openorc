@@ -236,8 +236,8 @@ export const rpcParams = {
   "threads.restorePreview": z.object({ id: z.string(), checkpointId: z.string() }),
   /** What going back to one of the user's messages would change: its files, and the commands it stops. */
   "threads.rewindPreview": z.object({ id: z.string(), messageId: z.string() }),
-  /** Keeps queued messages from going out while the rewind dialog is open, after its turn was stopped. */
-  "threads.rewindHold": z.object({ id: z.string(), hold: z.boolean() }),
+  /** The user's messages Claude can no longer go back to, because its session compacted after them. */
+  "threads.rewindBlocked": z.object({ id: z.string() }),
   /** Takes the conversation, its files, or both back to before one of the user's messages. The message comes back as a draft. */
   "threads.rewind": z.object({ id: z.string(), messageId: z.string(), restore: z.enum(["all", "conversation", "files"]) }),
   /** Undo or redo the conversation's latest rewind. Files stay as they are. */
@@ -637,7 +637,7 @@ export interface RpcResults
   "threads.restore": null;
   "threads.restorePreview": ChangePreview;
   "threads.rewindPreview": RewindPreview;
-  "threads.rewindHold": null;
+  "threads.rewindBlocked": { messageIds: string[] };
   "threads.rewind": { draft: { text: string; attachments: string[] } | null };
   "threads.rewindSwitch": null;
   "threads.importable": ImportableSession[];

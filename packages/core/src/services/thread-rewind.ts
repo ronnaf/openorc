@@ -4,7 +4,6 @@ import { treeHash } from "@openorc/git";
 import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type ChangePreview, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
 import { executionFolder } from "./conversation-folder.js";
 import type { RunService } from "./runs.js";
-import type { ThreadMessageQueue } from "./thread-message-queue.js";
 import { shownBranchSession, type ClaudeFolder } from "./thread-session.js";
 import { treeChanges } from "./tree-changes.js";
 import { executionProject } from "./workspace-home.js";
@@ -17,7 +16,6 @@ type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
 interface ThreadRewindDependencies {
   db: Db;
   runs: Pick<RunService, "adapters" | "ledger" | "liveRunForThread" | "threadActivity" | "threadBackgroundCommands" | "stopBackgroundCommand" | "closeAndWait">;
-  queue: Pick<ThreadMessageQueue, "holdForRewind">;
   /** The conversation, or an error when it is gone. */
   thread(id: string): Thread;
   restorePreview(id: string, checkpointId: string): Promise<ChangePreview>;
@@ -47,10 +45,11 @@ export class ThreadRewinds {
     };
   }
 
-  hold({ id, hold }: RpcParams<"threads.rewindHold">): null {
-    this.rewindable(id);
-    this.deps.queue.holdForRewind(id, hold);
-    return null;
+  /** The messages Claude can no longer go back to, so their Rewind is off before anyone clicks it. */
+  blocked({ id }: RpcParams<"threads.rewindBlocked">): RpcResults["threads.rewindBlocked"] {
+    const thread = this.rewindable(id);
+    const first = startsAfresh(this.deps.db, thread);
+    return { messageIds: rewinds.compactedMessages(this.deps.db, id).filter((messageId) => messageId !== first) };
   }
 
   /**
@@ -62,15 +61,12 @@ export class ThreadRewinds {
     this.assertIdle(id);
     this.deps.runs.ledger.flush();
     const message = this.message(thread, messageId);
-    const conversation = restore === "files" ? null : await this.cut(message, messageId);
+    const conversation = restore === "files" ? null : await this.cut(thread, message, messageId);
     const checkpoint = restore === "conversation" ? null : checkpointBefore(this.deps.db, id, message, messageId);
     if (restore !== "conversation" && !checkpoint) throw new Error(NO_CHECKPOINT);
     await this.stopAgent(id);
     if (checkpoint) await this.deps.restore(id, checkpoint.id);
-    if (!conversation) {
-      this.deps.queue.holdForRewind(id, false);
-      return { draft: null };
-    }
+    if (!conversation) return { draft: null };
     this.deps.runs.ledger.flush();
     const { cut, sessionId } = conversation;
     const queued = this.deps.db.transaction(() => {
@@ -84,7 +80,6 @@ export class ThreadRewinds {
       });
       return threadQueue.drain(this.deps.db, id);
     });
-    this.deps.queue.holdForRewind(id, false);
     this.changed(id);
     const parts = [message, ...queued];
     return { draft: { text: parts.flatMap((part) => (part.text.trim() ? [part.text] : [])).join("\n\n"), attachments: parts.flatMap((part) => part.attachments) } };
@@ -120,8 +115,12 @@ export class ThreadRewinds {
     return message;
   }
 
-  /** Where the agent's session is cut, read from the session of the run that holds the message. A run without one starts over. */
-  private async cut(message: ShownMessage, messageId: string): Promise<{ cut: RewindCut; sessionId: string | null }> {
+  /**
+   * Where the agent's session is cut, read from the session of the run that holds the message. The conversation's first
+   * message, or a run without a session, starts over: there is nothing before it to keep, compacted or not.
+   */
+  private async cut(thread: Thread, message: ShownMessage, messageId: string): Promise<{ cut: RewindCut; sessionId: string | null }> {
+    if (startsAfresh(this.deps.db, thread) === messageId) return { cut: { fresh: true }, sessionId: null };
     const run = runRepo.get(this.deps.db, message.runId);
     const sessionId = run?.externalSessionId ?? null;
     if (!run || !sessionId) return { cut: { fresh: true }, sessionId: null };
@@ -151,6 +150,11 @@ export class ThreadRewinds {
     this.deps.invalidate(["threads", `thread:${id}`, `runs:thread:${id}`, `checkpoints:${id}`]);
     this.deps.reload(runRepo.listForThread(this.deps.db, id).map((run) => run.id));
   }
+}
+
+/** The message whose rewind starts the agent afresh: the conversation's first, unless it carries on from a fork's parent. */
+function startsAfresh(db: Db, thread: Thread): string | null {
+  return thread.forkedFromId ? null : rewinds.firstUserMessage(db, thread.id);
 }
 
 /**

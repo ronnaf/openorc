@@ -120,7 +120,7 @@ export const ANSWERS: { [M in RoutedMethod]: Answer<M> | ReturnType<typeof refus
   "threads.restore": refused(HOSTED_REASONS.checkpoints),
   "threads.restorePreview": refused(HOSTED_REASONS.checkpoints),
   "threads.rewindPreview": NOT_YET,
-  "threads.rewindHold": NOT_YET,
+  "threads.rewindBlocked": NOT_YET,
   "threads.rewind": NOT_YET,
   "threads.rewindSwitch": NOT_YET,
   "instructions.list": refused(HOSTED_REASONS.instructions),

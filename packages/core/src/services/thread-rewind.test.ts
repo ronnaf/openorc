@@ -113,6 +113,9 @@ async function nextMessage(thread: Thread, prompt: string, messageId: string) {
   return live().spec;
 }
 
+/** A message still queued when the rewind starts, as one that has not gone out yet. */
+const waiting = (threadId: string, text: string, attachments: string[] = []) => threadQueue.enqueue(core.db, { threadId, text, attachments, requestKey: text });
+
 const said = (runId: string) => {
   core.ledger.flush();
   return listEvents(core.db, runId, { kinds: ["message.completed"], shown: true }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
@@ -121,9 +124,8 @@ const said = (runId: string) => {
 describe("rewinding a Claude conversation", () => {
   it("puts the files back, cuts the conversation, and returns the message and the queue as one draft", async () => {
     const { thread, run } = await conversation();
-    core.threads.rewinds.hold({ id: thread.id, hold: true });
-    core.threads.queue(thread.id, "Also this", ["/tmp/a.png"]);
-    core.threads.queue(thread.id, "And that");
+    waiting(thread.id, "Also this", ["/tmp/a.png"]);
+    waiting(thread.id, "And that");
 
     const preview = await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" });
     expect(preview).toMatchObject({ message: { text: "Second", attachments: [] }, filesBlocked: null, files: [{ path: "notes.txt", added: 1, removed: 1 }], commands: [] });
@@ -161,8 +163,7 @@ describe("rewinding a Claude conversation", () => {
     expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
 
     const other = await conversation();
-    core.threads.rewinds.hold({ id: other.thread.id, hold: true });
-    core.threads.queue(other.thread.id, "Waiting");
+    waiting(other.thread.id, "Waiting");
     cutPoint.mockClear();
     expect(await core.threads.rewinds.rewind({ id: other.thread.id, messageId: "m2", restore: "files" })).toEqual({ draft: null });
     expect(await notes()).toBe("one\n");
@@ -174,8 +175,7 @@ describe("rewinding a Claude conversation", () => {
 
   it("changes nothing when Claude's session can't be cut or the files can't go back", async () => {
     const { thread, run } = await conversation();
-    core.threads.rewinds.hold({ id: thread.id, hold: true });
-    core.threads.queue(thread.id, "Waiting");
+    waiting(thread.id, "Waiting");
     cutPoint.mockRejectedValueOnce(new Error("Claude's session for this conversation is gone, so it can't go back to this message."));
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Claude's session for this conversation is gone");
     expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
@@ -235,6 +235,19 @@ describe("rewinding a Claude conversation", () => {
     await turn(thread, "steered\n");
 
     expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({ checkpointId: null, filesBlocked: "There's no checkpoint from just before this message." });
+  });
+
+  it("turns Rewind off for messages Claude compacted past, but still starts afresh from the first message", async () => {
+    const { thread } = await conversation();
+    const { spec, handle } = live();
+    handle.emit("event", { type: "activity.updated", runId: spec.runId, ts: Date.now(), activityId: "compaction-1", label: "Compacting context", status: "success" });
+    core.ledger.flush();
+
+    expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m2"] });
+    cutPoint.mockClear();
+    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" })).toEqual({ draft: { text: "First", attachments: [] } });
+    expect(cutPoint).not.toHaveBeenCalled();
+    expect((await nextMessage(thread, "Begin again", "m3")).resumeSessionId).toBeUndefined();
   });
 
   it("refuses conversations on other agents", async () => {

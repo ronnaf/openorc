@@ -26,7 +26,7 @@ export function createThreadWorkspaceHandlers({
   | "threads.restore"
   | "threads.restorePreview"
   | "threads.rewindPreview"
-  | "threads.rewindHold"
+  | "threads.rewindBlocked"
   | "threads.rewind"
   | "threads.rewindSwitch"
 > {
@@ -51,7 +51,7 @@ export function createThreadWorkspaceHandlers({
     },
     "threads.restorePreview": ({ id, checkpointId }) => threadService.restorePreview(id, checkpointId),
     "threads.rewindPreview": (params) => threadService.rewinds.preview(params),
-    "threads.rewindHold": (params) => threadService.rewinds.hold(params),
+    "threads.rewindBlocked": (params) => threadService.rewinds.blocked(params),
     "threads.rewind": (params) => threadService.rewinds.rewind(params),
     "threads.rewindSwitch": (params) => threadService.rewinds.switch(params),
   };

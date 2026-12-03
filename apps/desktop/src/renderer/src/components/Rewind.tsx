@@ -1,6 +1,6 @@
 import type { Block } from "@openorc/client";
 import { placeOf, rewindUnavailable, type RewindPreview, type ThreadSummary } from "@openorc/protocol";
-import { createContext, useContext, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { Counts } from "./ChangeCard";
 import type { ComposerHandle } from "./Composer";
@@ -17,10 +17,14 @@ const SWITCH_TIPS = {
   original: "Brings back the conversation from after this rewind. Your files stay as they are. To get them back, restore them from Checkpoints.",
 };
 const SWITCH_BUSY = "Wait for Claude to finish before switching back.";
-const RESTORE_OPTIONS: { value: RewindRestore; label: string; files: boolean }[] = [
-  { value: "all", label: "Files and conversation", files: true },
-  { value: "conversation", label: "Conversation only", files: false },
-  { value: "files", label: "Files only", files: true },
+const REWIND_BUSY = "Rewind is unavailable while Claude is working";
+const REWIND_COMPACTED = "Claude compacted the conversation after this message, so it can't go back to it.";
+/** What a rewind with no files to put back says instead of the Restore choice and the files warning. */
+export const REWIND_CONFIRM = "Claude forgets this message and everything after it. Pushes, pull requests and messages Claude sent aren't undone.";
+const RESTORE_OPTIONS: { value: RewindRestore; label: string }[] = [
+  { value: "all", label: "Files and conversation" },
+  { value: "conversation", label: "Conversation only" },
+  { value: "files", label: "Files only" },
 ];
 const NO_MARKERS: readonly Marker[] = [];
 
@@ -28,6 +32,8 @@ const NO_MARKERS: readonly Marker[] = [];
 interface RewindScope {
   /** Only the conversation's own messages, never those of the conversation it was forked from. */
   canRewind(runId: string | undefined): boolean;
+  /** Why the message's Rewind is off now, or null when it can be used. */
+  unavailable(messageId: string): string | null;
   rewind(messageId: string): void;
   markers: readonly Marker[];
   idle: boolean;
@@ -37,37 +43,39 @@ interface RewindScope {
 const ConversationRewind = createContext<RewindScope | null>(null);
 
 /**
- * Rewind for a local Claude conversation: a running turn is stopped first, its queued messages held, and the dialog
- * opens once Claude is idle. Rewinding puts the message and the queued ones into the composer. Other agents and cloud
- * conversations provide nothing, so their messages show no rewind.
+ * Rewind for a local Claude conversation, while Claude is idle and only to messages its session can still go back to.
+ * Rewinding puts the message, and any still queued, into the composer. Other agents and cloud conversations provide
+ * nothing, so their messages show no rewind.
  */
 export function RewindProvider({ thread, composer, children }: { thread: ThreadSummary | null; composer: RefObject<ComposerHandle | null>; children: ReactNode }) {
   const enabled = Boolean(thread && !rewindUnavailable(thread.agent) && !placeOf(thread).elsewhere);
   const runs = useRpc("runs.listForThread", { threadId: thread?.id ?? "" }, { enabled });
-  const { mutate: holdQueue } = useRpcMutation("threads.rewindHold");
-  const { mutate: interrupt } = useRpcMutation("runs.interrupt");
+  const blocked = useRpc("threads.rewindBlocked", { id: thread?.id ?? "" }, { enabled });
   const { mutate: switchBranch } = useRpcMutation("threads.rewindSwitch");
   const [target, setTarget] = useState<string | null>(null);
   const idle = thread?.activity === "idle";
   const own = useMemo(() => new Set((runs.data ?? []).filter((run) => run.threadId === thread?.id).map((run) => run.id)), [runs.data, thread?.id]);
+  const compacted = useMemo(() => new Set(blocked.data?.messageIds ?? []), [blocked.data]);
+  // A turn can compact the conversation, so what Claude can go back to is read again each time it finishes.
+  const refetchBlocked = blocked.refetch;
+  useEffect(() => {
+    if (enabled && idle) void refetchBlocked();
+  }, [enabled, idle, refetchBlocked]);
   const scope = useMemo((): RewindScope | null => {
     if (!enabled || !thread) return null;
     return {
       canRewind: (runId) => Boolean(runId && own.has(runId)),
-      rewind: (messageId) => {
-        setTarget(messageId);
-        holdQueue({ id: thread.id, hold: true });
-        if (!idle && thread.liveRunId) interrupt({ runId: thread.liveRunId });
+      unavailable: (messageId) => {
+        if (!idle) return REWIND_BUSY;
+        return compacted.has(messageId) ? REWIND_COMPACTED : null;
       },
+      rewind: setTarget,
       markers: thread.rewinds ?? NO_MARKERS,
       idle,
       switchBranch: (rewindId) => switchBranch({ id: thread.id, rewindId }),
     };
-  }, [enabled, thread, own, idle, holdQueue, interrupt, switchBranch]);
-  const close = () => {
-    if (thread) holdQueue({ id: thread.id, hold: false });
-    setTarget(null);
-  };
+  }, [enabled, thread, own, idle, compacted, switchBranch]);
+  const close = () => setTarget(null);
   return (
     <ConversationRewind.Provider value={scope}>
       {children}
@@ -128,22 +136,24 @@ export function RewindDialog({
   onRewind: (restore: RewindRestore) => void;
 }) {
   const [chosen, setChosen] = useState<RewindRestore | null>(null);
-  const blocked = preview?.filesBlocked ?? null;
-  const restore = chosen ?? (blocked ? "conversation" : "all");
+  // With no files to put back, the dialog only confirms going back in the conversation.
+  const confirmOnly = Boolean(preview && (preview.filesBlocked || !preview.files.length));
+  const restore = confirmOnly ? "conversation" : (chosen ?? "all");
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onCancel()} title="Rewind to this message?" width={520}>
       {preview ? <blockquote className="message-quote mb-3 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-ink-2">{preview.message.text}</blockquote> : null}
-      <label className="grid gap-1 mb-3">
-        <span className="text-sm text-ink-3">Restore</span>
-        <Select value={restore} onChange={(event) => setChosen(event.target.value as RewindRestore)} disabled={pending || !preview}>
-          {RESTORE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value} disabled={option.files && Boolean(blocked)}>
-              {option.label}
-            </option>
-          ))}
-        </Select>
-        {blocked ? <span className="text-xs text-ink-3">{blocked}</span> : null}
-      </label>
+      {confirmOnly ? null : (
+        <label className="grid gap-1 mb-3">
+          <span className="text-sm text-ink-3">Restore</span>
+          <Select value={restore} onChange={(event) => setChosen(event.target.value as RewindRestore)} disabled={pending || !preview}>
+            {RESTORE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </label>
+      )}
       {preview && restore !== "conversation" && preview.files.length ? (
         <ul className="mb-3 max-h-48 overflow-y-auto rounded-lg bg-surface-2 py-1" aria-label="Files">
           {preview.files.map((file) => (
@@ -161,7 +171,7 @@ export function RewindDialog({
           This stops <code>{command.description}</code>, which Claude started.
         </p>
       ))}
-      <p className="text-sm text-ink-3 mb-4">{REWIND_WARNING}</p>
+      <p className="text-sm text-ink-3 mb-4">{confirmOnly ? REWIND_CONFIRM : REWIND_WARNING}</p>
       {loadError || error ? (
         <p role="alert" className="text-sm text-bad mb-3 break-words">
           {error ?? loadError}
@@ -183,10 +193,14 @@ export function RewindDialog({
 export function RewindButton({ id, runId }: { id: string | undefined; runId: string | undefined }) {
   const scope = useContext(ConversationRewind);
   if (!scope || !id || !scope.canRewind(runId)) return null;
+  const unavailable = scope.unavailable(id);
+  // A disabled button takes no pointer, so its wrapper carries the tooltip that says why.
   return (
-    <IconButton size="md" onClick={() => scope.rewind(id)} data-tip="Rewind to this message" aria-label="Rewind" className="message-action">
-      <RotateCcw size={16} />
-    </IconButton>
+    <span className="inline-flex" data-tip={unavailable ?? "Rewind to this message"}>
+      <IconButton size="md" onClick={() => scope.rewind(id)} disabled={Boolean(unavailable)} aria-label="Rewind" className="message-action">
+        <RotateCcw size={16} />
+      </IconButton>
+    </span>
   );
 }
 
@@ -215,21 +229,23 @@ export function RewindMarker({ marker }: { marker: Marker }) {
 
 /**
  * The rewind markers among a conversation's turns: one at the top leads them, and one after a run follows that run's
- * last loaded turn, below the turn's own end.
+ * last loaded turn, below the turn's own end. Rewinds that land in the same place show as one line, the newest.
  */
 export function useRewindMarkers(turns: readonly { blocks: Block[] }[]) {
   const markers = useContext(ConversationRewind)?.markers ?? NO_MARKERS;
   const anchors = markerAnchors(turns, markers);
   const placed = useMemo(() => {
-    const byBlock = new Map<string, Marker[]>();
-    for (const [index, anchor] of (JSON.parse(anchors) as (string | null)[]).entries()) if (anchor) byBlock.set(anchor, [...(byBlock.get(anchor) ?? []), markers[index]!]);
+    const byBlock = new Map<string, Marker>();
+    for (const [index, anchor] of (JSON.parse(anchors) as (string | null)[]).entries()) if (anchor) byBlock.set(anchor, markers[index]!);
     return byBlock;
   }, [anchors, markers]);
   const after = (blocks: Block[]) => {
     const last = blocks.at(-1);
-    return (last ? placed.get(anchorOf(last)) : undefined)?.map((marker) => <RewindMarker key={marker.id} marker={marker} />);
+    const marker = last ? placed.get(anchorOf(last)) : undefined;
+    return marker ? <RewindMarker key={marker.id} marker={marker} /> : null;
   };
-  const top = markers.filter((marker) => marker.afterRunId === null).map((marker) => <RewindMarker key={marker.id} marker={marker} />);
+  const first = markers.findLast((marker) => marker.afterRunId === null);
+  const top = first ? <RewindMarker key={first.id} marker={first} /> : null;
   return { top, after };
 }
 

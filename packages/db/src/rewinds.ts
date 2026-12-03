@@ -154,6 +154,39 @@ export const rewinds = {
     return new Set(rows.map((row) => row.id));
   },
 
+  /**
+   * The user messages Claude can no longer go back to: those its session compacted after. A rewind cuts the session the
+   * message's run worked in, and Claude can't resume a compacted session at a line from before the compaction.
+   */
+  compactedMessages(db: Db, threadId: string): string[] {
+    const rows = db
+      .stmt(
+        `WITH compacted AS (
+           SELECT r.external_session_id AS session, MAX(e.id) AS last FROM runs r JOIN events e ON e.run_id = r.id
+           WHERE r.thread_id = ? AND r.external_session_id IS NOT NULL AND e.kind = 'activity.updated' AND json_valid(e.payload)
+             AND json_extract(e.payload, '$.label') = 'Compacting context' AND json_extract(e.payload, '$.status') = 'success'
+           GROUP BY r.external_session_id)
+         SELECT json_extract(${BODY}, '$.messageId') AS id FROM runs r JOIN compacted c ON c.session = r.external_session_id
+           JOIN events e ON e.run_id = r.id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
+         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND e.id < c.last AND json_valid(${BODY}) AND json_extract(${BODY}, '$.role') = 'user'`,
+      )
+      .all(threadId, threadId) as { id: string | null }[];
+    return rows.flatMap((row) => (row.id ? [row.id] : []));
+  },
+
+  /** The first user message the conversation still shows: going back to it starts the agent afresh. */
+  firstUserMessage(db: Db, threadId: string): string | null {
+    const row = db
+      .stmt(
+        `SELECT json_extract(${BODY}, '$.messageId') AS id FROM events e JOIN runs r ON r.id = e.run_id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
+         WHERE r.thread_id = ? AND e.kind = 'message.completed' AND json_valid(${BODY}) AND json_extract(${BODY}, '$.role') = 'user'
+           AND NOT ${rewoundEvent("e.id", "e.run_id")}
+         ORDER BY e.id LIMIT 1`,
+      )
+      .get(threadId) as { id: string | null } | undefined;
+    return row?.id ?? null;
+  },
+
   /** A user message the conversation still shows, by OpenOrc's id for it. */
   userMessage(db: Db, threadId: string, messageId: string): { eventId: number; runId: string; text: string; attachments: string[] } | null {
     const row = db

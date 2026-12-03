@@ -186,6 +186,7 @@ const idReadTags: MethodRules = {
   ]),
   "threads.importable": (p) => ["threads", `importable:${String(p["projectId"])}`],
   "runs.listForThread": (p) => [`runs:thread:${String(p["threadId"])}`],
+  "threads.rewindBlocked": (p) => [`thread:${String(p["id"])}`, `runs:thread:${String(p["id"])}`],
   // The phone's list and single-file reads of the same changes refresh with the full diff.
   ...each(["review.threadDiff", "review.threadChanges", "review.threadFileDiff"], (p) => ["workspace-diff", `threaddiff:${String(p["threadId"])}`, `thread:${String(p["threadId"])}`]),
   // A checkout's branch moves with commits and pushes made anywhere, so these refresh with workspace-diff too.

@@ -108,7 +108,6 @@ export class ThreadService {
       invalidate,
       reload,
       claudeFolder,
-      queue: this.messageQueue,
       thread: (id) => this.thread(id),
       restorePreview: (id, checkpointId) => this.restorePreview(id, checkpointId),
       restore: (id, checkpointId) => this.restore(id, checkpointId),
