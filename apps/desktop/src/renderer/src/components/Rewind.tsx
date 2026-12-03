@@ -196,7 +196,7 @@ export function RewindButton({ id, runId }: { id: string | undefined; runId: str
   const unavailable = scope.unavailable(id);
   // A disabled button takes no pointer, so its wrapper carries the tooltip that says why.
   return (
-    <span className="inline-flex" data-tip={unavailable ?? "Rewind to this message"}>
+    <span className="inline-flex" data-tip={unavailable ?? "Rewind to this message"} data-tip-instant>
       <IconButton size="md" onClick={() => scope.rewind(id)} disabled={Boolean(unavailable)} aria-label="Rewind" className="message-action">
         <RotateCcw size={16} />
       </IconButton>

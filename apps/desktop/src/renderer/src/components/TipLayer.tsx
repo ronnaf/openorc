@@ -84,7 +84,9 @@ function observeTips(onTip: (tip: Tip) => void, onClose: () => void) {
     if (!anchor) return;
     hovered = anchor;
     changes.observe(anchor, { attributes: true, attributeFilter: ["data-tip", "data-tip-detail"] });
-    wait = window.setTimeout(() => show(anchor), focused || performance.now() - closedAt < GROUP_MS ? 0 : DELAY_MS);
+    // `data-tip-instant` opens at once, for a control whose tip says why it is off before anyone presses it.
+    const instant = focused || anchor.hasAttribute("data-tip-instant") || performance.now() - closedAt < GROUP_MS;
+    wait = window.setTimeout(() => show(anchor), instant ? 0 : DELAY_MS);
   };
   const over = (event: MouseEvent) => enter(tipAnchor(event.target));
   const focus = (event: FocusEvent) => {
