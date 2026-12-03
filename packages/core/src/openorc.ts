@@ -132,9 +132,8 @@ import { answeredEarly } from "./early-reads.js";
 import { startCoreMcp } from "./mcp-host/core-tools.js";
 
 /**
- * The application core. One instance per app, living in the utility process.
- * The renderer talks to it only through `handle`, so every capability is a
- * validated method and every push is a typed message.
+ * The application core. One instance per app, living in the utility process. The renderer talks to it only through
+ * `handle`, so every capability is a validated method and every push is a typed message.
  */
 export class OpenOrc {
   readonly slack: SlackService;
