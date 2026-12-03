@@ -1,4 +1,4 @@
-import type { RewindCut } from "@openorc/agents";
+import { MESSAGE_NOT_IN_SESSION, type RewindCut } from "@openorc/agents";
 import { checkpoints, listEvents, rewinds, runs as runRepo, threadQueue, type Db } from "@openorc/db";
 import { treeHash } from "@openorc/git";
 import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type Project, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
@@ -163,7 +163,7 @@ export class ThreadRewinds {
     if (!run || !sessionId) return { cut: { fresh: true }, sessionId: null };
     const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
     const cut = folder && isHarnessId(run.agent) ? this.deps.runs.rewindCut(run.agent, { folder, sessionId, messageId, text: message.text }) : undefined;
-    if (!cut) throw new Error(rewindUnavailable(run.agent) ?? "OpenOrc can't find this message in Claude's session.");
+    if (!cut) throw new Error(rewindUnavailable(run.agent) ?? MESSAGE_NOT_IN_SESSION);
     return { cut: await cut, sessionId };
   }
 

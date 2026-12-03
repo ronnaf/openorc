@@ -18,7 +18,7 @@ export interface RewindCutInput {
 
 const SESSION_GONE = "Claude's session for this conversation is gone, so it can't go back to this message.";
 const COMPACTED = "Claude compacted this conversation after this message, so it can't go back to it.";
-const NOT_FOUND = "OpenOrc can't find this message in Claude's session.";
+export const MESSAGE_NOT_IN_SESSION = "OpenOrc can't find this message in Claude's session.";
 
 /**
  * The uuid Claude Code records an OpenOrc message under. It is derived from OpenOrc's own message id, so a rewind can
@@ -50,7 +50,7 @@ export async function claudeCutPoint(input: RewindCutInput): Promise<RewindCut> 
   if (!lines) throw new Error(SESSION_GONE);
   const chain = currentChain(lines);
   const target = targetIndex(lines, chain, input);
-  if (target < 0) throw new Error(chain.some((line) => line.compactBoundary) ? COMPACTED : NOT_FOUND);
+  if (target < 0) throw new Error(chain.some((line) => line.compactBoundary) ? COMPACTED : MESSAGE_NOT_IN_SESSION);
   return cutAbove(chain.slice(target + 1));
 }
 
