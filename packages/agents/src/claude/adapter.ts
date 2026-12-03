@@ -18,7 +18,7 @@ import type { AgentLaunchEnvironment } from "../launch-environment.js";
 import { definedEnv, launchPlace, type LaunchPlace } from "../agent-host.js";
 import { stripAnsi } from "../jsonrpc.js";
 import { connectorsOffSettings, sharedServersForRun } from "./shared-mcp.js";
-import { claudeCutPoint, claudeMessageUuid } from "./rewind.js";
+import { claudeCutPoint, claudeMessageUuid, type RewindCut, type RewindCutInput } from "./rewind.js";
 
 export interface ClaudeAdapterOptions {
   /** Path or name of the Claude Code binary. Never modified, never bundled. */
@@ -155,10 +155,13 @@ function offLimitsRules(paths: readonly string[] | undefined, place: LaunchPlace
 export class ClaudeAdapter {
   constructor(private readonly options: ClaudeAdapterOptions = {}) {}
 
-  readonly rewind = { cutPoint: claudeCutPoint };
-
   start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle {
     return startClaudeSession(spec, prepareClaudeLaunch(spec, launch, this.options), this.options);
+  }
+
+  /** Where the session is cut to take the conversation back to a message. */
+  cutPoint(input: RewindCutInput): Promise<RewindCut> {
+    return claudeCutPoint(input);
   }
 }
 

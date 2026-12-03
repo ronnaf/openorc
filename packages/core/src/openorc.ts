@@ -284,7 +284,7 @@ export class OpenOrc {
       this.workspaceWriters,
       (id) => this.previewGone(id),
       (id) => claudeConfigDir(undefined, this.claudeAccounts.environment(this.environment.current(), id).env),
-      (runIds) => options.transport.push({ type: "gap", runIds }),
+      { flush: () => this.ledger.flush(), reload: (runIds) => options.transport.push({ type: "gap", runIds }) },
     );
     this.comments = new TaskCommentService(db, this.runs, this.threads, invalidate, options.dataDir);
     this.refines = new TaskRefineService(db, this.runs, invalidate, options.dataDir);

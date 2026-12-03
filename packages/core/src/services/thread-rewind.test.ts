@@ -1,12 +1,13 @@
-import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut, type RewindCutInput } from "@openorc/agents";
+import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut } from "@openorc/agents";
 import { listEvents, rewinds, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
 import type { Project, RunSpec, Thread } from "@openorc/protocol";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { OpenOrc } from "../openorc.js";
+import { WorkspaceInUseError } from "./workspace-writers.js";
 
 let root: string;
 let dataDir: string;
@@ -14,7 +15,7 @@ let core: OpenOrc;
 let project: Project;
 /** What each Claude process was started with, and its handle, newest last. */
 let started: { spec: RunSpec; handle: RunHandle }[];
-let cutPoint: Mock<(input: RewindCutInput) => Promise<RewindCut>>;
+let cutPoint: MockInstance<ClaudeAdapter["cutPoint"]>;
 
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "openorc-rewind-repo-"));
@@ -54,8 +55,7 @@ beforeEach(() => {
     started.push({ spec, handle });
     return handle;
   });
-  cutPoint = vi.fn(async (): Promise<RewindCut> => ({ at: "reply-to-first" }));
-  core.runs.adapters.claude.rewind = { cutPoint };
+  cutPoint = vi.spyOn(ClaudeAdapter.prototype, "cutPoint").mockImplementation(async (): Promise<RewindCut> => ({ at: "reply-to-first" }));
 });
 
 afterEach(async () => {
@@ -219,7 +219,7 @@ describe("rewinding a Claude conversation", () => {
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Claude's session for this conversation is gone");
     expect(core.runs.liveRunForThread(thread.id)?.id).toBe(run.id);
 
-    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new Error("Workspace /repo is in use by starting thread t2. Finish or stop that operation before restoring thread t1."));
+    vi.spyOn(core.threads, "restore").mockRejectedValueOnce(new WorkspaceInUseError("Workspace /repo is in use by starting thread t2. Finish or stop that operation before restoring thread t1."));
     await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow(
       "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.",
     );

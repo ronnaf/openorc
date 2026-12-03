@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { WorkspaceWriters } from "./workspace-writers.js";
+import { WorkspaceInUseError, WorkspaceWriters } from "./workspace-writers.js";
 
 let directory: string;
 let writers: WorkspaceWriters;
@@ -24,6 +24,7 @@ describe("physical workspace reservations", () => {
     for (const target of [root, alias, directory, path.join(alias, "missing", "nested")]) {
       await expect(writers.acquire(target, "another writer")).rejects.toThrow(/in use by the lead run/);
     }
+    await expect(writers.acquire(root, "another writer")).rejects.toBeInstanceOf(WorkspaceInUseError);
     const independent = await writers.acquire(path.join(directory, "other-worktree"), "a worker");
     independent.release();
     lease.release();

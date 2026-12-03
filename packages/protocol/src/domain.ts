@@ -269,6 +269,10 @@ export function isDetachedCopy(thread: Pick<Thread, "worktreePath" | "branch">):
   return thread.worktreePath !== null && thread.branch === null;
 }
 
+/** Which side of a rewind shows: the conversation taken back to the message (`rewound`), or as it went on before (`original`). */
+export const RewindBranch = z.enum(["rewound", "original"]);
+export type RewindBranch = z.infer<typeof RewindBranch>;
+
 export const ThreadSummary = Thread.extend({
   /** Direct children omitted from this list response, after paging and visibility exceptions. */
   hiddenChildren: z.number().int().nonnegative().optional(),
@@ -332,7 +336,7 @@ export const ThreadSummary = Thread.extend({
    * Where the conversation was rewound, oldest first: the marker follows run `afterRunId` (null: at the top), and
    * `branch` says which side shows. Only the latest is undoable. Absent without rewinds and in older cached summaries.
    */
-  rewinds: z.array(z.object({ id: z.string(), afterRunId: z.string().nullable(), branch: z.enum(["rewound", "original"]), undoable: z.boolean() })).optional(),
+  rewinds: z.array(z.object({ id: z.string(), afterRunId: z.string().nullable(), branch: RewindBranch, undoable: z.boolean() })).optional(),
 });
 export type ThreadSummary = z.infer<typeof ThreadSummary>;
 

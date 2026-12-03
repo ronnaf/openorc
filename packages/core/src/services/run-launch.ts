@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import type { Logger } from "../transport.js";
 import { executionFolder } from "./conversation-folder.js";
 import {
+  newMessageId,
   working,
   type LiveProcessBinding,
   type LiveRun,
@@ -233,7 +234,7 @@ export class RunLaunch {
         type: "message.completed",
         runId,
         ts: Date.now(),
-        messageId: input.promptMessageId!,
+        messageId: input.promptMessageId,
         role: input.promptRole ?? "user",
         text: input.prompt,
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
@@ -285,7 +286,7 @@ export class RunLaunch {
       fastMode: input.fastMode ?? false,
       cwd: lease.paths[0]!,
       prompt: withOutsideNote(this.withTurnNote(input), outside),
-      ...(input.promptMessageId ? { promptMessageId: input.promptMessageId } : {}),
+      promptMessageId: input.promptMessageId,
       permissionMode: input.mode === "plan" ? "review" : input.permissionMode,
       systemPromptAppendix: this.systemPrompt(input, taskImages),
       internalMcp,
@@ -397,11 +398,11 @@ export class RunLaunch {
     const cwd = executionFolder(input.scope, input.project);
     const runId = randomUUID();
     const model = input.model ?? (await this.deps.models(agent, environment, launch).catch(() => [] as ModelOption[])).find((item) => item.isDefault)?.id;
-    input = withPromptMessageId({ ...input, effort: normalizeModelEffort(agent, model, input.effort) });
+    input = { ...input, effort: normalizeModelEffort(agent, model, input.effort) };
     input = this.deps.hooks.orclings?.prepare(input) ?? input;
     phase("model");
     const { resumeSessionId, forkSession } = this.resumeTarget(input, model);
-    return { input, taskImages, cwd, runId, model, resumeSessionId, forkSession };
+    return { input: withPromptMessageId(input), taskImages, cwd, runId, model, resumeSessionId, forkSession };
   }
 
   private async closePrevious(input: StartRunInput): Promise<void> {
@@ -456,9 +457,9 @@ function rewindCut({ input, forkSession }: PreparedSession): Pick<RunSpec, "resu
   return forkSession && input.resumeFrom?.at ? { resumeSessionAt: input.resumeFrom.at } : {};
 }
 
-/** The provider can record the prompt under this id, so it is fixed before the spec is built. */
-function withPromptMessageId(input: StartRunInput): StartRunInput {
-  return input.promptMessageId ? input : { ...input, promptMessageId: `${input.promptRole ?? "user"}-${Date.now()}` };
+/** The provider can record the prompt under its id, so the id is fixed before the spec is built. */
+function withPromptMessageId(input: StartRunInput): PreparedSession["input"] {
+  return { ...input, promptMessageId: input.promptMessageId || newMessageId(input.promptRole ?? "user") };
 }
 
 /** A comment reply records its intent; a Refine only hands back its suggestion. Neither can change the task itself. */
