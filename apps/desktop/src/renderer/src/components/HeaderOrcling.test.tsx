@@ -107,3 +107,17 @@ it("opens her small chat only on a press, reads it, sends as her chat does, and 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(document.activeElement).toBe(face);
 });
+
+it("keeps her face's ref through re-renders, so Base UI doesn't re-attach it and set state in every commit", () => {
+  state.orclings = [orcling("Rini")];
+  state.chats.set("Rini-chat", { unread: false, lastActivityAt: 5, seenAt: 5 });
+  const shell = (tick: number) => (
+    <div className="app-shell" data-tick={tick}>
+      <HeaderOrcling />
+    </div>
+  );
+  const view = render(shell(0));
+  const lookups = vi.spyOn(Element.prototype, "closest");
+  for (let tick = 1; tick <= 3; tick++) view.rerender(shell(tick));
+  expect(lookups.mock.calls.filter(([selector]) => selector === ".app-shell")).toEqual([]);
+});

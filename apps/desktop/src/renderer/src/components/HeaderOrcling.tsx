@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { conversationActivity, conversationSendDisabledReason, conversationSteerReason, heardTranscript, processFit, type SubmitRequest } from "@openorc/client";
 import type { Orcling, ThreadSummary } from "@openorc/protocol";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CoversPreview } from "../lib/browser-preview";
 import { useConversationSettings, useConversationTranscript, useRpc, useRpcs, useSubmit } from "../lib/client";
 import { useConversationDraft } from "../lib/conversation-draft";
@@ -40,6 +40,8 @@ export function HeaderOrcling() {
   const [open, setOpen] = useState(false);
   // Inside the app's shell, where the chat's messages take their type and their bubbles.
   const [shell, setShell] = useState<HTMLElement | null>(null);
+  // Stable: a new ref each render makes Base UI re-attach the face every commit, and setting state there loops (React #185).
+  const findShell = useCallback((face: HTMLElement | null) => setShell(face?.closest<HTMLElement>(".app-shell") ?? null), []);
   const picked = headerOrcling(
     orclings,
     chats.map((chat) => chat.data),
@@ -60,7 +62,7 @@ export function HeaderOrcling() {
       }}
     >
       <Tooltip label={label}>
-        <Popover.Trigger render={<IconButton ref={(face) => setShell(face?.closest<HTMLElement>(".app-shell") ?? null)} aria-label={label} className="header-orcling no-drag" />}>
+        <Popover.Trigger render={<IconButton ref={findShell} aria-label={label} className="header-orcling no-drag" />}>
           <OrclingAvatar orcling={orcling} size={18} />
           {chat?.unread ? <UnreadMark /> : null}
         </Popover.Trigger>

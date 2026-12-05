@@ -21,7 +21,7 @@ import { imageAssetResponse } from "./image-assets";
 import { installFileViewer } from "./file-viewer";
 import { installImageContextMenu } from "./image-context-menu";
 import { installLinkNavigation } from "./link-navigation";
-import { installWindowAppearance } from "./window-appearance";
+import { installWindowAppearance, titleBar, TOPBAR_HEIGHT, TRAFFIC_LIGHT_DIAMETER } from "./window-appearance";
 import { installProjectIcons, type ProjectFolder } from "./project-icon-ipc";
 import { closeAllPanes, executeBrowserCommand, installBrowserPane } from "./browser-pane";
 import { installBrowserBridge } from "./browser-bridge";
@@ -44,8 +44,6 @@ import { coreLogPath } from "../shared/crash-log";
 const here = import.meta.dirname;
 const appIcon = join(here, "../../resources/icon.png");
 const launchedAt = Date.now();
-const TOPBAR_HEIGHT = 44;
-const TRAFFIC_LIGHT_DIAMETER = 14;
 
 // Before anything starts a child process, so no terminal, agent or Git command inherits them.
 const ignoredLaunchVariables = removeInjectedVariables(process.env);
@@ -252,12 +250,7 @@ function createWindow(route?: string): BrowserWindow {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    // Linux ignores hiddenInset and would keep its own title bar and menu bar above our headers.
-    titleBarStyle: process.platform === "linux" ? "hidden" : "hiddenInset",
-    // Native macOS buttons are 14px tall and keep their size when the page zooms.
-    trafficLightPosition: { x: 16, y: (TOPBAR_HEIGHT - TRAFFIC_LIGHT_DIAMETER) / 2 },
-    // Windows and Linux keep their own controls, drawn over the header; the renderer leaves them room.
-    ...(process.platform !== "darwin" ? { titleBarOverlay: { height: TOPBAR_HEIGHT, color: "#00000000", symbolColor: "#b1b1b8" } } : {}),
+    ...titleBar(process.platform),
     // Must equal the default palette's dark --bg (codex). The compositor paints this into
     // newly exposed area during a live resize, and the main process cannot read CSS vars.
     backgroundColor: "#1a1a1a",

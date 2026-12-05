@@ -9,7 +9,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("electron", () => ({ nativeTheme: fake.theme, ipcMain: { handle: fake.handle }, BrowserWindow: { fromWebContents: fake.fromWebContents } }));
 vi.mock("node:os", () => ({ release: fake.release }));
-import { applyWindowAppearance, installWindowAppearance } from "./window-appearance";
+import { applyWindowAppearance, installWindowAppearance, titleBar } from "./window-appearance";
 
 const win = { setVibrancy: vi.fn(), setBackgroundMaterial: vi.fn(), setBackgroundColor: vi.fn(), setTitleBarOverlay: vi.fn() };
 const appearance = { theme: "dark", transparent: true, background: "#1c1916" } as const;
@@ -62,6 +62,13 @@ it("draws the Windows and Linux control symbols in the theme's ink, leaving macO
     apply();
     expect(win.setTitleBarOverlay).toHaveBeenLastCalledWith({ symbolColor: "#282828" });
   }
+});
+
+it("opens Windows and Linux on the hidden title bar their controls overlay needs, and macOS on its inset traffic lights", () => {
+  for (const platform of ["win32", "linux"] as const) {
+    expect(titleBar(platform)).toMatchObject({ titleBarStyle: "hidden", titleBarOverlay: { height: 44 } });
+  }
+  expect(titleBar("darwin")).toEqual({ titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 15 } });
 });
 
 it("accepts only the app's top frame and validates appearance messages", () => {

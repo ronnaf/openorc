@@ -1,6 +1,20 @@
 import { release } from "node:os";
-import { BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { BrowserWindow, type BrowserWindowConstructorOptions, ipcMain, nativeTheme } from "electron";
 import type { WindowAppearance, WindowAppearanceResult } from "../shared/types";
+
+export const TOPBAR_HEIGHT = 44;
+export const TRAFFIC_LIGHT_DIAMETER = 14;
+
+/**
+ * hiddenInset is macOS's alone. Elsewhere only hidden enables the controls overlay; without it Windows draws no window
+ * buttons and setTitleBarOverlay throws, and Linux keeps its own title bar and menu bar above our headers.
+ */
+export function titleBar(platform: NodeJS.Platform): Pick<BrowserWindowConstructorOptions, "titleBarStyle" | "trafficLightPosition" | "titleBarOverlay"> {
+  // Native macOS buttons are 14px tall and keep their size when the page zooms.
+  if (platform === "darwin") return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: (TOPBAR_HEIGHT - TRAFFIC_LIGHT_DIAMETER) / 2 } };
+  // Windows and Linux keep their own controls, drawn over the header; the renderer leaves them room.
+  return { titleBarStyle: "hidden", titleBarOverlay: { height: TOPBAR_HEIGHT, color: "#00000000", symbolColor: "#b1b1b8" } };
+}
 
 function validAppearance(value: unknown): value is WindowAppearance {
   if (!value || typeof value !== "object") return false;
