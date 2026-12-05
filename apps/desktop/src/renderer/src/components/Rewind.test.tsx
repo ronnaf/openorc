@@ -158,6 +158,17 @@ it("only confirms when there are no files to put back, and rewinds the conversat
   }
 });
 
+it("says why the files stay as they are when they can't go back", () => {
+  const reason = "There's no checkpoint from just before this message.";
+  render(<RewindDialog preview={{ ...preview, checkpointId: null, files: [], filesBlocked: reason }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  expect(screen.getByText(REWIND_CONFIRM)).toBeTruthy();
+  expect(screen.getByText(`Your files stay as they are. ${reason}`)).toBeTruthy();
+  cleanup();
+
+  render(<RewindDialog preview={{ ...preview, files: [] }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  expect(screen.queryByText(/Your files stay as they are/)).toBeNull();
+});
+
 it("marks where the conversation was rewound, offers Undo or Redo on the latest only, and greys it out while Claude works", async () => {
   const turns = [{ blocks: [{ id: "first", kind: "message", role: "user", text: "First", streaming: false, runId: "own-run" } as Block] }];
   const rewinds = [

@@ -169,7 +169,10 @@ export function RewindDialog({
           This stops <code>{command.description}</code>, which Claude started.
         </p>
       ))}
-      <p className="text-sm text-ink-3 mb-4">{confirmOnly ? REWIND_CONFIRM : REWIND_WARNING}</p>
+      <div className="grid gap-2 mb-4 text-sm text-ink-3">
+        <p>{confirmOnly ? REWIND_CONFIRM : REWIND_WARNING}</p>
+        {preview?.filesBlocked ? <p>Your files stay as they are. {preview.filesBlocked}</p> : null}
+      </div>
       {loadError || error ? (
         <p role="alert" className="text-sm text-bad mb-3 break-words">
           {error ?? loadError}
