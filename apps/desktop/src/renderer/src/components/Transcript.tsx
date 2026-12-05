@@ -408,7 +408,7 @@ export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props 
   const topNotes = useTopNotes();
   // A message sent while a call runs is read once that call ends: until then the newest turn has nothing of its own.
   const carried = useMemo(() => (live ? turns.slice(0, -1).flatMap((turn) => turn.blocks.filter((block) => block.kind === "tool" && !block.done)) : []), [live, turns]);
-  // A fork carries the whole conversation and the agent's latest session, so it is offered only at the latest message.
+  // A fork carries the conversation as it shows now, and the session it carries on in, so it is offered only at the latest message.
   const forkTurn = onFork ? turns.findLastIndex((turn) => turn.blocks.some((block) => block.kind === "message" && block.role === "user")) : -1;
   return (
     <>

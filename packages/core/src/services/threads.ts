@@ -35,6 +35,7 @@ import { ThreadMoves, fileChanges } from "./thread-moves.js";
 import { assertMutableThread } from "./thread-mutations.js";
 import { applyRequestedPolicy } from "./thread-policy-requests.js";
 import { ThreadRewinds, type ThreadRewindDependencies } from "./thread-rewind.js";
+import { treeChanges } from "./tree-changes.js";
 import { forkStart, ThreadSessions, switchedClaudeAccount, type ClaudeFolder } from "./thread-session.js";
 import { summarizeThread } from "./thread-summary.js";
 import { ThreadTaskExecution } from "./thread-task-execution.js";
@@ -109,7 +110,8 @@ export class ThreadService {
       ...rewind,
       claudeFolder,
       thread: (id) => this.thread(id),
-      restoreTarget: (id, checkpointId) => this.restoreTarget(id, checkpointId),
+      rejectRetiredThread: (id) => this.rejectRetiredThread(id),
+      restoreChanges: (id, checkpointId) => this.restoreChanges(id, checkpointId, async (...trees) => (await treeChanges(...trees)).files),
       restore: (id, checkpointId) => this.restore(id, checkpointId),
     });
   }
@@ -505,10 +507,9 @@ export class ThreadService {
   }
 
   /**
-   * A new thread with the same conversation, settings and workspace; its first message resumes
-   * the parent's latest session as a fork. There is no earlier cut point: the
-   * provider's session holds every turn, so the fork would remember turns its
-   * transcript leaves out. The fork keeps the conversation as the parent shows it now.
+   * A new thread with the same conversation, settings and workspace, kept as the parent shows it now. Its first message
+   * resumes, as a fork, the session the parent's shown branch carries on in. A rewound branch with no session of its own
+   * yet starts from the rewind's cut, or afresh with a brief of what still shows when there was nothing to cut.
    */
   fork(id: string): Thread {
     this.runs.subagents.assertExecutable({ threadId: id });
@@ -681,10 +682,18 @@ export class ThreadService {
   }
 
   /** What restoring a checkpoint would change, for its confirmation. */
-  async restorePreview(id: string, checkpointId: string): Promise<ChangePreview> {
+  restorePreview(id: string, checkpointId: string): Promise<ChangePreview> {
+    return this.restoreChanges(id, checkpointId, async (rootPath, current, tree) => fileChanges(await workspaceTransfer.treeDelta(rootPath, current, tree)));
+  }
+
+  /**
+   * The files restoring a checkpoint would change, as `diff` lists them from the files now to the checkpoint's, or why
+   * it can't be restored. A rewind lists them with their line counts.
+   */
+  private async restoreChanges<T>(id: string, checkpointId: string, diff: (rootPath: string, current: string, tree: string) => Promise<T[]>): Promise<{ files: T[]; blocked: string | null }> {
     try {
       const { checkpoint, project, cwd } = await this.restoreTarget(id, checkpointId);
-      return { files: fileChanges(await workspaceTransfer.treeDelta(project.rootPath, await treeHash(cwd), checkpoint.treeSha)), blocked: null };
+      return { files: await diff(project.rootPath, await treeHash(cwd), checkpoint.treeSha), blocked: null };
     } catch (error) {
       return { files: [], blocked: error instanceof Error ? error.message : String(error) };
     }

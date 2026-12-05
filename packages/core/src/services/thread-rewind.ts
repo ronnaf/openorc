@@ -1,14 +1,13 @@
 import { MESSAGE_NOT_IN_SESSION } from "@openorc/agents";
 import { checkpoints, listEvents, rewinds, runs as runRepo, threadQueue, type Db } from "@openorc/db";
-import { treeHash } from "@openorc/git";
-import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type Project, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
+import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
 import type { RunService } from "./runs.js";
 import { shownBranchSession, type ClaudeFolder } from "./thread-session.js";
-import { treeChanges } from "./tree-changes.js";
 import { WorkspaceInUseError } from "./workspace-writers.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
 const BUSY = "Wait for Claude to finish before rewinding.";
+const NOT_OWN = "Only messages to this conversation's own Claude can be rewound.";
 const FOLDER_BUSY = "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.";
 
 type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
@@ -22,8 +21,10 @@ export interface ThreadRewindDependencies {
   flush(): void;
   /** The conversation, or an error when it is gone. */
   thread(id: string): Thread;
-  /** Where a checkpoint's files go back to; throws why they can't. */
-  restoreTarget(id: string, checkpointId: string): Promise<{ project: Pick<Project, "rootPath">; cwd: string }>;
+  /** Refuses a conversation no one may change, as a subagent's is. */
+  rejectRetiredThread(id: string): void;
+  /** The files restoring a checkpoint changes, with their line counts, or why they can't go back. */
+  restoreChanges(id: string, checkpointId: string): Promise<{ files: RewindPreview["files"]; blocked: string | null }>;
   restore(id: string, checkpointId: string): Promise<void>;
   invalidate(keys: string[]): void;
   /** These runs show something else now: windows and phones that hold them load them again. */
@@ -55,6 +56,8 @@ export class ThreadRewinds {
   /** The messages Claude can no longer go back to, so their Rewind is off before anyone clicks it. */
   blocked({ id }: RpcParams<"threads.rewindBlocked">): RpcResults["threads.rewindBlocked"] {
     const thread = this.rewindable(id);
+    // A compaction that just finished may still be waiting to be written.
+    this.deps.flush();
     const first = startsAfresh(this.deps.db, thread);
     return { messageIds: rewinds.compactedMessages(this.deps.db, id).filter((messageId) => messageId !== first) };
   }
@@ -68,7 +71,7 @@ export class ThreadRewinds {
   }
 
   private async rewindNow({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
-    const thread = this.rewindable(id);
+    const thread = this.changeable(id);
     const said = this.idleSince(id);
     const message = this.message(thread, messageId);
     const conversation = restore === "files" ? null : await this.cut(thread, message, messageId);
@@ -104,7 +107,7 @@ export class ThreadRewinds {
   }
 
   private async switchNow({ id, rewindId, to }: RpcParams<"threads.rewindSwitch">): Promise<null> {
-    const thread = this.rewindable(id);
+    const thread = this.changeable(id);
     const latest = rewinds.latest(this.deps.db, id);
     if (latest?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
     if (latest.branch === to) return null;
@@ -145,6 +148,12 @@ export class ThreadRewinds {
     return thread;
   }
 
+  /** A conversation a rewind, undo or redo may change: a rewindable one, other than a subagent's, which is read-only. */
+  private changeable(id: string): Thread {
+    this.deps.rejectRetiredThread(id);
+    return this.rewindable(id);
+  }
+
   /** Refuses a conversation Claude is working in; otherwise, the newest message said in it so far. */
   private idleSince(id: string): number {
     if (this.deps.runs.threadActivity(id) !== "idle") throw new Error(BUSY);
@@ -157,9 +166,12 @@ export class ThreadRewinds {
     if (this.idleSince(id) !== said) throw new Error(BUSY);
   }
 
+  /** A message the conversation still shows, said to its own Claude: not to an @-mentioned Orcling, nor to an agent it had before. */
   private message(thread: Thread, messageId: string): ShownMessage {
     const message = rewinds.userMessage(this.deps.db, thread.id, messageId);
     if (!message) throw new Error("This message is no longer in the conversation.");
+    const run = runRepo.get(this.deps.db, message.runId);
+    if (run?.agent !== thread.agent || (run.orclingId ?? null) !== (thread.orclingId ?? null)) throw new Error(NOT_OWN);
     return message;
   }
 
@@ -192,12 +204,8 @@ export class ThreadRewinds {
 
   private async files(thread: Thread, checkpoint: ThreadCheckpoint | null): Promise<Pick<RewindPreview, "files" | "filesBlocked">> {
     if (!checkpoint) return { files: [], filesBlocked: NO_CHECKPOINT };
-    try {
-      const { project, cwd } = await this.deps.restoreTarget(thread.id, checkpoint.id);
-      return { files: (await treeChanges(project.rootPath, await treeHash(cwd), checkpoint.treeSha)).files, filesBlocked: null };
-    } catch (error) {
-      return { files: [], filesBlocked: error instanceof Error ? error.message : String(error) };
-    }
+    const { files, blocked } = await this.deps.restoreChanges(thread.id, checkpoint.id);
+    return { files, filesBlocked: blocked };
   }
 
   private changed(id: string): void {

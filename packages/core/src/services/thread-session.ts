@@ -127,7 +127,7 @@ export class ThreadSessions {
     return (await this.carry(thread, { sessionId: from.sessionId, from: recorded })) ? { ...from, fork: true } : null;
   }
 
-  /** The conversation's newest Claude session, copied into its account's folder to resume there as a fork. */
+  /** A Claude session the conversation carries on from, made on another account, copied into its account's folder to resume there as a fork. */
   private async carry(thread: Thread, moved: MovedSession): Promise<{ sessionId: string; fork: true } | null> {
     const { claudeFolder } = this.deps;
     if (!claudeFolder) return null;

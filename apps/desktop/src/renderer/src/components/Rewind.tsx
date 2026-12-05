@@ -33,7 +33,7 @@ const NO_MARKERS: readonly Marker[] = [];
 
 /** What a conversation's transcript can do about rewinds: start one from a message, and switch the latest back. */
 interface RewindScope {
-  /** Only the conversation's own messages, never those of the conversation it was forked from. */
+  /** Only messages to the conversation's own agent: never those of the conversation it was forked from, of an @-mentioned Orcling, or of an agent it had before. */
   canRewind(runId: string | undefined): boolean;
   /** Why the message's Rewind is off now, or null when it can be used. */
   unavailable(messageId: string): string | null;
@@ -60,7 +60,10 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
   const idle = thread?.activity === "idle";
   // A turn closes the dialog for good, so it never opens again by itself when Claude is idle once more.
   if (target && !idle) setTarget(null);
-  const own = useMemo(() => new Set((runs.data ?? []).filter((run) => run.threadId === thread?.id).map((run) => run.id)), [runs.data, thread?.id]);
+  const own = useMemo(
+    () => new Set((runs.data ?? []).filter((run) => run.threadId === thread?.id && run.agent === thread?.agent && (run.orclingId ?? null) === (thread?.orclingId ?? null)).map((run) => run.id)),
+    [runs.data, thread?.id, thread?.agent, thread?.orclingId],
+  );
   const compacted = useMemo(() => new Set(blocked.data?.messageIds ?? []), [blocked.data]);
   const scope = useMemo((): RewindScope | null => {
     if (!enabled || !thread) return null;

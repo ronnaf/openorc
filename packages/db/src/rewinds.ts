@@ -1,3 +1,4 @@
+import { COMPACTING_CONTEXT } from "@openorc/protocol";
 import { randomUUID } from "node:crypto";
 import type { Db } from "./database.js";
 
@@ -203,13 +204,13 @@ export const rewinds = {
         `WITH compacted AS (
            SELECT r.external_session_id AS session, MAX(e.id) AS last FROM runs r JOIN events e ON e.run_id = r.id
            WHERE r.thread_id = ? AND r.external_session_id IS NOT NULL AND e.kind = 'activity.updated' AND json_valid(e.payload)
-             AND json_extract(e.payload, '$.label') = 'Compacting context' AND json_extract(e.payload, '$.status') = 'success'
+             AND json_extract(e.payload, '$.label') = ? AND json_extract(e.payload, '$.status') = 'success'
            GROUP BY r.external_session_id)
          SELECT json_extract(${BODY}, '$.messageId') AS id FROM runs r JOIN compacted c ON c.session = r.external_session_id
            JOIN events e ON e.run_id = r.id LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
          WHERE r.thread_id = ? AND e.kind = 'message.completed' AND e.id < c.last AND json_valid(${BODY}) AND json_extract(${BODY}, '$.role') = 'user'`,
       )
-      .all(threadId, threadId) as { id: string | null }[];
+      .all(threadId, COMPACTING_CONTEXT, threadId) as { id: string | null }[];
     return rows.flatMap((row) => (row.id ? [row.id] : []));
   },
 

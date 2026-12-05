@@ -472,7 +472,7 @@ const pushes: { [T in Broadcast["type"]]: (push: Extract<Broadcast, { type: T }>
   "device.panel": () => null,
   // Nor a cloud thread's terminal: its output is the Mac's windows' alone.
   "hosted.terminal": () => null,
-  // Only for the Mac's windows: phones hear the brain themselves.
+  // Not forwarded whole: RemoteAccess tells each phone only of the runs it follows, and phones hear the brain themselves.
   gap: () => null,
 };
 

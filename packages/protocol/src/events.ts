@@ -70,6 +70,8 @@ export type SubagentStatus = z.infer<typeof SubagentStatus>;
 
 export const ActivityStatus = z.enum(["running", "success", "error", "cancelled", "disconnected"]);
 export type ActivityStatus = z.infer<typeof ActivityStatus>;
+/** The label of a compaction's activity, which also tells a rewind where Claude compacted a conversation. */
+export const COMPACTING_CONTEXT = "Compacting context";
 
 /** What gets a failed activity going again: more usage, or signing the provider's CLI back in. */
 export const ActivityRecovery = z.object({ kind: z.enum(["usage", "sign_in"]), provider: HarnessId });

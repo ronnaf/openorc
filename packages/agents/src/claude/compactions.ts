@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@openorc/protocol";
+import { COMPACTING_CONTEXT, type AgentEvent } from "@openorc/protocol";
 import { isRecord, num, protocolError, str } from "./stream-values.js";
 
 /**
@@ -88,6 +88,6 @@ export class ClaudeCompactions {
   }
 
   private activity(now: number, status: "running" | "success" | "error", id = this.current!.id): Extract<AgentEvent, { type: "activity.updated" }> {
-    return { type: "activity.updated", runId: this.runId, ts: now, activityId: id, label: "Compacting context", status };
+    return { type: "activity.updated", runId: this.runId, ts: now, activityId: id, label: COMPACTING_CONTEXT, status };
   }
 }
