@@ -84,7 +84,7 @@ function observeTips(onTip: (tip: Tip) => void, onClose: () => void) {
     if (!anchor) return;
     hovered = anchor;
     changes.observe(anchor, { attributes: true, attributeFilter: ["data-tip", "data-tip-detail"] });
-    // `data-tip-instant` opens at once, for a control whose tip says why it is off before anyone presses it.
+    // `data-tip-instant` opens at once, without the usual delay, whether its control is on or off.
     const instant = focused || anchor.hasAttribute("data-tip-instant") || performance.now() - closedAt < GROUP_MS;
     wait = window.setTimeout(() => show(anchor), instant ? 0 : DELAY_MS);
   };
