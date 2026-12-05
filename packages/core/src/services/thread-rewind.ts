@@ -47,7 +47,6 @@ export class ThreadRewinds {
     const checkpoint = checkpointBefore(this.deps.db, thread.id, message, messageId);
     return {
       message: { text: message.text, attachments: message.attachments },
-      checkpointId: checkpoint?.id ?? null,
       ...(await this.files(thread, checkpoint)),
       commands: this.deps.runs.threadBackgroundCommands(id),
     };

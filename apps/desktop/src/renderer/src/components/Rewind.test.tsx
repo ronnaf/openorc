@@ -14,7 +14,6 @@ import { UserMessage } from "./UserMessage";
 
 const preview: RewindPreview = {
   message: { text: "Second", attachments: [] },
-  checkpointId: "before-second",
   files: [{ path: "src/notes.ts", added: 3, removed: 1 }],
   filesBlocked: null,
   commands: [{ id: "dev", description: "npm run dev" }],
@@ -157,7 +156,7 @@ it("quotes a message's attachments by name, so one with only attachments is not 
 });
 
 it("only confirms when there are no files to put back, and rewinds the conversation", () => {
-  for (const nothing of [{ files: [] }, { checkpointId: null, files: [], filesBlocked: "There's no checkpoint from just before this message." }]) {
+  for (const nothing of [{ files: [] }, { files: [], filesBlocked: "There's no checkpoint from just before this message." }]) {
     const onRewind = vi.fn();
     render(<RewindDialog preview={{ ...preview, ...nothing }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={onRewind} />);
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -171,7 +170,7 @@ it("only confirms when there are no files to put back, and rewinds the conversat
 
 it("says why the files stay as they are when they can't go back", () => {
   const reason = "There's no checkpoint from just before this message.";
-  render(<RewindDialog preview={{ ...preview, checkpointId: null, files: [], filesBlocked: reason }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  render(<RewindDialog preview={{ ...preview, files: [], filesBlocked: reason }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
   expect(screen.getByText(REWIND_CONFIRM)).toBeTruthy();
   expect(screen.getByText(`Your files stay as they are. ${reason}`)).toBeTruthy();
   cleanup();

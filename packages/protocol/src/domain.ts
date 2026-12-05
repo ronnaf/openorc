@@ -399,8 +399,6 @@ export interface TurnFileChanges {
 /** What going back to one of the user's messages would change, for its confirmation. */
 export interface RewindPreview {
   message: { text: string; attachments: string[] };
-  /** The checkpoint of the files just before the message; null when none was saved then. */
-  checkpointId: string | null;
   /** What putting the files back changes in each, in lines; null counts for a binary file. */
   files: TurnFileChanges["files"];
   /** Why the files can't go back, which leaves only the conversation; null when they can. */
