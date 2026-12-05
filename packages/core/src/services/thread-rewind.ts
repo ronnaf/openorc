@@ -7,6 +7,7 @@ import { WorkspaceInUseError } from "./workspace-writers.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
 const BUSY = "Wait for Claude to finish before rewinding.";
+const SWITCH_BUSY = "Wait for Claude to finish before switching back.";
 const NOT_OWN = "Only messages to this conversation's own Claude can be rewound.";
 const FOLDER_BUSY = "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.";
 
@@ -111,9 +112,9 @@ export class ThreadRewinds {
     const latest = rewinds.latest(this.deps.db, id);
     if (latest?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
     if (latest.branch === to) return null;
-    const said = this.idleSince(id);
-    await this.stopAgent(id, said);
-    this.assertUntouched(id, said);
+    const said = this.idleSince(id, SWITCH_BUSY);
+    await this.stopAgent(id, said, SWITCH_BUSY);
+    this.assertUntouched(id, said, SWITCH_BUSY);
     rewinds.switch(this.deps.db, rewindId, shownBranchSession(this.deps.db, thread));
     this.changed(id);
     return null;
@@ -155,15 +156,15 @@ export class ThreadRewinds {
   }
 
   /** Refuses a conversation Claude is working in; otherwise, the newest message said in it so far. */
-  private idleSince(id: string): number {
-    if (this.deps.runs.threadActivity(id) !== "idle") throw new Error(BUSY);
+  private idleSince(id: string, busy = BUSY): number {
+    if (this.deps.runs.threadActivity(id) !== "idle") throw new Error(busy);
     this.deps.flush();
     return rewinds.lastMessageEvent(this.deps.db, id);
   }
 
   /** Refuses once a message came in since `said`, as one from the phone or another agent can while a rewind waits: going on would cut it off or set it aside. */
-  private assertUntouched(id: string, said: number): void {
-    if (this.idleSince(id) !== said) throw new Error(BUSY);
+  private assertUntouched(id: string, said: number, busy = BUSY): void {
+    if (this.idleSince(id, busy) !== said) throw new Error(busy);
   }
 
   /** A message the conversation still shows, said to its own Claude: not to an @-mentioned Orcling, nor to an agent it had before. */
@@ -192,12 +193,12 @@ export class ThreadRewinds {
   }
 
   /** Commands the agent left running stop, and its idle process closes, so the next message starts a run of its own. */
-  private async stopAgent(id: string, said: number): Promise<void> {
+  private async stopAgent(id: string, said: number, busy = BUSY): Promise<void> {
     for (const command of this.deps.runs.threadBackgroundCommands(id)) {
-      this.assertUntouched(id, said);
+      this.assertUntouched(id, said, busy);
       await this.deps.runs.stopBackgroundCommand(id, command.id);
     }
-    this.assertUntouched(id, said);
+    this.assertUntouched(id, said, busy);
     const live = this.deps.runs.liveRunForThread(id);
     if (live) await this.deps.runs.closeAndWait(live.id);
   }

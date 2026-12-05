@@ -549,7 +549,7 @@ describe("rewinding a Claude conversation", () => {
       late = (await nextMessage(thread, "Arrived meanwhile", "late")).runId;
     });
 
-    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+    await expect(core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" })).rejects.toThrow("Wait for Claude to finish before switching back.");
 
     expect(said(late)).toEqual(["Arrived meanwhile"]);
     expect(rewinds.latest(core.db, thread.id)?.branch).toBe("rewound");
