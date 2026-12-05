@@ -19,7 +19,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRun } from "../client";
+import { useRunHolding } from "../client";
 import { cn } from "../ui/cn";
 import { Mono } from "../ui/Mono";
 import { WorkingMark } from "../ui/StateMark";
@@ -30,7 +30,7 @@ import { EditLines, Fetched, GitView, Links, More, Screen, TestsView, Whole } fr
 import { createSheetWindow, SheetWindowContext, windowScroll } from "./sheet-window";
 import { toolIcons, toolState, type ToolBlock } from "./tools";
 
-type Run = NonNullable<ReturnType<typeof useRun>>;
+type Run = NonNullable<ReturnType<typeof useRunHolding>>;
 
 const toolBlocks = (object: WorkObject) => object.blocks.filter((block): block is ToolBlock => block.kind === "tool");
 
@@ -182,7 +182,7 @@ function LineBody({ object }: { object: WorkObject }) {
 export function ToolSheet() {
   const { runId, id, calls, proof } = useLocalSearchParams<{ runId: string; id: string; calls?: string; proof?: string }>();
   const insets = useSafeAreaInsets();
-  const run = useRun(runId);
+  const run = useRunHolding(runId, id);
   const lines = useMemo(() => sheetLines(run, id, calls, Boolean(proof)), [run, id, calls, proof]);
   const index = run?.blockIndex.get(id);
   const found = index === undefined ? undefined : run?.blocks[index];

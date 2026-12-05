@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryObserver, type QueryClient } from "@tanstack/react-query";
 import type { AgentEvent } from "@openorc/protocol";
+import { runKey } from "./run-store.js";
 import { testClient } from "./test-fixtures/fake-connection.js";
 
 const started = (runId: string): AgentEvent => ({ type: "session.started", runId, ts: 1, agent: "codex", externalSessionId: runId, model: "m", eventId: `${runId}-start` });
@@ -28,6 +29,25 @@ describe("frame interest", () => {
     await client.runs.hydrate("run");
     expect(wire.slice(0, 2)).toEqual(["interest run", "call events.page"]);
     expect(client.runs.get("run")?.live).toBe(true);
+  });
+
+  it("asks for no frames for a fork's copy of its parent's run, and loads that copy again as the fork shows it", async () => {
+    const { client, call, wire, push } = testClient("interest");
+    const copy = runKey("run", "fork");
+    call.mockResolvedValue(page([started("run")]));
+    client.runs.retain([copy]);
+    await client.runs.hydrate(copy);
+    push({ type: "frame", frame: { runId: "run", seq: 1, events: [reply("run", "the parent goes on", "later")] } });
+    expect(client.runs.get("run")?.blocks.some((block) => block.kind === "message")).toBe(true);
+    expect(client.runs.get(copy)?.blocks.some((block) => block.kind === "message")).toBe(false);
+
+    push({ type: "session", resumed: true });
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    expect(call.mock.calls.map(([, params]) => params)).toEqual([
+      { runId: "run", threadId: "fork" },
+      { runId: "run", threadId: "fork", fromTurn: 0 },
+    ]);
+    expect(wire.filter((line) => line.startsWith("interest")).every((line) => !line.includes("fork"))).toBe(true);
   });
 
   it("leaves a window's connection alone, since a window hears every run", async () => {

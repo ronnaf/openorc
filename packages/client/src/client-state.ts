@@ -51,7 +51,8 @@ export function createClientState(connection: CoreConnection, options: ClientSta
     ...store,
     ...permissions,
     useSubmit: () => useSubmitWith(queries.useRpcMutation, options.randomId),
-    useConversationTranscript: (input: { runs: Run[]; threadId: string | null; target?: ConversationTarget | undefined; hosted?: boolean }) => useConversationTranscriptWith(queries, store, input),
+    useConversationTranscript: (input: { runs: Run[]; threadId: string | null; forkedAtRunId?: string | null | undefined; target?: ConversationTarget | undefined; hosted?: boolean }) =>
+      useConversationTranscriptWith(queries, store, input),
     useConversationSettings: (input: { thread: SavedThreadSettings | null; activeRun: Run | undefined }) => useConversationSettingsWith(queries, permissions, input),
     useSkillCommands: (scope: FileScope | null, agent: AgentKind | null | undefined, claudeAccountId?: string, options?: SkillListOptions) =>
       useSkillCommandsWith(queries, scope, agent, claudeAccountId, options),

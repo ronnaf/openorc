@@ -177,3 +177,15 @@ it("shows a run its fork carries as the fork fixed it, beside the parent showing
   await waitFor(() => expect(replies(parent.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1", "reply 2", "said later"]));
   expect(replies(fork.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1"]);
 });
+
+it("finds a call in the fork's copy of its parent's run, for a sheet opened from the fork", async () => {
+  const shared = ledger("shared", 2, 1_000);
+  call.mockImplementation(async (method, params) => (method === "threads.messages" ? [] : { events: shared.flat(), fromTurn: 0, live: false, params }));
+  const parentRun = { ...run("shared"), threadId: "parent" };
+  const fork = renderHook(() => client.useConversationTranscript({ runs: [parentRun], threadId: "fork", forkedAtRunId: "shared" }), { wrapper });
+  await waitFor(() => expect(replies(fork.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1"]));
+
+  const sheet = renderHook(() => client.useRunHolding("shared", "shared-reply-1"), { wrapper });
+
+  expect(sheet.result.current).toBe(fork.result.current.transcripts[0]);
+});
