@@ -19,7 +19,7 @@ const SWITCH_TIPS = {
 const SWITCH_BUSY = "Wait for Claude to finish before switching back.";
 const REWIND_BUSY = "Rewind is unavailable while Claude is working";
 const REWIND_COMPACTED = "Claude compacted the conversation after this message, so it can't go back to it.";
-/** What a rewind with no files to put back says instead of the Restore choice and the files warning. */
+/** What a rewind that leaves the files as they are says instead of the files warning. */
 export const REWIND_CONFIRM = "Claude forgets this message and everything after it. Pushes, pull requests and messages Claude sent aren't undone.";
 const RESTORE_OPTIONS: { value: RewindRestore; label: string }[] = [
   { value: "all", label: "Files and conversation" },
@@ -170,7 +170,7 @@ export function RewindDialog({
         </p>
       ))}
       <div className="grid gap-2 mb-4 text-sm text-ink-3">
-        <p>{confirmOnly ? REWIND_CONFIRM : REWIND_WARNING}</p>
+        <p>{restore === "conversation" ? REWIND_CONFIRM : REWIND_WARNING}</p>
         {preview?.filesBlocked ? <p>Your files stay as they are. {preview.filesBlocked}</p> : null}
       </div>
       {loadError || error ? (

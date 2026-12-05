@@ -141,6 +141,8 @@ it("quotes the message, lists the files with their counts and the commands it st
   expect(within(dialog).getByText(REWIND_WARNING)).toBeTruthy();
   fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "conversation" } });
   expect(within(dialog).queryByRole("list", { name: "Files" })).toBeNull();
+  expect(within(dialog).queryByText(REWIND_WARNING)).toBeNull();
+  expect(within(dialog).getByText(REWIND_CONFIRM)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
   expect(onRewind).toHaveBeenCalledWith("conversation");
 });
