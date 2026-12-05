@@ -42,6 +42,27 @@ class Session {
     return id;
   }
 
+  /** Claude calls a tool, and the tool's result comes back in a user line. */
+  tool(result: string): string {
+    const id = `toolu-${this.count + 1}`;
+    this.add({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "sleep 12" } }] } });
+    return this.add({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: result }] } });
+  }
+
+  /** Claude takes a message sent while it works in after a tool's result, as an attachment naming the uuid it was sent under. */
+  midTurn(text: string, sentAs: string): string {
+    return this.add({
+      type: "attachment",
+      attachment: { type: "queued_command", prompt: [{ type: "text", text }], source_uuid: sentAs, delivery_id: "delivery-1", commandMode: "prompt" },
+    });
+  }
+
+  /** Stopping Claude during a tool call answers the call and notes the interruption in the user's place. */
+  interrupt(): string {
+    this.tool("The user doesn't want to proceed with this tool use. The tool use was rejected.");
+    return this.add({ type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] } });
+  }
+
   /** Claude's summary quotes the user's messages word for word. */
   compact(quoted = ""): string {
     const previous = this.parent;
@@ -109,6 +130,59 @@ describe("claudeCutPoint", () => {
     const folder = session.write("s1");
 
     await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "legacy", text: "Remember BANANA" })).resolves.toEqual({ at: appleReply });
+  });
+
+  it("finds a message sent while Claude worked, and keeps the tool's result it came in after", async () => {
+    const session = new Session();
+    session.user("Remember APPLE", claudeMessageUuid("m1"));
+    session.reply("OK");
+    session.user("Remember BANANA, then run a command", claudeMessageUuid("m2"));
+    const result = session.tool("42");
+    session.midTurn("Also remember MIDNIGHT", claudeMessageUuid("m3"));
+    session.reply("42");
+    session.user("Remember CHERRY", claudeMessageUuid("m4"));
+    session.reply("OK");
+    const folder = session.write("s1");
+
+    await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m3", text: "Also remember MIDNIGHT" })).resolves.toEqual({ at: result });
+  });
+
+  it("keeps the first of two messages sent during one tool call when going back to the second", async () => {
+    const session = new Session();
+    session.user("Remember APPLE", claudeMessageUuid("m1"));
+    session.reply("OK");
+    session.user("Remember BANANA, then run a command", claudeMessageUuid("m2"));
+    session.tool("42");
+    const first = session.midTurn("Also remember MIDNIGHT", claudeMessageUuid("m3"));
+    session.midTurn("Also remember MOONLIGHT", claudeMessageUuid("m4"));
+    session.reply("42");
+    const folder = session.write("s1");
+
+    await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m4", text: "Also remember MOONLIGHT" })).resolves.toEqual({ at: first });
+  });
+
+  it("finds a message sent while Claude worked before OpenOrc named its messages by its text", async () => {
+    const session = new Session();
+    session.user("Remember BANANA, then run a command");
+    const result = session.tool("42");
+    session.midTurn("Note from OpenOrc\n\nAlso remember MIDNIGHT", "claude-own-uuid");
+    session.reply("42");
+    const folder = session.write("s1");
+
+    await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "legacy", text: "Also remember MIDNIGHT" })).resolves.toEqual({ at: result });
+  });
+
+  it("keeps a stopped tool call answered when going back to the message after it", async () => {
+    const session = new Session();
+    session.user("Remember APPLE", claudeMessageUuid("m1"));
+    session.reply("OK");
+    session.user("Remember BANANA, then run a command", claudeMessageUuid("m2"));
+    const note = session.interrupt();
+    session.user("Remember CHERRY", claudeMessageUuid("m3"));
+    session.reply("OK");
+    const folder = session.write("s1");
+
+    await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m3", text: "Remember CHERRY" })).resolves.toEqual({ at: note });
   });
 
   it("refuses a message whose text appears more than once", async () => {
