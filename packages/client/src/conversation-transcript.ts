@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hostedThreadOf, type Run } from "@openorc/protocol";
 import type { ClientQueries } from "./query.js";
-import type { createRunStore } from "./run-store.js";
+import { runKey, type createRunStore } from "./run-store.js";
 import { emptyRun, type Block, type RunTranscript } from "./transcript.js";
 
 type Runs = ReturnType<typeof createRunStore>;
@@ -14,18 +14,20 @@ export type ConversationTarget = { runId: string; turn: number };
 
 /**
  * A thread's runs read as one conversation: their loaded turns in run order, with the thread's own messages placed by
- * time. Paging and the live run follow the same loaded window, whose runs `shown` names, oldest first. A `target`
- * extends the window back to it.
+ * time. Paging and the live run follow the same loaded window, whose runs' store keys `shown` names, oldest first. A
+ * `target` extends the window back to it. A fork, which names the run it was made at, shows the runs it carries from
+ * its parent as it fixed them, apart from the parent's own view of them.
  */
 export function useConversationTranscriptWith(
   queries: ClientQueries,
   store: Runs,
-  { runs, threadId, target, hosted }: { runs: Run[]; threadId: string | null; target?: ConversationTarget | undefined; hosted?: boolean },
+  { runs, threadId, forkedAtRunId, target, hosted }: { runs: Run[]; threadId: string | null; forkedAtRunId?: string | null | undefined; target?: ConversationTarget | undefined; hosted?: boolean },
 ) {
   const activeRun = runs.at(-1);
   const remoteMessages = hosted ?? Boolean(activeRun && hostedThreadOf(activeRun.id));
   const conversationMessages = queries.useRpc("threads.messages", { id: threadId ?? "" }, { enabled: Boolean(threadId) && !remoteMessages });
-  const { shown, transcripts, hasOlder, loadOlder } = useRecentRuns(store, runs, target);
+  const keys = useMemo(() => runs.map((run) => runKey(run.id, forkedAtRunId && run.threadId !== threadId ? threadId : null)), [runs, threadId, forkedAtRunId]);
+  const { shown, transcripts, hasOlder, loadOlder } = useRecentRuns(store, runs, keys, target);
   const messages = useMemo(
     () =>
       (conversationMessages.data ?? []).map((m): Block => ({
@@ -73,9 +75,8 @@ function inTimeOrder(blocks: Block[]): boolean {
  * The runs a conversation shows, newest first: the newest run's latest turns to begin with, then older turns and
  * older runs as the reader scrolls toward them. Returning within a few minutes shows as much as was loaded before.
  */
-function useRecentRuns(store: Runs, runs: Run[], target: ConversationTarget | undefined) {
+function useRecentRuns(store: Runs, runs: Run[], ids: string[], target: ConversationTarget | undefined) {
   const runStore = store.runs;
-  const ids = useMemo(() => runs.map((run) => run.id), [runs]);
   const [shownFrom, setShownFrom] = useState<string | null>(null);
   const failed = store.useFailedLoads();
   const start = shownFrom !== null && ids.includes(shownFrom) ? ids.indexOf(shownFrom) : loadedFrom(runStore, ids);
@@ -90,10 +91,10 @@ function useRecentRuns(store: Runs, runs: Run[], target: ConversationTarget | un
   // A target's run loads from the turn before it, so what led there shows above it, and every later run loads whole,
   // so nothing is missing between it and the newest turn. Ahead of the usual first page, which then finds these
   // loads covering it.
-  const targetIndex = target ? ids.indexOf(target.runId) : -1;
+  const targetIndex = target ? runs.findIndex((run) => run.id === target.runId) : -1;
   useEffect(() => {
     if (!target || targetIndex < 0) return;
-    if (targetIndex < start) setShownFrom(target.runId);
+    if (targetIndex < start) setShownFrom(ids[targetIndex]!);
     ids.slice(targetIndex).forEach((id, i) => {
       runStore.hydrate(id, { fromTurn: i === 0 ? Math.max(0, target.turn - 1) : 0 }).catch(() => undefined);
     });

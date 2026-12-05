@@ -1,4 +1,4 @@
-import { cloudMoves, rewinds, subagents, tasks, threadQueue, type Db } from "@openorc/db";
+import { cloudMoves, conversation, rewinds, subagents, tasks, threadQueue, type Db } from "@openorc/db";
 import type { Thread, ThreadSummary } from "@openorc/protocol";
 import type { RunService } from "./runs.js";
 
@@ -33,11 +33,15 @@ export function summarizeThread({ db, runs }: SummaryDeps, t: Thread): ThreadSum
   };
 }
 
-/** Where the conversation was rewound, for its transcript's markers. Only the latest can be undone or redone. */
+/**
+ * Where the conversation was rewound, for its transcript's markers. Only the latest can be undone or redone. A fork
+ * rewound to before anything it said itself is marked below the turns it carries from its parent, not above them.
+ */
 function rewindMarkers(db: Db, threadId: string): Pick<ThreadSummary, "rewinds"> {
   const all = rewinds.list(db, threadId);
   if (!all.length) return {};
-  return { rewinds: all.map((rewind, index) => ({ id: rewind.id, afterRunId: rewinds.markerRun(db, rewind.id), branch: rewind.branch, undoable: index === all.length - 1 })) };
+  const top = () => conversation(db, threadId).findLast(({ run }) => run.threadId !== threadId)?.run.id ?? null;
+  return { rewinds: all.map((rewind, index) => ({ id: rewind.id, afterRunId: rewinds.markerRun(db, rewind.id) ?? top(), branch: rewind.branch, undoable: index === all.length - 1 })) };
 }
 
 /** A hosted child's run belongs to its parent provider session. */

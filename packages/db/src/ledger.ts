@@ -4,7 +4,7 @@ import type { Db } from "./database.js";
 import { FragmentTracker, factsOf } from "./fragments.js";
 import { redactValue } from "./redact.js";
 import { messages } from "./search.js";
-import { shownEvent } from "./rewinds.js";
+import { shownIn, type RunView } from "./fork-views.js";
 
 export interface LedgerOptions {
   /** How long to wait before flushing a partial batch. */
@@ -158,6 +158,8 @@ export interface ListEventsOptions {
   newest?: boolean;
   /** Events a rewind took out of the conversation too: the run's whole history, not only what the conversation shows. */
   includeRewound?: boolean;
+  /** A fork's view of its parent's run: the run as it was when the fork was made, rather than as its own thread shows it now. */
+  view?: RunView | null;
 }
 
 /** Read events back as AgentEvents, re-inflating artifact payloads. What a rewind took out of the conversation is left out unless asked for. */
@@ -165,14 +167,15 @@ export function listEvents(db: Db, runId: string, options: ListEventsOptions = {
   const afterSeq = options.afterSeq ?? 0;
   const limit = options.limit ?? 5000;
   const kinds = eventKindFilter(options);
+  const shown = options.includeRewound ? { sql: "1", params: [] } : shownIn(options.view ?? null);
   const rows = db
     .stmt(
       `SELECT e.id, e.run_id, e.seq, e.ts, e.kind, COALESCE(a.content, e.payload) AS payload
        FROM events e LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
-       WHERE e.run_id = ? AND e.seq > ? ${kinds} ${options.includeRewound ? "" : `AND ${shownEvent("e.id", "e.run_id")}`}
+       WHERE e.run_id = ? AND e.seq > ? ${kinds} AND ${shown.sql}
        ORDER BY e.seq ${options.newest ? "DESC" : ""} LIMIT ?`,
     )
-    .all(runId, afterSeq, ...(options.kinds ?? []), limit) as unknown as EventRow[];
+    .all(runId, afterSeq, ...(options.kinds ?? []), ...shown.params, limit) as unknown as EventRow[];
   if (options.newest) rows.reverse();
   const out: AgentEvent[] = [];
   for (const r of rows) {

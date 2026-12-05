@@ -11,6 +11,25 @@ const EVICT_AFTER_MS = 3 * 60_000;
 /** What to load: the newest `turns`, or everything from `fromTurn` on (the whole run when omitted). */
 export type LoadRequest = { turns: number } | { fromTurn?: number };
 
+const IN_FORK = "\u001f";
+
+/**
+ * The key the store keeps a run under, which every call on the store takes: its id, or, for a run a fork carries from
+ * its parent, the id and the fork's. A fork shows that run as it was when the fork was made, so it keeps a copy of its
+ * own that frames, which follow the parent, never reach.
+ */
+export function runKey(runId: string, fork?: string | null): string {
+  return fork ? `${runId}${IN_FORK}${fork}` : runId;
+}
+
+/** The run a key holds, and the fork it is held for, if any. */
+function keyed(key: string): { runId: string; fork?: string } {
+  const at = key.indexOf(IN_FORK);
+  return at < 0 ? { runId: key } : { runId: key.slice(0, at), fork: key.slice(at + IN_FORK.length) };
+}
+
+const followsFrames = (key: string) => !key.includes(IN_FORK);
+
 interface Published {
   /** A new map and a new run object whenever a run changes; unchanged runs keep their identity. */
   runs: ReadonlyMap<string, RunTranscript>;
@@ -64,11 +83,11 @@ function writable(s: Store): Map<string, RunTranscript> {
   return s.current;
 }
 
-/** The runs whose frames this client needs: shown ones, loading ones, and ones in memory that loaded or are live. */
+/** The runs whose frames this client needs: shown ones, loading ones, and ones in memory that loaded or are live. A fork's copy takes none. */
 function interestOf(s: Store): Set<string> {
-  const ids = new Set([...s.holds.keys(), ...s.hydrating.keys()]);
+  const ids = new Set([...s.holds.keys(), ...s.hydrating.keys()].filter(followsFrames));
   for (const id of s.discarded) if (!s.hydrating.has(id)) ids.delete(id);
-  for (const run of s.current.values()) if (run.hydrated || run.live) ids.add(run.runId);
+  for (const [key, run] of s.current) if (followsFrames(key) && (run.hydrated || run.live)) ids.add(key);
   return ids;
 }
 
@@ -110,11 +129,11 @@ function projectFrame(previous: RunTranscript, frame: Frame, report: Store["repo
   }
 }
 
-function replace(s: Store, run: RunTranscript): void {
-  writable(s).set(run.runId, run);
+function replace(s: Store, run: RunTranscript, key = run.runId): void {
+  writable(s).set(key, run);
   schedule(s);
   // A run no view holds, such as one streaming in a thread that is not open, leaves memory like one a view let go.
-  if (!s.holds.has(run.runId) && !s.evictions.has(run.runId)) scheduleEviction(s, run.runId);
+  if (!s.holds.has(key) && !s.evictions.has(key)) scheduleEviction(s, key);
 }
 
 function applyFrame(s: Store, frame: Frame): void {
@@ -159,15 +178,16 @@ function load(s: Store, runId: string, request: LoadRequest): Promise<void> {
   return loading;
 }
 
-async function loadPage(s: Store, runId: string, request: LoadRequest): Promise<void> {
+async function loadPage(s: Store, key: string, request: LoadRequest): Promise<void> {
+  const { runId, fork } = keyed(key);
   const read = Symbol();
-  s.reads.set(runId, read);
-  s.hydrating.set(runId, []);
+  s.reads.set(key, read);
+  s.hydrating.set(key, []);
   // Frames for the run are asked for before its page, so none fall between the two.
   syncInterest(s);
   try {
-    const page = await s.connection.call("events.page", { runId, ...request });
-    if (s.reads.get(runId) !== read) return;
+    const page = await s.connection.call("events.page", { runId, ...(fork ? { threadId: fork } : {}), ...request });
+    if (s.reads.get(key) !== read) return;
     let run = emptyRun(runId);
     run.hydrated = true;
     run.fromTurn = page.fromTurn;
@@ -180,18 +200,18 @@ async function loadPage(s: Store, runId: string, request: LoadRequest): Promise<
     // The listing already reflects every buffered event up to the last one it holds, including streaming fragments
     // the ledger has since dropped because their completion replaced them. Only what came after is new.
     run.eventCount = page.events.length;
-    run = replayBuffered(run, s.hydrating.get(runId) ?? [], page.events, s.reportFrameError);
-    keepUnchanged(run, s.current.get(runId));
-    s.discarded.delete(runId);
-    replace(s, run);
-    forgetFailures(s, [runId]);
+    run = replayBuffered(run, s.hydrating.get(key) ?? [], page.events, s.reportFrameError);
+    keepUnchanged(run, s.current.get(key));
+    s.discarded.delete(key);
+    replace(s, run, key);
+    forgetFailures(s, [key]);
   } catch (error) {
-    if (s.reads.get(runId) !== read) return;
-    s.published.setState(({ failed }) => ({ failed: new Set(failed).add(runId) }));
+    if (s.reads.get(key) !== read) return;
+    s.published.setState(({ failed }) => ({ failed: new Set(failed).add(key) }));
     throw error;
   } finally {
-    if (s.reads.get(runId) === read) {
-      s.hydrating.delete(runId);
+    if (s.reads.get(key) === read) {
+      s.hydrating.delete(key);
       syncInterest(s);
       flush(s);
     }
@@ -273,9 +293,11 @@ function drop(s: Store, runId: string): void {
   syncInterest(s);
 }
 
-/** A lost authority removes content immediately and fences pages and frames already on their way. */
+/** A lost authority removes content immediately, forks' copies too, and fences pages and frames already on their way. */
 function forget(s: Store, runIds: readonly string[]): void {
-  for (const id of runIds) {
+  const gone = new Set(runIds);
+  const keys = [...runIds, ...[...s.current.keys()].filter((key) => !followsFrames(key) && gone.has(keyed(key).runId))];
+  for (const id of keys) {
     s.discarded.add(id);
     s.reads.delete(id);
     s.loads.delete(id);
@@ -284,7 +306,7 @@ function forget(s: Store, runIds: readonly string[]): void {
     s.evictions.delete(id);
     drop(s, id);
   }
-  forgetFailures(s, runIds);
+  forgetFailures(s, keys);
   syncInterest(s);
   flush(s);
 }
@@ -361,6 +383,20 @@ function useRunOf(s: Store, runId: string | undefined): RunTranscript | undefine
   return s.published((state) => (runId ? state.runs.get(runId) : undefined));
 }
 
+/**
+ * The copy of a run that holds a block, kept loaded while shown: the run's own, or a fork's copy of it, as a sheet
+ * opened from a fork's transcript on a turn the fork carries from its parent needs.
+ */
+function useRunHoldingOf(s: Store, runId: string, blockId: string): RunTranscript | undefined {
+  useRetained(s, [runId]);
+  return s.published((state) => {
+    const own = state.runs.get(runId);
+    if (own?.blockIndex.has(blockId)) return own;
+    for (const [key, run] of state.runs) if (key !== runId && run.runId === runId && run.blockIndex.has(blockId)) return run;
+    return own;
+  });
+}
+
 /** Several runs, re-rendering only when one of them changes, and kept loaded while shown. */
 function useRunsOf(s: Store, runIds: readonly string[]): (RunTranscript | undefined)[] {
   useRetained(s, runIds);
@@ -411,6 +447,7 @@ export function createRunStore(connection: CoreConnection, scheduleFrame: (callb
       subscribe: (listener: (runs: ReadonlyMap<string, RunTranscript>) => void) => s.published.subscribe((state) => listener(state.runs)),
     },
     useRun: (runId: string | undefined) => useRunOf(s, runId),
+    useRunHolding: (runId: string, blockId: string) => useRunHoldingOf(s, runId, blockId),
     useRuns: (runIds: readonly string[]) => useRunsOf(s, runIds),
     useRunMap: (runIds: readonly string[]) => useRunMapOf(s, runIds),
     useFailedLoads: () => useFailedLoadsOf(s),

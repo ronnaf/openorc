@@ -144,3 +144,48 @@ it("loads a run again when the thread opens again after its first page failed", 
   await waitFor(() => expect(replies(result.current.merged?.blocks)).toEqual(["reply 2", "reply 3", "reply 4", "reply 5"]));
   expect(pageRequests()).toHaveLength(2);
 });
+
+it("shows a run its fork carries as the fork fixed it, beside the parent showing it as it is now, and only the parent follows it live", async () => {
+  // The parent's run as the parent shows it now, and as its fork, made after its first two turns, keeps it.
+  const shared = ledger("shared", 3, 1_000);
+  call.mockImplementation(async (method, params) => {
+    if (method === "threads.messages") return [];
+    const { runId, threadId } = params as { runId: string; threadId?: string };
+    if (method !== "events.page" || runId !== "shared") throw new Error(`unexpected ${method}`);
+    return { events: (threadId === "fork" ? shared.slice(0, 2) : shared).flat(), fromTurn: 0, live: threadId !== "fork" };
+  });
+  const parentRun = { ...run("shared"), threadId: "parent" };
+  const parent = renderHook(() => client.useConversationTranscript({ runs: [parentRun], threadId: "parent" }), { wrapper });
+  const fork = renderHook(() => client.useConversationTranscript({ runs: [parentRun], threadId: "fork", forkedAtRunId: "shared" }), { wrapper });
+
+  await waitFor(() => expect(replies(parent.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1", "reply 2"]));
+  await waitFor(() => expect(replies(fork.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1"]));
+  expect(pageRequests()).toEqual(
+    expect.arrayContaining([
+      { runId: "shared", turns: 4 },
+      { runId: "shared", threadId: "fork", turns: 4 },
+    ]),
+  );
+  expect(fork.result.current.liveTranscript).toBeUndefined();
+
+  const later = (index: number, draft: object) => ({ runId: "shared", ts: 5_000 + index, eventId: `shared-later-${index}`, ...draft }) as AgentEvent;
+  await act(async () => {
+    push({ type: "frame", frame: { runId: "shared", seq: 1, events: [later(0, { type: "message.completed", messageId: "later", role: "assistant", text: "said later" })] } });
+    client.runs.flush();
+  });
+
+  await waitFor(() => expect(replies(parent.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1", "reply 2", "said later"]));
+  expect(replies(fork.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1"]);
+});
+
+it("finds a call in the fork's copy of its parent's run, for a sheet opened from the fork", async () => {
+  const shared = ledger("shared", 2, 1_000);
+  call.mockImplementation(async (method, params) => (method === "threads.messages" ? [] : { events: shared.flat(), fromTurn: 0, live: false, params }));
+  const parentRun = { ...run("shared"), threadId: "parent" };
+  const fork = renderHook(() => client.useConversationTranscript({ runs: [parentRun], threadId: "fork", forkedAtRunId: "shared" }), { wrapper });
+  await waitFor(() => expect(replies(fork.result.current.merged?.blocks)).toEqual(["reply 0", "reply 1"]));
+
+  const sheet = renderHook(() => client.useRunHolding("shared", "shared-reply-1"), { wrapper });
+
+  expect(sheet.result.current).toBe(fork.result.current.transcripts[0]);
+});

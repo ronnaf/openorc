@@ -1,4 +1,4 @@
-import { audit, checkpoints, forkViews, messages, plans, retiredTeams, rewinds, runs as runRepo, settings, tasks, threads, type Db } from "@openorc/db";
+import { audit, checkpoints, conversation, forkViews, messages, plans, retiredTeams, runs as runRepo, settings, tasks, threads, type Db } from "@openorc/db";
 import { diffStat, git, pinObject, switchFiles, treeHash, workspaceTransfer } from "@openorc/git";
 import {
   THREAD_EXISTS,
@@ -73,7 +73,7 @@ export class ThreadService {
     private readonly writers: WorkspaceWriters = workspaceWriters,
     private readonly onDeleted?: (threadId: string) => void,
     claudeFolder?: ClaudeFolder,
-    rewind: Pick<ThreadRewindDependencies, "flush" | "reload"> = { flush: () => {}, reload: () => {} },
+    private readonly rewind: Pick<ThreadRewindDependencies, "flush" | "reload"> = { flush: () => {}, reload: () => {} },
   ) {
     this.messageQueue = new ThreadMessageQueue(
       db,
@@ -507,9 +507,10 @@ export class ThreadService {
   }
 
   /**
-   * A new thread with the same conversation, settings and workspace, kept as the parent shows it now. Its first message
-   * resumes, as a fork, the session the parent's shown branch carries on in. A rewound branch with no session of its own
-   * yet starts from the rewind's cut, or afresh with a brief of what still shows when there was nothing to cut.
+   * A new thread with the same conversation, settings and workspace, kept as the parent shows it now, up to what was said
+   * last. Its first message resumes, as a fork, the session the parent's shown branch carries on in, cut above anything the
+   * parent said there after the fork. A rewound branch with no session of its own yet starts from the rewind's cut, or
+   * afresh with a brief of what still shows when there was nothing to cut.
    */
   fork(id: string): Thread {
     this.runs.subagents.assertExecutable({ threadId: id });
@@ -517,8 +518,9 @@ export class ThreadService {
     const parent = this.thread(id);
     const unavailable = forkUnavailable(parent.agent);
     if (unavailable) throw new Error(unavailable);
-    const shown = this.conversationRuns(id);
-    const at = shown.at(-1);
+    // What the parent said a moment ago can still be waiting for the ledger's next write.
+    this.rewind.flush();
+    const at = this.conversationRuns(id).at(-1);
     const forked = threads.insert(this.db, {
       projectId: parent.projectId,
       title: `${parent.title} (fork)`,
@@ -533,7 +535,7 @@ export class ThreadService {
       forkedFromId: parent.id,
       forkedAtRunId: at?.id ?? null,
     });
-    forkViews.record(this.db, forked.id, { runIds: shown.map((run) => run.id), start: forkStart(this.db, parent) });
+    forkViews.record(this.db, forked.id, parent.id, forkStart(this.db, parent));
     // A fork shares its parent's worktree: same branch, same files, two conversations.
     const thread = threads.update(this.db, forked.id, {
       workingDirectory: parent.workingDirectory ?? null,
@@ -551,16 +553,8 @@ export class ThreadService {
   /** The runs a conversation is made of: those the parent showed when it was forked, then the thread's own. */
   conversationRuns(id: string): Run[] {
     if (retiredTeams.isHidden(this.db, id)) return [];
-    const thread = this.thread(id);
-    const rewound = rewinds.rewoundRuns(this.db, id);
-    const own = runRepo.listForThread(this.db, id).filter((run) => !rewound.has(run.id));
-    if (!thread.forkedFromId || !threads.get(this.db, thread.forkedFromId) || retiredTeams.isHidden(this.db, thread.forkedFromId)) return own;
-    const view = forkViews.get(this.db, id);
-    if (view) return [...view.runIds.flatMap((runId) => runRepo.get(this.db, runId) ?? []), ...own];
-    // A fork made before forks kept their view: the parent's conversation up to the fork point.
-    const parent = this.conversationRuns(thread.forkedFromId);
-    const cut = thread.forkedAtRunId ? parent.findIndex((r) => r.id === thread.forkedAtRunId) : -1;
-    return [...(cut >= 0 ? parent.slice(0, cut + 1) : parent), ...own];
+    this.thread(id);
+    return conversation(this.db, id).map(({ run }) => run);
   }
 
   search(query: string, options: { projectId?: string; limit?: number } = {}): ThreadSearchHit[] {

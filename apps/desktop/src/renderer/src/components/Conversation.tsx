@@ -246,14 +246,9 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   const activeRun: Run | undefined = runs[runs.length - 1];
   const links = linkFolder(scope, project);
   const target = useMessageTarget(scope);
-  const { merged, transcripts, liveTranscript, hasOlder, loadOlder } = useConversationTranscript({ runs, threadId: thread?.id ?? null, target, hosted: thread?.owner?.brain === "hosted" });
-  const footers = useTurnFooters({
-    threadId: thread?.id ?? null,
-    transcripts,
-    blocks: merged?.blocks,
-    basePath: toolPathBase(scope, links ?? project.rootPath),
-    hosted: thread?.owner?.brain === "hosted",
-  });
+  const hosted = thread?.owner?.brain === "hosted";
+  const { merged, transcripts, liveTranscript, hasOlder, loadOlder } = useConversationTranscript({ runs, threadId: thread?.id ?? null, forkedAtRunId: thread?.forkedAtRunId, target, hosted });
+  const footers = useTurnFooters({ threadId: thread?.id ?? null, transcripts, blocks: merged?.blocks, basePath: toolPathBase(scope, links ?? project.rootPath), hosted });
 
   const settings = useConversationSettings({ thread, activeRun });
   const { choice, mode, permission, permissionReady, permissionError } = settings;

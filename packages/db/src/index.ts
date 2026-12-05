@@ -31,4 +31,5 @@ export { remoteDevices, type RemoteDeviceRecord } from "./remote-devices.js";
 export { remotePushTargets, type PushRecipient } from "./remote-push-targets.js";
 
 export { retiredTeams } from "./retired-teams.js";
-export { forkViews, rewinds, type ForkStart, type ThreadRewind } from "./rewinds.js";
+export { rewinds, type ThreadRewind } from "./rewinds.js";
+export { conversation, forkViews, runView, type ForkStart } from "./fork-views.js";

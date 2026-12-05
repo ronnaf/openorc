@@ -87,7 +87,7 @@ function LoadFailed({ retry }: { retry: () => void }) {
  * composer hear only when the conversation starts or stops being busy.
  */
 function TranscriptPane({ threadId, thread, runs, loading, failed, retry, onActivity, composerInset, listRef, followKey }: PaneProps) {
-  const { merged, liveTranscript, hasOlder, loadOlder, shown } = client.useConversationTranscript({ runs, threadId });
+  const { merged, liveTranscript, hasOlder, loadOlder, shown } = client.useConversationTranscript({ runs, threadId, forkedAtRunId: thread?.forkedAtRunId });
   const waiting = useWaitingApprovals(threadId, shown);
   const notes = useThreadNotes(thread);
   const seeNotes = useNoteReading(threadId);

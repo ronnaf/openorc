@@ -1,7 +1,7 @@
 import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut } from "@openorc/agents";
 import { listEvents, rewinds, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
-import { COMPACTING_CONTEXT, defaultOrclingLook, type Project, type RunSpec, type Thread } from "@openorc/protocol";
+import { COMPACTING_CONTEXT, defaultOrclingLook, type Project, type RpcResults, type RunSpec, type Thread } from "@openorc/protocol";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -124,6 +124,20 @@ const said = (runId: string) => {
   core.ledger.flush();
   return listEvents(core.db, runId, { kinds: ["message.completed"] }).flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
 };
+
+/** What a run's page says, as a window or phone asks for it: as `threadId` shows it, or, from an older phone, as its own thread does. */
+async function page(runId: string, threadId?: string) {
+  const reply = await core.handle({ type: "rpc", id: 1, method: "events.page", params: { runId, ...(threadId ? { threadId } : {}) } });
+  if (reply.type === "rpc.error") throw new Error(reply.message);
+  return (reply.result as RpcResults["events.page"]).events.flatMap((event) => (event.type === "message.completed" ? [event.text] : []));
+}
+
+/** What a conversation's transcript shows: the pages of each of its runs, asked for as this conversation. */
+async function transcript(threadId: string) {
+  core.ledger.flush();
+  const pages = await Promise.all(core.threads.conversationRuns(threadId).map((run) => page(run.id, threadId)));
+  return pages.flat();
+}
 
 describe("rewinding a Claude conversation", () => {
   it("puts the files back, cuts the conversation, and returns the message and the queue as one draft", async () => {
@@ -321,6 +335,11 @@ describe("rewinding a Claude conversation", () => {
 
     await nextMessage(thread, "On the rewound branch", "m3");
     await turn(thread, "three\n", "fork-session");
+    const replied = core.threads.fork(thread.id);
+    const branch = await nextMessage(replied, "From the reply", "f3");
+    expect(branch).toMatchObject({ resumeSessionId: "fork-session", forkSession: true });
+    expect(branch.resumeSessionAt).toBeUndefined();
+
     await core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" });
     const undone = core.threads.fork(thread.id);
     const spec = await nextMessage(undone, "From the original", "f2");
@@ -339,6 +358,7 @@ describe("rewinding a Claude conversation", () => {
     await turn(thread, "elsewhere\n", "rewound-session");
 
     expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id, third.runId]);
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n", "Third", "Wrote three\n"]);
     const spec = await nextMessage(fork, "From the fork", "f1");
     expect(spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
     expect(spec.resumeSessionAt).toBeUndefined();
@@ -356,7 +376,79 @@ describe("rewinding a Claude conversation", () => {
     await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
 
     expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([run.id]);
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
     expect(await nextMessage(fork, "From the fork", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+  });
+
+  it("keeps a fork's transcript after its parent rewinds inside the run the fork was made at, and an older phone sees the parent's", async () => {
+    const { thread, run } = await conversation();
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
+    expect(await transcript(thread.id)).toEqual(["First", "Wrote one\n"]);
+    // An older phone asks for the run alone, and gets it as its own thread shows it, as it did before forks kept their view.
+    expect(await page(run.id)).toEqual(["First", "Wrote one\n"]);
+    const spec = await nextMessage(fork, "From the fork", "f1");
+    expect(spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("keeps a fork made on a rewound branch without what the parent's undo brings back", async () => {
+    const { thread } = await conversation();
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const fork = core.threads.fork(thread.id);
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" });
+
+    expect(await transcript(thread.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n"]);
+  });
+
+  it("keeps a fork without what its parent says later in the run the fork was made at, and cuts its Claude there too", async () => {
+    const { thread, run } = await conversation();
+    const fork = core.threads.fork(thread.id);
+
+    await core.runs.send(run.id, "Third", { messageId: "m3" });
+    await turn(thread, "three\n");
+
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
+    cutPoint.mockClear();
+    expect(await nextMessage(fork, "From the fork", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+    expect(cutPoint).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "original-session", messageId: "m3", text: "Third" }));
+  });
+
+  it("keeps a fork made before forks kept their view on its parent's turns as they were, whatever the parent does next", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Older", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    const first = await nextMessage(thread, "ALPHA", "m1");
+    await turn(thread, "alpha\n");
+    const second = await nextMessage(thread, "BRAVO", "m2");
+    await turn(thread, "bravo\n");
+    const fork = core.threads.fork(thread.id);
+    // As a fork made before this change: no view of its own, made a moment before the parent went on.
+    core.db.stmt("DELETE FROM thread_fork_views WHERE thread_id = ?").run(fork.id);
+    core.db.stmt("UPDATE threads SET created_at = created_at - 1 WHERE id = ?").run(fork.id);
+
+    await core.runs.send(second.runId, "CHARLIE", { messageId: "m3" });
+    await turn(thread, "charlie\n");
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    await nextMessage(thread, "DELTA", "m4");
+    await turn(thread, "delta\n", "delta-session");
+
+    expect(core.threads.conversationRuns(fork.id).map((r) => r.id)).toEqual([first.runId, second.runId]);
+    expect(await transcript(fork.id)).toEqual(["ALPHA", "Wrote alpha\n", "BRAVO", "Wrote bravo\n"]);
+  });
+
+  it("marks a fork rewound to its own first message below the turns it carries from its parent", async () => {
+    const { thread, run } = await conversation();
+    const fork = core.threads.fork(thread.id);
+    await nextMessage(fork, "From the fork", "f1");
+    await turn(fork, "forked\n", "forked-session");
+
+    await core.threads.rewinds.rewind({ id: fork.id, messageId: "f1", restore: "conversation" });
+
+    expect(core.threads.get(fork.id)?.rewinds).toEqual([{ id: expect.any(String), afterRunId: run.id, branch: "rewound", undoable: true }]);
   });
 
   it("carries the session a rewind goes back to into the account the conversation, or its fork, moved to", async () => {

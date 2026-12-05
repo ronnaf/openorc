@@ -268,7 +268,13 @@ export const rpcParams = {
   "runs.listForThread": z.object({ threadId: z.string() }),
   "events.listForRun": z.object({ runId: z.string(), afterSeq: z.number().int().optional(), limit: z.number().int().positive().max(5000).optional() }),
   /** A run's events from a turn onward, or its newest `turns`, for replaying what the reader sees. */
-  "events.page": z.object({ runId: z.string(), fromTurn: z.number().int().nonnegative().optional(), turns: z.number().int().positive().optional() }),
+  "events.page": z.object({
+    runId: z.string(),
+    /** The conversation the run is read in: a fork shows its parent's run as it was when the fork was made. Without it, the run shows as its own thread shows it. */
+    threadId: z.string().optional(),
+    fromTurn: z.number().int().nonnegative().optional(),
+    turns: z.number().int().positive().optional(),
+  }),
   "events.toolOutput": z.object({ runId: z.string(), toolCallId: z.string() }),
   "mcpApps.open": z.object({ runId: z.string(), toolCallId: z.string() }),
   // A view is its run's, so a cloud run's views are answered where the run is.
