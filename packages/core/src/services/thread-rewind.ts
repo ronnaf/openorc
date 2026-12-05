@@ -1,10 +1,8 @@
 import { MESSAGE_NOT_IN_SESSION } from "@openorc/agents";
 import { checkpoints, listEvents, rewinds, runs as runRepo, threadQueue, type Db } from "@openorc/db";
-import { treeHash } from "@openorc/git";
-import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type Project, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
+import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindUnavailable, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
 import type { RunService } from "./runs.js";
 import { shownBranchSession, type ClaudeFolder } from "./thread-session.js";
-import { treeChanges } from "./tree-changes.js";
 import { WorkspaceInUseError } from "./workspace-writers.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
@@ -25,8 +23,8 @@ export interface ThreadRewindDependencies {
   thread(id: string): Thread;
   /** Refuses a conversation no one may change, as a subagent's is. */
   rejectRetiredThread(id: string): void;
-  /** Where a checkpoint's files go back to; throws why they can't. */
-  restoreTarget(id: string, checkpointId: string): Promise<{ project: Pick<Project, "rootPath">; cwd: string }>;
+  /** The files restoring a checkpoint changes, with their line counts, or why they can't go back. */
+  restoreChanges(id: string, checkpointId: string): Promise<{ files: RewindPreview["files"]; blocked: string | null }>;
   restore(id: string, checkpointId: string): Promise<void>;
   invalidate(keys: string[]): void;
   /** These runs show something else now: windows and phones that hold them load them again. */
@@ -207,12 +205,8 @@ export class ThreadRewinds {
 
   private async files(thread: Thread, checkpoint: ThreadCheckpoint | null): Promise<Pick<RewindPreview, "files" | "filesBlocked">> {
     if (!checkpoint) return { files: [], filesBlocked: NO_CHECKPOINT };
-    try {
-      const { project, cwd } = await this.deps.restoreTarget(thread.id, checkpoint.id);
-      return { files: (await treeChanges(project.rootPath, await treeHash(cwd), checkpoint.treeSha)).files, filesBlocked: null };
-    } catch (error) {
-      return { files: [], filesBlocked: error instanceof Error ? error.message : String(error) };
-    }
+    const { files, blocked } = await this.deps.restoreChanges(thread.id, checkpoint.id);
+    return { files, filesBlocked: blocked };
   }
 
   private changed(id: string): void {
