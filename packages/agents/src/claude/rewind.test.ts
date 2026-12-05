@@ -131,6 +131,19 @@ describe("claudeCutPoint", () => {
     await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "elsewhere", text: "Remember DATE" })).rejects.toThrow("OpenOrc can't find this message in Claude's session.");
   });
 
+  it("refuses a named message the session has left, though the same words were said again on its current branch", async () => {
+    const session = new Session();
+    session.user("Remember APPLE", claudeMessageUuid("m1"));
+    session.reply("OK");
+    session.lines.push(
+      { type: "user", uuid: "again", parentUuid: null, message: { role: "user", content: [{ type: "text", text: "Remember APPLE" }] } },
+      { type: "assistant", uuid: "again-reply", parentUuid: "again", message: { role: "assistant", content: [{ type: "text", text: "OK" }] } },
+    );
+    const folder = session.write("s1");
+
+    await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m1", text: "Remember APPLE" })).rejects.toThrow("OpenOrc can't find this message in Claude's session.");
+  });
+
   it("refuses a message from before a compaction, which Claude can no longer go back to", async () => {
     const session = new Session();
     session.user("Remember APPLE", claudeMessageUuid("m1"));
