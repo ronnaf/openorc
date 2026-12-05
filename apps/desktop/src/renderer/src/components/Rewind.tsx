@@ -1,7 +1,9 @@
 import type { Block } from "@openorc/client";
-import { placeOf, rewindUnavailable, type RewindPreview, type RpcParams, type ThreadSummary } from "@openorc/protocol";
+import { placeOf, rewindUnavailable, type BackgroundCommand, type RewindPreview, type RpcParams, type ThreadSummary } from "@openorc/protocol";
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRpc, useRpcMutation } from "../lib/client";
+import { attachmentName } from "../lib/composer-attachments";
+import { cn } from "../lib/cn";
 import { Counts } from "./ChangeCard";
 import type { ComposerHandle } from "./Composer";
 import { RotateCcw } from "./icons";
@@ -17,9 +19,10 @@ const SWITCH_TIPS = {
   original: "Brings back the conversation from after this rewind. Your files stay as they are. To get them back, restore them from Checkpoints.",
 };
 const SWITCH_BUSY = "Wait for Claude to finish before switching back.";
+const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 const REWIND_BUSY = "Rewind is unavailable while Claude is working";
 const REWIND_COMPACTED = "Claude compacted the conversation after this message, so it can't go back to it.";
-/** What a rewind with no files to put back says instead of the Restore choice and the files warning. */
+/** What a rewind that leaves the files as they are says instead of the files warning. */
 export const REWIND_CONFIRM = "Claude forgets this message and everything after it. Pushes, pull requests and messages Claude sent aren't undone.";
 const RESTORE_OPTIONS: { value: RewindRestore; label: string }[] = [
   { value: "all", label: "Files and conversation" },
@@ -37,7 +40,9 @@ interface RewindScope {
   rewind(messageId: string): void;
   markers: readonly Marker[];
   idle: boolean;
-  switchBranch(rewindId: string, to: Marker["branch"]): void;
+  threadId: string;
+  /** Commands Claude left running, which an undo or redo stops as a rewind does. */
+  commands: readonly BackgroundCommand[];
 }
 
 const ConversationRewind = createContext<RewindScope | null>(null);
@@ -51,9 +56,10 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
   const enabled = Boolean(thread && !rewindUnavailable(thread.agent) && !placeOf(thread).elsewhere);
   const runs = useRpc("runs.listForThread", { threadId: thread?.id ?? "" }, { enabled });
   const blocked = useRpc("threads.rewindBlocked", { id: thread?.id ?? "" }, { enabled });
-  const { mutate: switchBranch } = useRpcMutation("threads.rewindSwitch");
   const [target, setTarget] = useState<string | null>(null);
   const idle = thread?.activity === "idle";
+  // A turn closes the dialog for good, so it never opens again by itself when Claude is idle once more.
+  if (target && !idle) setTarget(null);
   const own = useMemo(() => new Set((runs.data ?? []).filter((run) => run.threadId === thread?.id).map((run) => run.id)), [runs.data, thread?.id]);
   const compacted = useMemo(() => new Set(blocked.data?.messageIds ?? []), [blocked.data]);
   const scope = useMemo((): RewindScope | null => {
@@ -67,14 +73,15 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
       rewind: setTarget,
       markers: thread.rewinds ?? NO_MARKERS,
       idle,
-      switchBranch: (rewindId, to) => switchBranch({ id: thread.id, rewindId, to }),
+      threadId: thread.id,
+      commands: thread.backgroundCommands ?? [],
     };
-  }, [enabled, thread, own, idle, compacted, switchBranch]);
+  }, [enabled, thread, own, idle, compacted]);
   const close = () => setTarget(null);
   return (
     <ConversationRewind.Provider value={scope}>
       {children}
-      {thread && scope && target && idle ? (
+      {thread && scope && target ? (
         <RewindDialogLoader
           threadId={thread.id}
           messageId={target}
@@ -102,7 +109,7 @@ function RewindDialogLoader({
 }) {
   const preview = useRpc("threads.rewindPreview", { id: threadId, messageId }, { staleTime: 0 });
   const rewind = useRpcMutation("threads.rewind");
-  // A second click before the first answers would replace the first's callbacks and lose its draft.
+  // One rewind per dialog, though the button is clicked twice before the first answers.
   const sending = useRef(false);
   return (
     <RewindDialog
@@ -114,7 +121,13 @@ function RewindDialogLoader({
       onRewind={(restore) => {
         if (sending.current) return;
         sending.current = true;
-        rewind.mutate({ id: threadId, messageId, restore }, { onSuccess: (result) => onDone(result.draft), onSettled: () => (sending.current = false) });
+        // The promise answers though the dialog has gone by then, as `mutate`'s callbacks would not, so the draft still
+        // lands. A failure shows through `rewind.error`.
+        rewind
+          .mutateAsync({ id: threadId, messageId, restore })
+          .then((result) => onDone(result.draft))
+          .catch(() => undefined)
+          .finally(() => (sending.current = false));
       }}
     />
   );
@@ -142,7 +155,7 @@ export function RewindDialog({
   const restore = confirmOnly ? "conversation" : (chosen ?? "all");
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onCancel()} title="Rewind to this message?" width={520}>
-      {preview ? <blockquote className="message-quote mb-3 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-ink-2">{preview.message.text}</blockquote> : null}
+      {preview ? <RewindQuote message={preview.message} /> : null}
       {confirmOnly ? null : (
         <label className="grid gap-1 mb-3">
           <span className="text-sm text-ink-3">Restore</span>
@@ -161,7 +174,7 @@ export function RewindDialog({
           This stops <code>{command.description}</code>, which Claude started.
         </p>
       ))}
-      <p className="text-sm text-ink-3 mb-4">{confirmOnly ? REWIND_CONFIRM : REWIND_WARNING}</p>
+      <RewindWarning restore={restore} filesBlocked={preview?.filesBlocked ?? null} />
       {loadError || error ? (
         <p role="alert" className="text-sm text-bad mb-3 break-words">
           {error ?? loadError}
@@ -176,6 +189,26 @@ export function RewindDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/** The message a rewind goes back to, with its attachments by name, as one with only attachments has no text. */
+function RewindQuote({ message }: { message: RewindPreview["message"] }) {
+  return (
+    <blockquote className="message-quote mb-3 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-ink-2">
+      {message.text}
+      {message.attachments.length ? <span className={cn("block text-ink-3", message.text && "mt-1")}>Attached: {message.attachments.map(attachmentName).join(", ")}</span> : null}
+    </blockquote>
+  );
+}
+
+/** What the rewind can't take back, and why the files stay as they are when they can't go back. */
+function RewindWarning({ restore, filesBlocked }: { restore: RewindRestore; filesBlocked: string | null }) {
+  return (
+    <div className="grid gap-2 mb-4 text-sm text-ink-3">
+      <p>{restore === "conversation" ? REWIND_CONFIRM : REWIND_WARNING}</p>
+      {filesBlocked ? <p>Your files stay as they are. {filesBlocked}</p> : null}
+    </div>
   );
 }
 
@@ -223,7 +256,9 @@ export function RewindAtTop() {
 /** Where the conversation was rewound. Only the latest rewind can switch back, and only while Claude is idle. */
 export function RewindMarker({ marker }: { marker: Marker }) {
   const scope = useContext(ConversationRewind);
+  const switchBranch = useRpcMutation("threads.rewindSwitch");
   const idle = scope?.idle ?? false;
+  const stops = scope?.commands.length ? ` This stops ${LIST.format(scope.commands.map((command) => command.description))}, which Claude started.` : "";
   return (
     <div role="note" className="flex items-center gap-3 my-4 text-sm text-ink-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
       <span>
@@ -231,10 +266,22 @@ export function RewindMarker({ marker }: { marker: Marker }) {
         {marker.undoable && scope ? (
           <>
             {" · "}
-            <span data-tip={idle ? SWITCH_TIPS[marker.branch] : SWITCH_BUSY}>
-              <TextButton underline disabled={!idle} onClick={() => scope.switchBranch(marker.id, marker.branch === "rewound" ? "original" : "rewound")}>
+            <span data-tip={idle ? SWITCH_TIPS[marker.branch] + stops : SWITCH_BUSY}>
+              <TextButton
+                underline
+                disabled={!idle || switchBranch.isPending}
+                onClick={() => switchBranch.mutate({ id: scope.threadId, rewindId: marker.id, to: marker.branch === "rewound" ? "original" : "rewound" })}
+              >
                 {marker.branch === "rewound" ? "Undo rewind" : "Redo rewind"}
               </TextButton>
+            </span>
+          </>
+        ) : null}
+        {switchBranch.error ? (
+          <>
+            {" · "}
+            <span role="alert" className="text-bad">
+              {switchBranch.error.message}
             </span>
           </>
         ) : null}

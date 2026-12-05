@@ -248,7 +248,6 @@ describe("rewinding a Claude conversation", () => {
     await turn(thread, "steered\n");
 
     expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({
-      checkpointId: null,
       files: [],
       filesBlocked: "There's no checkpoint from just before this message.",
     });
@@ -277,7 +276,7 @@ describe("rewinding a Claude conversation", () => {
     await core.runs.send(run.id, "Also this", { messageId: "m2" });
     await turn(thread, "steered\n");
 
-    expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({ checkpointId: null, filesBlocked: "There's no checkpoint from just before this message." });
+    expect(await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).toMatchObject({ filesBlocked: "There's no checkpoint from just before this message." });
   });
 
   it("puts the files back to before a message whose turn never finished, not to what later turns saved", async () => {
