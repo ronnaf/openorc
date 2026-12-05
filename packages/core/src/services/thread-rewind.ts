@@ -59,6 +59,8 @@ export class ThreadRewinds {
   /** The messages Claude can no longer go back to, so their Rewind is off before anyone clicks it. */
   blocked({ id }: RpcParams<"threads.rewindBlocked">): RpcResults["threads.rewindBlocked"] {
     const thread = this.rewindable(id);
+    // A compaction that just finished may still be waiting to be written.
+    this.deps.flush();
     const first = startsAfresh(this.deps.db, thread);
     return { messageIds: rewinds.compactedMessages(this.deps.db, id).filter((messageId) => messageId !== first) };
   }

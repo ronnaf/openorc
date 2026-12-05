@@ -295,16 +295,19 @@ describe("rewinding a Claude conversation", () => {
   });
 
   it("turns Rewind off for messages Claude compacted past, but still starts afresh from the first message", async () => {
-    const { thread } = await conversation();
+    const { thread, run } = await conversation();
     const { spec, handle } = live();
     handle.emit("event", { type: "activity.updated", runId: spec.runId, ts: Date.now(), activityId: "compaction-1", label: COMPACTING_CONTEXT, status: "success" });
-    core.ledger.flush();
 
+    // Read at once, as the window does when the compaction's turn ends, before the ledger has written it.
+    expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m2"] });
+    await core.runs.send(run.id, "Third", { messageId: "m3" });
+    await turn(thread, "three\n");
     expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m2"] });
     cutPoint.mockClear();
     expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m1", restore: "conversation" })).toEqual({ draft: { text: "First", attachments: [] } });
     expect(cutPoint).not.toHaveBeenCalled();
-    expect((await nextMessage(thread, "Begin again", "m3")).resumeSessionId).toBeUndefined();
+    expect((await nextMessage(thread, "Begin again", "m4")).resumeSessionId).toBeUndefined();
   });
 
   it("forks a rewound conversation from the branch it shows, before and after an undo", async () => {

@@ -4,6 +4,7 @@
  * of the shown branch. The session columns say where Claude carries each branch on. A fork keeps what its parent showed
  * when it was made (`thread_fork_views`), so the parent's later rewinds don't change it. Search leaves out what a rewind
  * took out by finding the event each hit was indexed from, by its run and moment: `events_messages` finds it at once.
+ * Rewind is off for messages Claude compacted past; `events_activity` finds the compactions without reading every event.
  */
 export const threadRewindMigration = `
 CREATE TABLE thread_rewinds (
@@ -28,6 +29,7 @@ CREATE TABLE thread_rewind_ranges (
 );
 CREATE INDEX thread_rewind_ranges_rewind ON thread_rewind_ranges(rewind_id);
 CREATE INDEX events_messages ON events(run_id, ts, seq) WHERE kind = 'message.completed';
+CREATE INDEX events_activity ON events(run_id) WHERE kind = 'activity.updated';
 CREATE TABLE thread_fork_views (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
   run_ids TEXT NOT NULL CHECK (json_valid(run_ids)),
