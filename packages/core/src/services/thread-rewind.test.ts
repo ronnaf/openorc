@@ -489,11 +489,9 @@ describe("rewinding a Claude conversation", () => {
     const guest = await core.orclings.create({ name: "Mango", look: defaultOrclingLook, settings: { agent: "claude", model: "fixture", effort: null, fastMode: false }, permission: "allow" });
     const ask = await core.orclings.ask(guest.id, thread.id, "Remember MANGO", undefined);
     await turn(thread, "mango\n", "orcling-session");
-    const asked = listEvents(core.db, ask.id, { kinds: ["message.completed"] }).find((event) => event.type === "message.completed" && event.role === "user");
+    const [asked] = listEvents(core.db, ask.id, { kinds: ["message.completed"] }).flatMap((event) => (event.type === "message.completed" && event.role === "user" ? [event.messageId] : []));
 
-    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: asked!.messageId, restore: "conversation" })).rejects.toThrow(
-      "Only messages to this conversation's own Claude can be rewound.",
-    );
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: asked!, restore: "conversation" })).rejects.toThrow("Only messages to this conversation's own Claude can be rewound.");
     expect(rewinds.list(core.db, thread.id)).toEqual([]);
   });
 
