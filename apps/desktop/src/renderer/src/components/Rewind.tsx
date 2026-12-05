@@ -54,6 +54,8 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
   const { mutate: switchBranch } = useRpcMutation("threads.rewindSwitch");
   const [target, setTarget] = useState<string | null>(null);
   const idle = thread?.activity === "idle";
+  // A turn closes the dialog for good, so it never opens again by itself when Claude is idle once more.
+  if (target && !idle) setTarget(null);
   const own = useMemo(() => new Set((runs.data ?? []).filter((run) => run.threadId === thread?.id).map((run) => run.id)), [runs.data, thread?.id]);
   const compacted = useMemo(() => new Set(blocked.data?.messageIds ?? []), [blocked.data]);
   const scope = useMemo((): RewindScope | null => {
@@ -74,7 +76,7 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
   return (
     <ConversationRewind.Provider value={scope}>
       {children}
-      {thread && scope && target && idle ? (
+      {thread && scope && target ? (
         <RewindDialogLoader
           threadId={thread.id}
           messageId={target}
@@ -102,7 +104,7 @@ function RewindDialogLoader({
 }) {
   const preview = useRpc("threads.rewindPreview", { id: threadId, messageId }, { staleTime: 0 });
   const rewind = useRpcMutation("threads.rewind");
-  // A second click before the first answers would replace the first's callbacks and lose its draft.
+  // One rewind per dialog, though the button is clicked twice before the first answers.
   const sending = useRef(false);
   return (
     <RewindDialog
@@ -114,7 +116,13 @@ function RewindDialogLoader({
       onRewind={(restore) => {
         if (sending.current) return;
         sending.current = true;
-        rewind.mutate({ id: threadId, messageId, restore }, { onSuccess: (result) => onDone(result.draft), onSettled: () => (sending.current = false) });
+        // The promise answers though the dialog has gone by then, as `mutate`'s callbacks would not, so the draft still
+        // lands. A failure shows through `rewind.error`.
+        rewind
+          .mutateAsync({ id: threadId, messageId, restore })
+          .then((result) => onDone(result.draft))
+          .catch(() => undefined)
+          .finally(() => (sending.current = false));
       }}
     />
   );
