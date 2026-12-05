@@ -208,6 +208,18 @@ it("turns Undo off while it is on its way, and says beside the marker why it fai
   expect(undo.disabled).toBe(false);
 });
 
+it("says in Undo's tip which commands Claude left running it stops", async () => {
+  const turns = [{ blocks: [{ id: "first", kind: "message", role: "user", text: "First", streaming: false, runId: "own-run" } as Block] }];
+  const backgroundCommands = [
+    { id: "dev", description: "npm run dev" },
+    { id: "watch", description: "npm run watch" },
+  ];
+  show({ ...claude, backgroundCommands, rewinds: [{ id: "latest", afterRunId: "own-run", branch: "rewound", undoable: true }] }, <Markers turns={turns} />);
+  const tip =
+    "Brings back the messages this rewind took out. Your files stay as they are. To get them back, restore them from Checkpoints. This stops npm run dev and npm run watch, which Claude started.";
+  expect(await tipOn(screen.getByRole("button", { name: "Undo rewind" }), tip)).toBeTruthy();
+});
+
 it("shows a marker once, after its own run, though every finished run ends in a block of the same id", () => {
   const end = (runId: string): Block => ({ id: "status-end", kind: "status", tone: "muted", text: `${runId} ended`, runId });
   const turns = [{ blocks: [end("first-run")] }, { blocks: [end("own-run")] }, { blocks: [end("later-run")] }];

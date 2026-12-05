@@ -1,5 +1,5 @@
 import type { Block } from "@openorc/client";
-import { placeOf, rewindUnavailable, type RewindPreview, type RpcParams, type ThreadSummary } from "@openorc/protocol";
+import { placeOf, rewindUnavailable, type BackgroundCommand, type RewindPreview, type RpcParams, type ThreadSummary } from "@openorc/protocol";
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { Counts } from "./ChangeCard";
@@ -17,6 +17,7 @@ const SWITCH_TIPS = {
   original: "Brings back the conversation from after this rewind. Your files stay as they are. To get them back, restore them from Checkpoints.",
 };
 const SWITCH_BUSY = "Wait for Claude to finish before switching back.";
+const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 const REWIND_BUSY = "Rewind is unavailable while Claude is working";
 const REWIND_COMPACTED = "Claude compacted the conversation after this message, so it can't go back to it.";
 /** What a rewind that leaves the files as they are says instead of the files warning. */
@@ -38,6 +39,8 @@ interface RewindScope {
   markers: readonly Marker[];
   idle: boolean;
   threadId: string;
+  /** Commands Claude left running, which an undo or redo stops as a rewind does. */
+  commands: readonly BackgroundCommand[];
 }
 
 const ConversationRewind = createContext<RewindScope | null>(null);
@@ -69,6 +72,7 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
       markers: thread.rewinds ?? NO_MARKERS,
       idle,
       threadId: thread.id,
+      commands: thread.backgroundCommands ?? [],
     };
   }, [enabled, thread, own, idle, compacted]);
   const close = () => setTarget(null);
@@ -235,6 +239,7 @@ export function RewindMarker({ marker }: { marker: Marker }) {
   const scope = useContext(ConversationRewind);
   const switchBranch = useRpcMutation("threads.rewindSwitch");
   const idle = scope?.idle ?? false;
+  const stops = scope?.commands.length ? ` This stops ${LIST.format(scope.commands.map((command) => command.description))}, which Claude started.` : "";
   return (
     <div role="note" className="flex items-center gap-3 my-4 text-sm text-ink-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
       <span>
@@ -242,7 +247,7 @@ export function RewindMarker({ marker }: { marker: Marker }) {
         {marker.undoable && scope ? (
           <>
             {" · "}
-            <span data-tip={idle ? SWITCH_TIPS[marker.branch] : SWITCH_BUSY}>
+            <span data-tip={idle ? SWITCH_TIPS[marker.branch] + stops : SWITCH_BUSY}>
               <TextButton
                 underline
                 disabled={!idle || switchBranch.isPending}
