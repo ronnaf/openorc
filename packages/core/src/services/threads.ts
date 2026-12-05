@@ -507,10 +507,9 @@ export class ThreadService {
   }
 
   /**
-   * A new thread with the same conversation, settings and workspace; its first message resumes
-   * the parent's latest session as a fork. There is no earlier cut point: the
-   * provider's session holds every turn, so the fork would remember turns its
-   * transcript leaves out. The fork keeps the conversation as the parent shows it now.
+   * A new thread with the same conversation, settings and workspace, kept as the parent shows it now. Its first message
+   * resumes, as a fork, the session the parent's shown branch carries on in. A rewound branch with no session of its own
+   * yet starts from the rewind's cut, or afresh with a brief of what still shows when there was nothing to cut.
    */
   fork(id: string): Thread {
     this.runs.subagents.assertExecutable({ threadId: id });

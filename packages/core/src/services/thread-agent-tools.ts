@@ -159,8 +159,7 @@ export class ThreadAgentTools {
     return rows.map((row) => ({ ...row, ...(row.attachments ? { attachments: JSON.parse(String(row.attachments)) as string[] } : { attachments: undefined }) })) as ThreadMessage[];
   }
 
-  /** A fresh start, or a provider or Claude account that cannot read any earlier session here, gets a brief instead of the session. */
-  /** A brief for an agent that can't pick up the conversation's session; none when nothing of it shows. */
+  /** A brief instead of the session for a fresh start, or a provider or Claude account that can't read it here; none when nothing of it shows. */
   handoffFor(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined): string | undefined {
     if (own.length === 0) return undefined;
     const account = thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
