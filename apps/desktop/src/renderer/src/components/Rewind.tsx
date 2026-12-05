@@ -37,7 +37,7 @@ interface RewindScope {
   rewind(messageId: string): void;
   markers: readonly Marker[];
   idle: boolean;
-  switchBranch(rewindId: string, to: Marker["branch"]): void;
+  threadId: string;
 }
 
 const ConversationRewind = createContext<RewindScope | null>(null);
@@ -51,7 +51,6 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
   const enabled = Boolean(thread && !rewindUnavailable(thread.agent) && !placeOf(thread).elsewhere);
   const runs = useRpc("runs.listForThread", { threadId: thread?.id ?? "" }, { enabled });
   const blocked = useRpc("threads.rewindBlocked", { id: thread?.id ?? "" }, { enabled });
-  const { mutate: switchBranch } = useRpcMutation("threads.rewindSwitch");
   const [target, setTarget] = useState<string | null>(null);
   const idle = thread?.activity === "idle";
   // A turn closes the dialog for good, so it never opens again by itself when Claude is idle once more.
@@ -69,9 +68,9 @@ export function RewindProvider({ thread, composer, children }: { thread: ThreadS
       rewind: setTarget,
       markers: thread.rewinds ?? NO_MARKERS,
       idle,
-      switchBranch: (rewindId, to) => switchBranch({ id: thread.id, rewindId, to }),
+      threadId: thread.id,
     };
-  }, [enabled, thread, own, idle, compacted, switchBranch]);
+  }, [enabled, thread, own, idle, compacted]);
   const close = () => setTarget(null);
   return (
     <ConversationRewind.Provider value={scope}>
@@ -234,6 +233,7 @@ export function RewindAtTop() {
 /** Where the conversation was rewound. Only the latest rewind can switch back, and only while Claude is idle. */
 export function RewindMarker({ marker }: { marker: Marker }) {
   const scope = useContext(ConversationRewind);
+  const switchBranch = useRpcMutation("threads.rewindSwitch");
   const idle = scope?.idle ?? false;
   return (
     <div role="note" className="flex items-center gap-3 my-4 text-sm text-ink-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
@@ -243,9 +243,21 @@ export function RewindMarker({ marker }: { marker: Marker }) {
           <>
             {" · "}
             <span data-tip={idle ? SWITCH_TIPS[marker.branch] : SWITCH_BUSY}>
-              <TextButton underline disabled={!idle} onClick={() => scope.switchBranch(marker.id, marker.branch === "rewound" ? "original" : "rewound")}>
+              <TextButton
+                underline
+                disabled={!idle || switchBranch.isPending}
+                onClick={() => switchBranch.mutate({ id: scope.threadId, rewindId: marker.id, to: marker.branch === "rewound" ? "original" : "rewound" })}
+              >
                 {marker.branch === "rewound" ? "Undo rewind" : "Redo rewind"}
               </TextButton>
+            </span>
+          </>
+        ) : null}
+        {switchBranch.error ? (
+          <>
+            {" · "}
+            <span role="alert" className="text-bad">
+              {switchBranch.error.message}
             </span>
           </>
         ) : null}

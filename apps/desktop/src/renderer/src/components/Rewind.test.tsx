@@ -24,16 +24,19 @@ const running = { ...claude, activity: "running", liveRunId: "own-run" } as Thre
 let calls: { method: string; params: unknown }[];
 let compacted: string[];
 let rewindReply: () => Promise<unknown>;
+let switchReply: () => Promise<unknown>;
 
 beforeEach(() => {
   calls = [];
   compacted = ["m1"];
+  switchReply = async () => null;
   rewindReply = async () => ({ draft: { text: "Second\n\nQueued", attachments: ["/tmp/a.png"] } });
   vi.spyOn(core, "call").mockImplementation((async (method: string, params: unknown) => {
     calls.push({ method, params });
     if (method === "runs.listForThread") return [{ id: "own-run", threadId: claude.id }];
     if (method === "threads.rewindPreview") return preview;
     if (method === "threads.rewind") return rewindReply();
+    if (method === "threads.rewindSwitch") return switchReply();
     if (method === "threads.rewindBlocked") return { messageIds: compacted };
     return null;
   }) as never);
@@ -187,6 +190,22 @@ it("marks where the conversation was rewound, offers Undo or Redo on the latest 
   const redo = screen.getByRole<HTMLButtonElement>("button", { name: "Redo rewind" });
   expect(redo.disabled).toBe(true);
   expect(await tipOn(redo, "Wait for Claude to finish before switching back.")).toBeTruthy();
+});
+
+it("turns Undo off while it is on its way, and says beside the marker why it failed", async () => {
+  let fail!: (error: Error) => void;
+  switchReply = () => new Promise((_, reject) => (fail = reject));
+  const turns = [{ blocks: [{ id: "first", kind: "message", role: "user", text: "First", streaming: false, runId: "own-run" } as Block] }];
+  show({ ...claude, rewinds: [{ id: "latest", afterRunId: "own-run", branch: "rewound", undoable: true }] }, <Markers turns={turns} />);
+  const undo = screen.getByRole<HTMLButtonElement>("button", { name: "Undo rewind" });
+  fireEvent.click(undo);
+  await waitFor(() => expect(undo.disabled).toBe(true));
+
+  await act(async () => fail(new Error("Only the latest rewind can be undone or redone.")));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Only the latest rewind can be undone or redone.");
+  expect(screen.getByRole("note").contains(alert)).toBe(true);
+  expect(undo.disabled).toBe(false);
 });
 
 it("shows a marker once, after its own run, though every finished run ends in a block of the same id", () => {
