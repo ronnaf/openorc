@@ -1,4 +1,4 @@
-import { audit, listEvents, orclingGroups, orclings, projects, retiredTeams, runs as runRepo, taskActor, tasks, threads, type Db } from "@openorc/db";
+import { audit, listEvents, orclingGroups, orclings, projects, retiredTeams, runs as runRepo, runView, taskActor, tasks, threads, type Db } from "@openorc/db";
 import type { TaskCard, ThreadCard } from "@openorc/mcp";
 import {
   DEFAULT_CLAUDE_ACCOUNT,
@@ -79,12 +79,12 @@ function opener(parent: Thread): string {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
 
-/** What the newest `count` of these runs that still show a message said. A run a rewind emptied doesn't count. */
-function shownMessages(db: Db, own: readonly Run[], count: number): ThreadMessage[] {
+/** What the newest `count` of these runs of a conversation that still show a message said in it. A run a rewind emptied doesn't count. */
+function shownMessages(db: Db, threadId: string, own: readonly Run[], count: number): ThreadMessage[] {
   const said: ThreadMessage[][] = [];
   for (const run of own.toReversed()) {
     if (said.length === count) break;
-    const messages = listEvents(db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000 }).flatMap((ev) =>
+    const messages = listEvents(db, run.id, { kinds: ["message.completed"], newest: true, limit: 2000, view: runView(db, threadId, run.id) }).flatMap((ev) =>
       ev.type === "message.completed" ? [{ id: ev.messageId, role: ev.role, text: ev.text, createdAt: ev.ts }] : [],
     );
     if (messages.length) said.push(messages);
@@ -176,7 +176,7 @@ export class ThreadAgentTools {
   }
 
   private shownConversation(thread: Thread, own: Run[]): ThreadMessage[] {
-    return [...this.context.messages(thread.id), ...shownMessages(this.db, own, 6)].sort((a, b) => a.createdAt - b.createdAt);
+    return [...this.context.messages(thread.id), ...shownMessages(this.db, thread.id, own, 6)].sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /* Agent-facing tools, scoped to the calling run */
@@ -333,7 +333,7 @@ export class ThreadAgentTools {
     const { thread } = this.scopeOf(runId);
     const target = threads.get(this.db, id);
     if (!thread || !target || !reachesThread(this.db, runId, thread, target) || retiredTeams.isHidden(this.db, id)) return null;
-    const out = [...this.context.messages(id), ...shownMessages(this.db, runRepo.listForThread(this.db, id), 4).filter((m) => m.text.trim())];
+    const out = [...this.context.messages(id), ...shownMessages(this.db, id, runRepo.listForThread(this.db, id), 4).filter((m) => m.text.trim())];
     return {
       thread: this.threadCard((await this.context.withCheckoutBranches([target]))[0]!, thread.id),
       messages: out

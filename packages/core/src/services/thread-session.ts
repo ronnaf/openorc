@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
 import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { claudeAccounts, forkViews, rewinds, runs, threads, type Db, type ForkStart, type ThreadRewind } from "@openorc/db";
-import { DEFAULT_CLAUDE_ACCOUNT, type AgentKind, type Run, type Thread } from "@openorc/protocol";
+import { claudeAccounts, conversation, forkViews, rewinds, runs, threads, type Db, type ForkStart, type ThreadRewind } from "@openorc/db";
+import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, type AgentKind, type Run, type Thread } from "@openorc/protocol";
 import type { Logger } from "../transport.js";
 import { accountsSeparate, STAYS_ON_ITS_ACCOUNT } from "./claude-account-separation.js";
 import { allowsAccount, NO_SWITCHING, NOT_A_PROJECT_ACCOUNT, projectAccountPolicy } from "./project-claude-accounts.js";
@@ -26,7 +26,7 @@ export function switchedClaudeAccount(db: Db, thread: Thread, agent: AgentKind, 
 
 interface ThreadSessionDependencies {
   db: Db;
-  runs: Pick<RunService, "liveRunForThread" | "threadActivity" | "closeAndWait" | "validateFastMode">;
+  runs: Pick<RunService, "liveRunForThread" | "threadActivity" | "closeAndWait" | "validateFastMode" | "rewindCut">;
   handoffFor(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined): string | undefined;
   log: Pick<Logger, "warn">;
   claudeFolder?: ClaudeFolder | undefined;
@@ -77,34 +77,53 @@ export class ThreadSessions {
    * account than its parent's, as its project's default once the project stopped using the parent's, takes a copy of
    * the parent's newest session along.
    */
-  private async forkSource(thread: Thread, agent: AgentKind): Promise<Pick<StartRunInput, "resumeFrom" | "handoff"> | null> {
+  private async forkSource(thread: Thread, agent: AgentKind): Promise<ForkSource | null> {
     const { db } = this.deps;
     if (!thread.forkedFromId || runs.lastSession(db, { threadId: thread.id }, agent, null, thread.claudeAccountId ?? undefined)) return null;
-    const view = agent === "claude" ? forkViews.get(db, thread.id) : null;
-    const start = view?.start;
-    if (start && "fresh" in start) {
-      const handoff = this.deps.handoffFor(
-        thread,
-        view!.runIds.flatMap((runId) => runs.get(db, runId) ?? []),
-        agent,
-        true,
-      );
-      return handoff ? { handoff } : null;
-    }
+    const start = agent === "claude" ? forkViews.get(db, thread.id)?.start : null;
+    if (start && "fresh" in start) return this.freshFork(thread, agent);
     if (start) {
       const from = await this.onAccount(thread, runs.listForThread(db, thread.forkedFromId), { ...start, fork: true });
-      return from ? { resumeFrom: from } : null;
+      return from ? this.atForkPoint(thread, agent, from) : null;
     }
     const until = thread.createdAt;
     const parentSession = runs.lastSession(db, { threadId: thread.forkedFromId }, agent, null, thread.claudeAccountId ?? undefined, { until });
-    if (parentSession) return { resumeFrom: { sessionId: parentSession, fork: true } };
+    if (parentSession) return this.atForkPoint(thread, agent, { sessionId: parentSession, fork: true });
     if (agent !== "claude") return null;
     const moved = movedSession(
       thread,
       runs.listForThread(db, thread.forkedFromId).filter((run) => !run.orclingId && run.startedAt <= until),
     );
     const carried = moved ? await this.carry(thread, moved) : null;
-    return carried ? { resumeFrom: carried } : null;
+    return carried ? this.atForkPoint(thread, agent, carried) : null;
+  }
+
+  /** A fork whose Claude starts afresh is handed what it shows of its parent's conversation. */
+  private freshFork(thread: Thread, agent: AgentKind): ForkSource | null {
+    const parents = conversation(this.deps.db, thread.id).flatMap(({ run }) => (run.threadId === thread.id ? [] : [run]));
+    const handoff = this.deps.handoffFor(thread, parents, agent, true);
+    return handoff ? { handoff } : null;
+  }
+
+  /**
+   * A fork carries its parent's session on only as far as the fork shows it: when the parent went on in that session
+   * after the fork was made, the fork's copy is cut above the first message the fork doesn't show. One that can't be
+   * cut there goes on whole, as forks did before. A thread that follows its parent's conversation, as a task's does,
+   * takes the session whole.
+   */
+  private async atForkPoint(thread: Thread, agent: AgentKind, from: ResumeFrom): Promise<ForkSource | null> {
+    const { db, claudeFolder } = this.deps;
+    if (from.at || !thread.forkedAtRunId) return { resumeFrom: from };
+    const unshown = forkViews.firstUnshownMessage(db, thread.id, from.sessionId);
+    const run = unshown ? runs.get(db, unshown.runId) : null;
+    if (!unshown || !run || !claudeFolder || !isHarnessId(run.agent)) return { resumeFrom: from };
+    const folder = claudeFolder(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
+    const point = await this.deps.runs.rewindCut(run.agent, { folder, sessionId: from.sessionId, messageId: unshown.messageId, text: unshown.text })?.catch((e: unknown) => {
+      this.deps.log.warn(`thread ${thread.id}: its Claude session goes on whole, past where it was forked: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    });
+    if (!point) return { resumeFrom: from };
+    return "at" in point ? { resumeFrom: { ...from, at: point.at } } : this.freshFork(thread, agent);
   }
 
   /** Where a rewound branch carries on, its session carried to the conversation's account; one that can't be carried starts afresh. */
@@ -151,6 +170,8 @@ export function shownBranchSession(db: Db, thread: Thread): string | null {
 }
 
 type SessionStart = Pick<StartRunInput, "resume" | "resumeFrom">;
+type ResumeFrom = NonNullable<StartRunInput["resumeFrom"]>;
+type ForkSource = Pick<StartRunInput, "resumeFrom" | "handoff">;
 
 /**
  * Where a fork made now carries on the branch a rewound conversation shows: a fork of its session, or of where its cut

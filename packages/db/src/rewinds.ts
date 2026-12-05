@@ -65,23 +65,7 @@ export function shownEvent(eventId: string, runId: string): string {
 }
 
 const BODY = "COALESCE(a.content, e.payload)";
-const newestEvent = (db: Db): number => (db.stmt("SELECT COALESCE(MAX(id), 0) AS id FROM events").get() as { id: number }).id;
-
-/** Where a fork of a rewound conversation carries on: a fork of the session its parent showed, cut at `at` when given, or a fresh one. */
-export type ForkStart = { fresh: true } | { sessionId: string; at?: string };
-
-/** What a fork shows of the conversation it was made from, fixed when it was made so the parent's later rewinds leave it be. */
-export const forkViews = {
-  record(db: Db, threadId: string, view: { runIds: string[]; start: ForkStart | null }): void {
-    db.stmt("INSERT INTO thread_fork_views (thread_id, run_ids, start) VALUES (?, ?, ?)").run(threadId, JSON.stringify(view.runIds), view.start ? JSON.stringify(view.start) : null);
-  },
-
-  /** The parent's runs the fork shows, oldest first, and where a fork of a rewound parent carries on. Null for a fork made before forks kept this. */
-  get(db: Db, threadId: string): { runIds: string[]; start: ForkStart | null } | null {
-    const row = db.stmt("SELECT run_ids, start FROM thread_fork_views WHERE thread_id = ?").get(threadId) as { run_ids: string; start: string | null } | undefined;
-    return row ? { runIds: JSON.parse(row.run_ids) as string[], start: row.start ? (JSON.parse(row.start) as ForkStart) : null } : null;
-  },
-};
+export const newestEvent = (db: Db): number => (db.stmt("SELECT COALESCE(MAX(id), 0) AS id FROM events").get() as { id: number }).id;
 
 export const rewinds = {
   /**
@@ -176,12 +160,7 @@ export const rewinds = {
    * read once and checked as plain id bounds, so a long conversation costs one indexed scan per run.
    */
   rewoundRuns(db: Db, threadId: string): Set<string> {
-    const hidden = db
-      .stmt(
-        `SELECT rr.from_event_id AS fromId, rr.to_event_id AS toId FROM thread_rewinds rw
-         JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id AND rr.branch <> rw.branch WHERE rw.thread_id = ?`,
-      )
-      .all(threadId) as { fromId: number; toId: number }[];
+    const hidden = rewinds.hiddenRanges(db, threadId);
     if (!hidden.length) return new Set();
     const outside = hidden.map(() => "NOT (e.id BETWEEN ? AND ?)").join(" AND ");
     const rows = db
@@ -189,8 +168,19 @@ export const rewinds = {
         `SELECT r.id FROM runs r WHERE r.thread_id = ? AND EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id)
            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND ${outside})`,
       )
-      .all(threadId, ...hidden.flatMap((range) => [range.fromId, range.toId])) as { id: string }[];
+      .all(threadId, ...hidden.flat()) as { id: string }[];
     return new Set(rows.map((row) => row.id));
+  },
+
+  /** The event id ranges the conversation's rewinds leave out now, inclusive. They only hide the conversation's own events. */
+  hiddenRanges(db: Db, threadId: string): [number, number][] {
+    const rows = db
+      .stmt(
+        `SELECT rr.from_event_id AS fromId, rr.to_event_id AS toId FROM thread_rewinds rw
+         JOIN thread_rewind_ranges rr ON rr.rewind_id = rw.id AND rr.branch <> rw.branch WHERE rw.thread_id = ?`,
+      )
+      .all(threadId) as { fromId: number; toId: number }[];
+    return rows.map((range) => [range.fromId, range.toId]);
   },
 
   /**

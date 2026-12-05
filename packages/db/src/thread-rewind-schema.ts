@@ -2,7 +2,8 @@
  * A conversation's rewinds. Events stay append-only: each rewind records which event ids belong to which of its two
  * branches, and the conversation leaves out the branch that isn't shown now. `branch_from_event_id` is the first event
  * of the shown branch. The session columns say where Claude carries each branch on. A fork keeps what its parent showed
- * when it was made (`thread_fork_views`), so the parent's later rewinds don't change it.
+ * when it was made (`thread_fork_views`): each run it carries, up to the newest event then, less what the parent's rewinds
+ * had left out. The parent's later rewinds and turns don't change it.
  */
 export const threadRewindMigration = `
 CREATE TABLE thread_rewinds (
@@ -28,7 +29,7 @@ CREATE TABLE thread_rewind_ranges (
 CREATE INDEX thread_rewind_ranges_rewind ON thread_rewind_ranges(rewind_id);
 CREATE TABLE thread_fork_views (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
-  run_ids TEXT NOT NULL CHECK (json_valid(run_ids)),
+  runs TEXT NOT NULL CHECK (json_valid(runs)),
   start TEXT CHECK (start IS NULL OR json_valid(start))
 );
 `;

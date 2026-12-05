@@ -1,4 +1,4 @@
-import { completedToolCall, Db, LedgerWriter, listEvents, retiredTeams, transcriptPage } from "@openorc/db";
+import { completedToolCall, Db, LedgerWriter, listEvents, retiredTeams, runView, transcriptPage } from "@openorc/db";
 import { FrameCoalescer } from "../frames.js";
 import { RunService } from "../services/runs.js";
 import type { Handlers } from "./types.js";
@@ -17,11 +17,13 @@ export function createEventsHandlers({ frames, ledger, db, runService }: Depende
       ledger.flush();
       return listEvents(db, runId, { ...(afterSeq !== undefined ? { afterSeq } : {}), limit: limit ?? -1 });
     },
-    "events.page": ({ runId, fromTurn, turns }) => {
+    "events.page": ({ runId, threadId, fromTurn, turns }) => {
       if (retiredTeams.hasRun(db, runId)) return { events: [], fromTurn: 0, live: false };
       frames.flush();
       ledger.flush();
-      return { ...transcriptPage(db, runId, { fromTurn, turns }), live: runService.isLive(runId) };
+      // A fork shows its parent's run as it was when the fork was made, so the parent going on there isn't live for it.
+      const view = runView(db, threadId, runId);
+      return { ...transcriptPage(db, runId, { fromTurn, turns }, view), live: !view && runService.isLive(runId) };
     },
     "events.toolOutput": ({ runId, toolCallId }) => {
       if (retiredTeams.hasRun(db, runId)) return { output: null };
