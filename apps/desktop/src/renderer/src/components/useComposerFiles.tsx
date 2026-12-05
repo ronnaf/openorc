@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLoaded } from "../lib/use-loaded";
 import type { HostedFileDraft, HostedFileScope } from "@openorc/protocol";
-import { useComposerAttachments, restoreDraftAttachments, type Attachment } from "../lib/composer-attachments";
+import { attachmentName, useComposerAttachments, restoreDraftAttachments, type Attachment } from "../lib/composer-attachments";
 import { useHostedAttachments, hostedDraftAttachment } from "../lib/use-hosted-attachments";
 import { hostedFileReasons } from "../lib/hosted-composer-files";
 import { readDraft, removeDraft, writeDraft } from "../lib/drafts";
@@ -109,6 +109,5 @@ function useReturnedFiles(draft: HostedFileDraft | null, draftKey: string | unde
 /** A local queued message retains its existing asset path when it returns to the composer. */
 function returnedAttachment(path: string): Attachment {
   const stored = path.split(/[\\/]/).pop() ?? path;
-  const name = /^[a-f0-9-]{36}-/.test(stored) ? stored.slice(37) : stored;
-  return { path, url: isImagePath(path) ? `openorc-asset://attachments/${stored}` : null, name };
+  return { path, url: isImagePath(path) ? `openorc-asset://attachments/${stored}` : null, name: attachmentName(path) };
 }

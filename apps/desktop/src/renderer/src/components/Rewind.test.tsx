@@ -150,6 +150,12 @@ it("quotes the message, lists the files with their counts and the commands it st
   expect(onRewind).toHaveBeenCalledWith("conversation");
 });
 
+it("quotes a message's attachments by name, so one with only attachments is not an empty box", () => {
+  const attachments = ["/tmp/attachments/0f8fad5b-d9cb-469f-a165-70867728950e-shot.png", "/tmp/notes.pdf"];
+  render(<RewindDialog preview={{ ...preview, message: { text: "", attachments } }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  expect(screen.getByRole("dialog").querySelector("blockquote")?.textContent).toBe("Attached: shot.png, notes.pdf");
+});
+
 it("only confirms when there are no files to put back, and rewinds the conversation", () => {
   for (const nothing of [{ files: [] }, { checkpointId: null, files: [], filesBlocked: "There's no checkpoint from just before this message." }]) {
     const onRewind = vi.fn();
