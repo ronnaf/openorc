@@ -23,6 +23,8 @@ export interface ThreadRewindDependencies {
   flush(): void;
   /** The conversation, or an error when it is gone. */
   thread(id: string): Thread;
+  /** Refuses a conversation no one may change, as a subagent's is. */
+  rejectRetiredThread(id: string): void;
   /** Where a checkpoint's files go back to; throws why they can't. */
   restoreTarget(id: string, checkpointId: string): Promise<{ project: Pick<Project, "rootPath">; cwd: string }>;
   restore(id: string, checkpointId: string): Promise<void>;
@@ -70,7 +72,7 @@ export class ThreadRewinds {
   }
 
   private async rewindNow({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
-    const thread = this.rewindable(id);
+    const thread = this.changeable(id);
     const said = this.idleSince(id);
     const message = this.message(thread, messageId);
     const conversation = restore === "files" ? null : await this.cut(thread, message, messageId);
@@ -106,7 +108,7 @@ export class ThreadRewinds {
   }
 
   private async switchNow({ id, rewindId, to }: RpcParams<"threads.rewindSwitch">): Promise<null> {
-    const thread = this.rewindable(id);
+    const thread = this.changeable(id);
     const latest = rewinds.latest(this.deps.db, id);
     if (latest?.id !== rewindId) throw new Error("Only the latest rewind can be undone or redone.");
     if (latest.branch === to) return null;
@@ -145,6 +147,12 @@ export class ThreadRewinds {
     const unavailable = rewindUnavailable(thread.agent);
     if (unavailable) throw new Error(unavailable);
     return thread;
+  }
+
+  /** A conversation a rewind, undo or redo may change: a rewindable one, other than a subagent's, which is read-only. */
+  private changeable(id: string): Thread {
+    this.deps.rejectRetiredThread(id);
+    return this.rewindable(id);
   }
 
   /** Refuses a conversation Claude is working in; otherwise, the newest message said in it so far. */

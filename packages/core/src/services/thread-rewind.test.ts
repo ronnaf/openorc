@@ -470,6 +470,20 @@ describe("rewinding a Claude conversation", () => {
     expect(rewinds.list(core.db, thread.id)).toEqual([]);
   });
 
+  it("refuses a subagent's conversation, which is read-only", async () => {
+    const { thread } = await conversation();
+    const { spec, handle } = live();
+    handle.emit("event", { type: "subagent.started", runId: spec.runId, ts: Date.now(), subagentId: "a", toolCallId: "a", title: "Explore", prompt: "Investigate", agentType: "Explore" });
+    handle.emit("event", { type: "subagent.updated", runId: spec.runId, ts: Date.now(), subagentId: "a", status: "completed" });
+    core.ledger.flush();
+    const child = threads.children(core.db, thread.id)[0]!;
+
+    await expect(core.threads.rewinds.rewind({ id: child.id, messageId: `subagent-prompt:${child.id}`, restore: "conversation" })).rejects.toThrow(
+      "A subagent thread is read-only. Continue in its parent thread.",
+    );
+    expect(rewinds.list(core.db, child.id)).toEqual([]);
+  });
+
   it("refuses conversations on other agents", async () => {
     const thread = threads.insert(core.db, { projectId: project.id, title: "Codex", agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
     await expect(core.threads.rewinds.preview({ id: thread.id, messageId: "m1" })).rejects.toThrow("Codex conversations can't be rewound yet.");
