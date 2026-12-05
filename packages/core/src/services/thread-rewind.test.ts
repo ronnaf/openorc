@@ -1,7 +1,7 @@
 import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut } from "@openorc/agents";
 import { listEvents, rewinds, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
-import { defaultOrclingLook, type Project, type RunSpec, type Thread } from "@openorc/protocol";
+import { COMPACTING_CONTEXT, defaultOrclingLook, type Project, type RunSpec, type Thread } from "@openorc/protocol";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -297,7 +297,7 @@ describe("rewinding a Claude conversation", () => {
   it("turns Rewind off for messages Claude compacted past, but still starts afresh from the first message", async () => {
     const { thread } = await conversation();
     const { spec, handle } = live();
-    handle.emit("event", { type: "activity.updated", runId: spec.runId, ts: Date.now(), activityId: "compaction-1", label: "Compacting context", status: "success" });
+    handle.emit("event", { type: "activity.updated", runId: spec.runId, ts: Date.now(), activityId: "compaction-1", label: COMPACTING_CONTEXT, status: "success" });
     core.ledger.flush();
 
     expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m2"] });
