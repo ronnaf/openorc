@@ -9,6 +9,7 @@ import { WorkspaceInUseError } from "./workspace-writers.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
 const BUSY = "Wait for Claude to finish before rewinding.";
+const NOT_OWN = "Only messages to this conversation's own Claude can be rewound.";
 const FOLDER_BUSY = "Another conversation is working in this folder. Rewind once it finishes, or rewind the conversation only.";
 
 type ShownMessage = NonNullable<ReturnType<typeof rewinds.userMessage>>;
@@ -158,9 +159,12 @@ export class ThreadRewinds {
     if (this.idleSince(id) !== said) throw new Error(BUSY);
   }
 
+  /** A message the conversation still shows, said to its own Claude: not to an @-mentioned Orcling, nor to an agent it had before. */
   private message(thread: Thread, messageId: string): ShownMessage {
     const message = rewinds.userMessage(this.deps.db, thread.id, messageId);
     if (!message) throw new Error("This message is no longer in the conversation.");
+    const run = runRepo.get(this.deps.db, message.runId);
+    if (run?.agent !== thread.agent || (run.orclingId ?? null) !== (thread.orclingId ?? null)) throw new Error(NOT_OWN);
     return message;
   }
 

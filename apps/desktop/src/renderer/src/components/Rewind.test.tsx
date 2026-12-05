@@ -28,7 +28,12 @@ beforeEach(() => {
   compacted = ["m1"];
   vi.spyOn(core, "call").mockImplementation((async (method: string, params: unknown) => {
     calls.push({ method, params });
-    if (method === "runs.listForThread") return [{ id: "own-run", threadId: claude.id }];
+    if (method === "runs.listForThread")
+      return [
+        { id: "parent-run", threadId: "parent", agent: "claude" },
+        { id: "own-run", threadId: claude.id, agent: "claude" },
+        { id: "guest-run", threadId: claude.id, agent: "claude", orclingId: "mango" },
+      ];
     if (method === "threads.rewindPreview") return preview;
     if (method === "threads.rewind") return { draft: { text: "Second\n\nQueued", attachments: ["/tmp/a.png"] } };
     if (method === "threads.rewindBlocked") return { messageIds: compacted };
@@ -82,6 +87,7 @@ it("offers rewind on the conversation's own messages in a Claude thread, and put
     <>
       <UserMessage id="m2" runId="own-run" text="Second" />
       <UserMessage id="m0" runId="parent-run" text="From the parent" />
+      <UserMessage id="m1" runId="guest-run" text="Asked of an @-mentioned Orcling" />
     </>,
     composer,
   );

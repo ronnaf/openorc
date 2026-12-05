@@ -1,7 +1,7 @@
 import { ClaudeAdapter, claudeConfigDir, RunHandle, type RewindCut } from "@openorc/agents";
 import { listEvents, rewinds, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
-import type { Project, RunSpec, Thread } from "@openorc/protocol";
+import { defaultOrclingLook, type Project, type RunSpec, type Thread } from "@openorc/protocol";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -455,6 +455,19 @@ describe("rewinding a Claude conversation", () => {
     expect(said(late)).toEqual(["Arrived meanwhile"]);
     expect(rewinds.latest(core.db, thread.id)?.branch).toBe("rewound");
     expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toContain(rewound.runId);
+  });
+
+  it("refuses a question asked of an @-mentioned Orcling, whose session isn't the conversation's own", async () => {
+    const { thread } = await conversation();
+    const guest = await core.orclings.create({ name: "Mango", look: defaultOrclingLook, settings: { agent: "claude", model: "fixture", effort: null, fastMode: false }, permission: "allow" });
+    const ask = await core.orclings.ask(guest.id, thread.id, "Remember MANGO", undefined);
+    await turn(thread, "mango\n", "orcling-session");
+    const asked = listEvents(core.db, ask.id, { kinds: ["message.completed"] }).find((event) => event.type === "message.completed" && event.role === "user");
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: asked!.messageId, restore: "conversation" })).rejects.toThrow(
+      "Only messages to this conversation's own Claude can be rewound.",
+    );
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
   });
 
   it("refuses conversations on other agents", async () => {
