@@ -155,14 +155,7 @@ export function RewindDialog({
   const restore = confirmOnly ? "conversation" : (chosen ?? "all");
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onCancel()} title="Rewind to this message?" width={520}>
-      {preview ? (
-        <blockquote className="message-quote mb-3 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-ink-2">
-          {preview.message.text}
-          {preview.message.attachments.length ? (
-            <span className={cn("block text-ink-3", preview.message.text && "mt-1")}>Attached: {preview.message.attachments.map(attachmentName).join(", ")}</span>
-          ) : null}
-        </blockquote>
-      ) : null}
+      {preview ? <RewindQuote message={preview.message} /> : null}
       {confirmOnly ? null : (
         <label className="grid gap-1 mb-3">
           <span className="text-sm text-ink-3">Restore</span>
@@ -181,10 +174,7 @@ export function RewindDialog({
           This stops <code>{command.description}</code>, which Claude started.
         </p>
       ))}
-      <div className="grid gap-2 mb-4 text-sm text-ink-3">
-        <p>{restore === "conversation" ? REWIND_CONFIRM : REWIND_WARNING}</p>
-        {preview?.filesBlocked ? <p>Your files stay as they are. {preview.filesBlocked}</p> : null}
-      </div>
+      <RewindWarning restore={restore} filesBlocked={preview?.filesBlocked ?? null} />
       {loadError || error ? (
         <p role="alert" className="text-sm text-bad mb-3 break-words">
           {error ?? loadError}
@@ -199,6 +189,26 @@ export function RewindDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/** The message a rewind goes back to, with its attachments by name, as one with only attachments has no text. */
+function RewindQuote({ message }: { message: RewindPreview["message"] }) {
+  return (
+    <blockquote className="message-quote mb-3 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-ink-2">
+      {message.text}
+      {message.attachments.length ? <span className={cn("block text-ink-3", message.text && "mt-1")}>Attached: {message.attachments.map(attachmentName).join(", ")}</span> : null}
+    </blockquote>
+  );
+}
+
+/** What the rewind can't take back, and why the files stay as they are when they can't go back. */
+function RewindWarning({ restore, filesBlocked }: { restore: RewindRestore; filesBlocked: string | null }) {
+  return (
+    <div className="grid gap-2 mb-4 text-sm text-ink-3">
+      <p>{restore === "conversation" ? REWIND_CONFIRM : REWIND_WARNING}</p>
+      {filesBlocked ? <p>Your files stay as they are. {filesBlocked}</p> : null}
+    </div>
   );
 }
 
