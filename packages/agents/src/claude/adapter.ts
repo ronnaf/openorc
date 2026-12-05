@@ -42,7 +42,8 @@ export function withAttachments(prompt: string, attachments: string[] | undefine
 
 /**
  * One line of Claude Code's stream-json input: a user turn, or a mid-turn message when a turn is running. Claude records
- * a line that names its uuid under that uuid, which is how a rewind finds OpenOrc's message in the session later.
+ * a user turn under the uuid the line names, and a mid-turn message in an attachment that names it as its source, which
+ * is how a rewind finds OpenOrc's message in the session later.
  */
 export function userMessageLine(text: string, attachments?: string[], messageId?: string): string {
   return JSON.stringify({

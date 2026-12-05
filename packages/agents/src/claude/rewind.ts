@@ -32,18 +32,23 @@ export function claudeMessageUuid(messageId: string): string {
 
 interface SessionLine {
   uuid: string;
+  /** The uuid the line's message was sent under. Claude takes a message sent while it works in as an attachment line of its own, which names that uuid as its source. */
+  sentAs: string;
   parentUuid: string | null;
-  type: string;
+  /** A message Claude can resume at: the user's, Claude's, a tool's result, or one the user sent while Claude worked. */
+  message: boolean;
   compactBoundary: boolean;
-  /** Claude's own line in the user's place, such as a compaction's summary. */
-  meta: boolean;
-  text: string;
+  /** What the user wrote on the line. Empty on Claude's own lines, including those in the user's place such as a compaction's summary. */
+  userText: string;
 }
 
 /**
  * Where Claude's session must be cut so that it only knows the conversation before the message. Claude's
  * `--resume-session-at` only finds lines on the chain from the session's newest line back, and keeps the line it is
- * given, so the cut is the nearest reply above the message. Throws an error the user can read when there is none.
+ * given, so the cut is the nearest message above, whoever wrote it. That is the reply before a message, the tool's
+ * result before one sent while Claude worked, and the end of a compaction's summary before the first message after it,
+ * so Claude never resumes with a tool call that has lost its result. Throws an error the user can read when Claude
+ * can't go back to the message.
  */
 export async function claudeCutPoint(input: RewindCutInput): Promise<RewindCut> {
   const lines = await sessionLines(input.folder, input.sessionId);
@@ -51,33 +56,20 @@ export async function claudeCutPoint(input: RewindCutInput): Promise<RewindCut> 
   const chain = currentChain(lines);
   const target = targetIndex(lines, chain, input);
   if (target < 0) throw new Error(chain.some((line) => line.compactBoundary) ? COMPACTED : MESSAGE_NOT_IN_SESSION);
-  return cutAbove(chain.slice(target + 1));
+  const above = chain.slice(target + 1).find((line) => line.message);
+  return above ? { at: above.uuid } : { fresh: true };
 }
 
 /**
- * The nearest reply above the message. A compaction leaves no reply between its summary and the first message after
- * it, so that message cuts at the summary's newest line instead, which Claude keeps.
- */
-function cutAbove(ancestors: SessionLine[]): RewindCut {
-  let nearestUser: string | null = null;
-  for (const line of ancestors) {
-    if (line.type === "assistant") return { at: line.uuid };
-    if (line.compactBoundary) return nearestUser ? { at: nearestUser } : { fresh: true };
-    if (line.type === "user") nearestUser ??= line.uuid;
-  }
-  return { fresh: true };
-}
-
-/**
- * The message by the uuid OpenOrc gave it, else, for one sent before OpenOrc named its messages, the one line the user
- * wrote on the chain that holds its text. A named message off the chain is gone from it, and a compaction's summary,
+ * The message by the uuid OpenOrc sent it under, else, for one sent before OpenOrc named its messages, the one line on
+ * the chain where the user wrote its text. A named message off the chain is gone from it, and a compaction's summary,
  * which quotes the user's messages, never stands in for one.
  */
 function targetIndex(lines: SessionLine[], chain: SessionLine[], input: RewindCutInput): number {
   const uuid = claudeMessageUuid(input.messageId);
-  const named = chain.findIndex((line) => line.uuid === uuid);
-  if (named >= 0 || !input.text || lines.some((line) => line.uuid === uuid)) return named;
-  const matches = chain.flatMap((line, index) => (line.type === "user" && !line.meta && line.text.includes(input.text) ? [index] : []));
+  const named = chain.findIndex((line) => line.sentAs === uuid);
+  if (named >= 0 || !input.text || lines.some((line) => line.sentAs === uuid)) return named;
+  const matches = chain.flatMap((line, index) => (line.userText.includes(input.text) ? [index] : []));
   return matches.length === 1 ? matches[0]! : -1;
 }
 
@@ -116,20 +108,31 @@ function sessionLine(raw: string): SessionLine[] {
     return [];
   }
   if (typeof line["uuid"] !== "string" || line["isSidechain"] === true) return [];
+  const queued = queuedMessage(line);
   return [
     {
       uuid: line["uuid"],
+      sentAs: typeof queued?.source_uuid === "string" ? queued.source_uuid : line["uuid"],
       parentUuid: typeof line["parentUuid"] === "string" ? line["parentUuid"] : null,
-      type: typeof line["type"] === "string" ? line["type"] : "",
+      message: line["type"] === "user" || line["type"] === "assistant" || queued !== null,
       compactBoundary: line["type"] === "system" && line["subtype"] === "compact_boundary",
-      meta: line["isCompactSummary"] === true || line["isMeta"] === true,
-      text: messageText(line["message"]),
+      userText: queued ? contentText(queued.prompt) : userText(line),
     },
   ];
 }
 
-function messageText(message: unknown): string {
-  const content = (message as { content?: unknown } | undefined)?.content;
+/** A message sent while Claude worked, which Claude records as an attachment rather than a user line. */
+function queuedMessage(line: Record<string, unknown>): { source_uuid?: unknown; prompt?: unknown } | null {
+  const attachment = line["attachment"] as { type?: unknown; source_uuid?: unknown; prompt?: unknown } | undefined;
+  return line["type"] === "attachment" && attachment?.type === "queued_command" ? attachment : null;
+}
+
+function userText(line: Record<string, unknown>): string {
+  if (line["type"] !== "user" || line["isCompactSummary"] === true || line["isMeta"] === true) return "";
+  return contentText((line["message"] as { content?: unknown } | undefined)?.content);
+}
+
+function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.flatMap((part: { type?: unknown; text?: unknown }) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n");
