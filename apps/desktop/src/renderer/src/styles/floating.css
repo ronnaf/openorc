@@ -279,7 +279,7 @@
 }
 
 .menu-compact {
-  --menu-row-height: 26px;
+  --menu-row-height: 28px;
   min-width: 168px;
   padding: 4px;
   border-radius: var(--radius-lg);
