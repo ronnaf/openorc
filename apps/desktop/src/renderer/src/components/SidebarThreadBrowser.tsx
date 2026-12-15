@@ -659,7 +659,7 @@ function ResolvedFeedback({ part, onShowMore }: { part: ResolvedPart; onShowMore
 function LoadMore({ pending, onClick }: { pending: boolean; onClick: () => void }) {
   return (
     <button className="browser-load-more" onClick={onClick} disabled={pending}>
-      {pending ? "Loading threads…" : "Load more threads"}
+      {pending ? "Loading threads…" : "Load more"}
     </button>
   );
 }

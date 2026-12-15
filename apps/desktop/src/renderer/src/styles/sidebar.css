@@ -761,8 +761,7 @@ html[data-transparent-sidebar="true"] .sidebar-project-head:not([data-stuck]) {
   color: var(--ink-4);
   text-align: left;
 }
-button.browser-empty:hover,
-.browser-load-more:hover {
+button.browser-empty:hover {
   color: var(--ink);
 }
 .browser-threads > :is(.browser-empty, .browser-load-more) {
@@ -771,8 +770,16 @@ button.browser-empty:hover,
 .sidebar-thread-list > :is(.browser-empty, .browser-load-more) {
   padding-left: var(--thread-title-inset);
 }
-.sidebar-thread-list > .browser-load-more {
-  min-height: 32px;
+.browser-load-more {
+  min-height: 24px;
+  font-size: var(--text-xs);
+}
+.browser-load-more:enabled {
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.browser-load-more:enabled:hover {
+  background-color: var(--navigation-hover);
 }
 /* Orclings: contacts with a face, a name and the last thing said. The 24px face is centred on the lead slot's
    line, so the name starts at 42 as a screen's does. */

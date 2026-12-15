@@ -891,14 +891,14 @@ it("reads on by itself until every group is whole, then pages a project's Resolv
   await waitFor(() => expect(useUi.getState().threadOrder).toEqual(today));
   expect(within(group("First project")).getByRole("button", { name: "Show 3 more" })).toBeTruthy();
   expect(within(group("Second project")).getByRole("button", { name: "Show 4 more" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Load more threads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   fireEvent.click(within(group("First project")).getByRole("button", { name: "Resolved" }));
   await waitFor(() => expect(useUi.getState().threadOrder).toEqual(withOld(5)));
   for (const count of [17, 29, 30]) {
-    fireEvent.click(await screen.findByRole("button", { name: "Load more threads" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
     await waitFor(() => expect(useUi.getState().threadOrder).toEqual(withOld(count)));
   }
-  expect(screen.queryByRole("button", { name: "Load more threads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(within(group("Second project")).queryByRole("button", { name: /Old/ })).toBeNull();
 });
 
