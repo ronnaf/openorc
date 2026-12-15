@@ -8,7 +8,7 @@ import { floatingGround } from "../../lib/use-anchor-ground";
 import { cn } from "../../lib/cn";
 import { AccountFace } from "../AccountFace";
 import { Check, ChevronDown, CircleUser, Lock } from "../icons";
-import { menuItem, menuPopup, menuSeparator } from "../menu";
+import { menuItem, menuSeparator, pickerPopup } from "../menu";
 import { Button, Input } from "../ui";
 import "./tasks.css";
 
@@ -49,7 +49,7 @@ export function TaskAssignee({
       <Menu.Portal>
         <CoversPreview />
         <Menu.Positioner sideOffset={6} align="start" className="z-40" collisionPadding={8}>
-          <Menu.Popup ref={floatingGround} className={cn(menuPopup, "min-w-52")}>
+          <Menu.Popup ref={floatingGround} className={cn(pickerPopup, "min-w-52")}>
             {roster.people.length > 8 || roster.hasNextPage || search ? (
               <div className="px-2 py-1">
                 <Input aria-label="Find a person" placeholder="Find a person" value={search} onChange={(event) => setSearch(event.target.value)} />

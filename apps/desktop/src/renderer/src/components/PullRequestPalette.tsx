@@ -3,7 +3,7 @@ import { Combobox } from "@base-ui/react/combobox";
 import { Menu } from "@base-ui/react/menu";
 import type { Project, PullRequestChoice, PullRequestChoiceKind, PullRequestSort, PullRequestSummary } from "@openorc/protocol";
 import { ArrowDownUp, Check, ChevronDown, Funnel, Search, X } from "./icons";
-import { menuItem, menuPopup, menuSeparator } from "./menu";
+import { menuItem, menuPopup, menuSeparator, pickerPopup } from "./menu";
 import { CoversPreview } from "../lib/browser-preview";
 import { cn } from "../lib/cn";
 import { useRpcs } from "../lib/client";
@@ -304,7 +304,7 @@ export function PullRequestPalette({
       <Combobox.Portal>
         <CoversPreview />
         <Combobox.Positioner sideOffset={8} align="end" className="z-40" collisionPadding={8}>
-          <Combobox.Popup ref={floatingGround} aria-label="Filter pull requests" className={cn(menuPopup, "pull-palette")}>
+          <Combobox.Popup ref={floatingGround} aria-label="Filter pull requests" className={cn(pickerPopup, "pull-palette")}>
             <label className="pull-palette-field">
               <Search size={16} className="shrink-0 text-ink-3" />
               <Combobox.Input

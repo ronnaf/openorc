@@ -16,7 +16,7 @@ import { ChevronsUpDown } from "./icons";
 import { InvitationIndicator } from "./InvitationIndicator";
 import { OrganizationMark } from "./OrganizationMark";
 import { SpaceMenu } from "./SpaceMenu";
-import { menuPopup } from "./menu";
+import { pickerPopup } from "./menu";
 import "./list-switcher.css";
 
 /** What holds the sidebar's list, a space's threads or the Orclings, and the ways between them. */
@@ -71,7 +71,7 @@ export function ListSwitcher({ list }: { list: ListChoice }) {
       <Menu.Portal>
         <CoversPreview />
         <Menu.Positioner align="start" alignOffset={-3} sideOffset={3} collisionPadding={8} className="z-40">
-          <Menu.Popup ref={floatingGround} className={cn(menuPopup, "space-menu")}>
+          <Menu.Popup ref={floatingGround} className={cn(pickerPopup, "space-menu")}>
             <SpaceMenu actions={actions} list={list} waitingOrclings={orclings} />
           </Menu.Popup>
         </Menu.Positioner>

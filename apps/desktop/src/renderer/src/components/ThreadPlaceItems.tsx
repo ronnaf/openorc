@@ -9,7 +9,7 @@ import { useRpc, useRpcMutation } from "../lib/client";
 import { useUi } from "../lib/ui";
 import { floatingGround } from "../lib/use-anchor-ground";
 import { ChevronRight, Cloud, Copy, Folder, GitBranch, GitPullRequest, Laptop, Trash2 } from "./icons";
-import { menuItem, menuPopup, menuSeparator } from "./menu";
+import { menuItem, menuPopup, menuSeparator, submenuPosition } from "./menu";
 import type { MenuParts } from "./ThreadActions";
 import { machine, revealLabel } from "../lib/this-computer";
 
@@ -128,7 +128,7 @@ function PlaceRow({ parts: M, icon, label, title, tag, children }: { parts: Menu
       </M.SubmenuTrigger>
       <M.Portal>
         <CoversPreview />
-        <M.Positioner sideOffset={4} alignOffset={-6} collisionPadding={8}>
+        <M.Positioner {...submenuPosition}>
           <M.Popup ref={floatingGround} className={menuPopup}>
             {children}
           </M.Popup>

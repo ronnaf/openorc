@@ -13,7 +13,7 @@ import { useProjectEnvironment } from "../lib/project-environment";
 import { useThreadPrefsSave, type ThreadPrefsSave } from "../lib/thread-prefs";
 import { floatingGround } from "../lib/use-anchor-ground";
 import { ArrowDownUp, Check, ChevronRight, CircleCheck, Image as ImageIcon, MoreHorizontal, People, Plus, Settings, SlidersHorizontal, X } from "./icons";
-import { menuItem, menuItemDanger, menuPopup, menuSeparator } from "./menu";
+import { menuItem, menuItemDanger, menuPopup, menuSeparator, submenuPosition } from "./menu";
 import { ProjectIconChooser, ProjectLogo } from "./ProjectIconPicker";
 import { RemoveProjectDialog } from "./ProjectMenu";
 import type { MenuParts } from "./ThreadActions";
@@ -221,7 +221,7 @@ function ThreadsItem({ threads: { prefs, save, pending, error }, parts: M }: { t
       </M.SubmenuTrigger>
       <M.Portal>
         <CoversPreview />
-        <M.Positioner sideOffset={4} alignOffset={-6} collisionPadding={8}>
+        <M.Positioner {...submenuPosition}>
           <M.Popup ref={floatingGround} className={menuPopup}>
             <M.RadioGroup aria-label="Sort threads" value={prefs.threadOrder} onValueChange={sortBy}>
               {THREAD_ORDERS.map(({ order, label }) => (

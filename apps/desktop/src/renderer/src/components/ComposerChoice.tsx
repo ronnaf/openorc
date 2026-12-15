@@ -5,7 +5,7 @@ import { ChevronDown } from "./icons";
 import { cn } from "../lib/cn";
 import { CoversPreview } from "../lib/browser-preview";
 import { floatingGround } from "../lib/use-anchor-ground";
-import { menuItemDetail, menuPopup } from "./menu";
+import { menuItemDetail, pickerPopup } from "./menu";
 
 export interface ComposerChoiceOption<T extends string> {
   value: T;
@@ -76,7 +76,7 @@ export function ComposerChoice<T extends string>({
       <Menu.Portal>
         <CoversPreview />
         <Menu.Positioner side={side} align={align} sideOffset={6} collisionPadding={8}>
-          <Menu.Popup ref={floatingGround} className={cn(menuPopup, "w-72")}>
+          <Menu.Popup ref={floatingGround} className={cn(pickerPopup, "w-72")}>
             {options
               .filter((o) => !o.hidden)
               .map((o) => (

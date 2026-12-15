@@ -83,11 +83,11 @@ export function ProjectScope() {
           <Menu.Positioner sideOffset={6} align="start" className="z-40" collisionPadding={8}>
             <Menu.Popup ref={floatingGround} className={cn(menuPopup, "sidebar-scope-menu")}>
               <div {...edges} className="sidebar-scope-list scroll-edges">
-                <ScopeItem icon={<Folders size={18} />} name={ALL_PROJECTS} chosen={!project} onSelect={() => onSelect(ALL_WORKSPACES)} />
+                <ScopeItem icon={<Folders size={15} />} name={ALL_PROJECTS} chosen={!project} onSelect={() => onSelect(ALL_WORKSPACES)} />
                 {(projects.data ?? []).map((each) => (
                   <ScopeItem
                     key={each.id}
-                    icon={<ProjectLogo project={each} size={18} />}
+                    icon={<ProjectLogo project={each} size={15} />}
                     name={each.name}
                     chosen={each.id === project?.id}
                     mark={marks.get(each.id)}

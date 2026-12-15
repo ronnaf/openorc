@@ -14,7 +14,7 @@ import { useThreadTabs } from "../lib/thread-tabs";
 import { useUi } from "../lib/ui";
 import { floatingGround } from "../lib/use-anchor-ground";
 import { AlarmClock, AppWindow, ChevronRight, CircleCheck, Columns2, GitFork, MailOpen, Pencil, Pin, PinOff, Plus, RotateCcw, SquarePlus, Trash2 } from "./icons";
-import { menuItem, menuItemDanger, menuPopup, menuSeparator } from "./menu";
+import { menuItem, menuItemDanger, menuPopup, menuSeparator, submenuPosition } from "./menu";
 import { ThreadPlaceItems } from "./ThreadPlaceItems";
 import { HostedMenuReason } from "./HostedMenuReason";
 import { useHostedCapabilities } from "../hooks/useHostedCapabilities";
@@ -152,7 +152,7 @@ function SnoozeItem({ thread, parts: M, disabled, patch }: { thread: ThreadSumma
       </M.SubmenuTrigger>
       <M.Portal>
         <CoversPreview />
-        <M.Positioner sideOffset={4} alignOffset={-6} collisionPadding={8}>
+        <M.Positioner {...submenuPosition}>
           <M.Popup ref={floatingGround} className={menuPopup}>
             {snoozePresets().map((p) => (
               <M.Item key={p.label} className={menuItem} disabled={disabled} closeOnClick onClick={() => patch({ snoozedUntil: p.until(new Date()) })}>

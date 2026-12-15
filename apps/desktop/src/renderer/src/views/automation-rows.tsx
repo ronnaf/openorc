@@ -2,7 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { READY_MADE_AUTOMATIONS, harnessShortName, type Automation, type BoardColumn, type Project, type ReadyMadeAutomation } from "@openorc/protocol";
 import { HarnessLogo } from "../components/HarnessLogo";
 import { Automation as AutomationMark, CalendarClock, Columns2, Plus, ChevronRight } from "../components/icons";
-import { menuItem, menuPopup } from "../components/menu";
+import { menuItem, menuPopup, submenuPosition } from "../components/menu";
 import { ProjectMenuItems } from "../components/ProjectMenuItems";
 import { Button, Switch } from "../components/ui";
 import { CoversPreview } from "../lib/browser-preview";
@@ -79,7 +79,7 @@ function ColumnAgentItem({ projectId, projects }: { projectId: string | null; pr
       </Menu.SubmenuTrigger>
       <Menu.Portal>
         <CoversPreview />
-        <Menu.Positioner sideOffset={4} alignOffset={-6} collisionPadding={8} className="z-40">
+        <Menu.Positioner {...submenuPosition} className="z-40">
           <Menu.Popup ref={floatingGround} className={menuPopup}>
             <ProjectMenuItems projects={projects} onSelect={openBoard} />
           </Menu.Popup>

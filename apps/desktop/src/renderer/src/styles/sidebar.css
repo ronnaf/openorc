@@ -110,30 +110,30 @@
 /* The scope's menu: a check on the chosen one, each project's icon and name, and its most pressing thread's
    mark at the row's end. The actions after them start in the icons' column. Long lists scroll inside
    the menu. */
-.sidebar-scope-menu {
+.menu-popup.sidebar-scope-menu {
   min-width: 220px;
 }
-/* The projects scroll on their own past eight and a half 36px rows, the half row showing there is
+/* The projects scroll on their own past eight and a half rows, the half row showing there is
    more, so the chosen project's actions and Add project stay in reach under them. In a short
    window the list gives way first, down to two rows. */
 .sidebar-scope-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-height: calc(2 * 36px + 2px);
-  max-height: calc(8.5 * 36px + 8 * 2px);
+  min-height: calc(2 * var(--menu-row-height) + 2px);
+  max-height: calc(8.5 * var(--menu-row-height) + 8 * 2px);
 }
 .sidebar-scope-icon {
   display: inline-flex;
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
   align-items: center;
   justify-content: center;
 }
 .sidebar-scope-icon > * {
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
 }
 .sidebar-scope-name {
   flex: 1;
@@ -147,9 +147,8 @@
   flex-shrink: 0;
   margin-left: 8px;
 }
-/* The check's 13px and the row's 10px gap. */
 .sidebar-scope-menu .sidebar-scope-action {
-  padding-left: 33px;
+  padding-left: calc(8px + 15px + 8px);
 }
 
 /* New thread, then the screens by name, 34px apart: an 18px glyph, a size over its name, filling the sidebar's 18px lead slot

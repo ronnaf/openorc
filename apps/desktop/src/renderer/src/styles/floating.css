@@ -202,9 +202,6 @@
   font-size: var(--text-sm);
 }
 
-/* Menus, all at one size: r16 with padding 6 and 34px r10 rows that take the fill step when
-   highlighted, 15px glyphs in the third ink, a hairline between kinds of action, the destructive one last. It never grows past the space Base UI measures between its anchor and the
-   window edge; it scrolls instead. */
 .menu-popup {
   display: flex;
   flex-direction: column;
@@ -237,9 +234,6 @@
     background-color var(--duration-quick) var(--ease-out),
     opacity var(--duration-leave) var(--ease-out) var(--row-delay, 0ms);
 }
-/* A row's glyph is 18px, a size over its name and in the name's own ink, as a sidebar row's is. Its tick and its
-   chevron are marks, not glyphs: they stay 15px and quiet. In the components layer so a glyph's own utilities
-   (text-transparent, invisible, text-ink) still win. */
 @layer components {
   .menu-item > svg {
     flex-shrink: 0;
@@ -282,6 +276,27 @@
   height: 0;
   margin: 6px 10px;
   border-top: var(--hairline) solid var(--line);
+}
+
+.menu-compact {
+  --menu-row-height: 26px;
+  min-width: 168px;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+}
+:where(.menu-compact) .menu-item {
+  min-height: var(--menu-row-height);
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+.menu-compact .menu-item > svg {
+  width: 15px;
+  height: 15px;
+}
+.menu-compact .menu-separator {
+  margin: 3px 8px;
 }
 
 /* Rows arrive after the shell, one --stagger apart from 80ms, capped at eight. */

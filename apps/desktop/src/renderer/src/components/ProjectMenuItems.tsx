@@ -12,7 +12,7 @@ export function ProjectMenuItems({ projects, onSelect }: { projects: readonly Pr
       {projects.map((project) => (
         <Menu.Item key={project.id} className={menuItem} onClick={() => onSelect(project.id)}>
           <span className="sidebar-scope-icon">
-            <ProjectLogo project={project} size={18} />
+            <ProjectLogo project={project} size={15} />
           </span>
           <span className="sidebar-scope-name">{project.name}</span>
         </Menu.Item>
