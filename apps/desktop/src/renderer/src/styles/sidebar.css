@@ -248,13 +248,16 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
 }
 /* What waits on the person or failed, and nothing else, in amber: centred in a 16px slot on the line row marks
    share, 24px in from the sidebar's edge. */
-.sidebar-count {
+.sidebar-count,
+.sidebar-section-count {
   flex-shrink: 0;
   min-width: 16px;
   margin-left: auto;
+  text-align: center;
+}
+.sidebar-count {
   font-size: var(--text-sm);
   line-height: var(--leading-18);
-  text-align: center;
   color: var(--warn);
 }
 
@@ -290,6 +293,7 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
 }
 .sidebar-workspaces {
   --workspace-row-inset: 6px;
+  --thread-title-inset: 34px;
 }
 .sidebar-browser-slot[hidden] {
   display: none;
@@ -471,36 +475,26 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
 .sidebar-section[data-open] + .sidebar-section {
   margin-top: 16px;
 }
-.sidebar-project {
-  --project-title-inset: 34px;
-}
 .sidebar-project[data-open] > .sidebar-thread-list {
   padding-top: var(--thread-row-gap);
 }
-.sidebar-project > .sidebar-thread-list {
-  /* Center the 16px status icon under the 18px project mark. */
-  --workspace-row-inset: 7px;
-}
-.sidebar-project .thread-lead-slot {
-  margin-right: calc(var(--project-title-inset) - var(--workspace-row-inset) - 16px - 8px);
+.sidebar-thread-list .thread-lead-slot {
+  margin-right: calc(var(--thread-title-inset) - var(--workspace-row-inset) - 16px - 8px);
 }
 .sidebar-thread-list {
+  --workspace-row-inset: 7px;
   --thread-row-gap: 2px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--thread-row-gap);
 }
-/* Inside an open project, a faint label over each day's rows after today's, which lead with none: Yesterday,
-   Previous 7 days, Previous 30 days, then each calendar month. It sits on the titles' line in the fourth ink, a
-   size under the project's name, with a hairline from 8px after the word to the rows' end. It belongs to the rows
-   under it: its words rest 4px over them, with 10px between it and the rows before, and one that leads the group
-   stands 4px clear of the project's name so the two lines of words do not crowd. */
 .sidebar-day-label {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
-  height: 22px;
-  padding: 0 8px 2px;
+  height: 24px;
+  margin: 0;
+  padding: 0 8px 0 var(--thread-title-inset);
   font-size: var(--text-xs);
   line-height: var(--leading-18);
   color: var(--ink-4);
@@ -508,14 +502,7 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
 .sidebar-day-label::after {
   content: "";
   flex: 1;
-  align-self: center;
   border-top: var(--hairline) solid var(--line);
-}
-.sidebar-day-label:first-child {
-  margin-top: 4px;
-}
-.sidebar-day-label:not(:first-child) {
-  margin-top: 10px;
 }
 /* A project's label keeps More and New thread at its end, shown on hover and focus in place of its count,
    the plus centred on the line the counts and row marks share. */
@@ -597,7 +584,7 @@ html[data-transparent-sidebar="true"] .sidebar-project-head:not([data-stuck]) {
 /* A label's lead slot gives back after it what the rows' inset took before it, so the words keep the screens' column
    at 42. */
 .sidebar-project-mark {
-  margin-right: calc(var(--project-title-inset) - var(--workspace-row-inset) - 18px - 4px);
+  margin-right: calc(var(--thread-title-inset) - var(--workspace-row-inset) - 18px - 4px);
 }
 .sidebar-edge-chevron {
   margin-right: calc(12px - var(--workspace-row-inset, 8px));
@@ -761,10 +748,6 @@ html[data-transparent-sidebar="true"] .sidebar-project-head:not([data-stuck]) {
 .sidebar-section[data-open] .sidebar-section-chevron {
   transform: rotate(90deg);
 }
-.sidebar-section-count {
-  margin-left: auto;
-}
-/* Empty, loading and load-more rows are faint rows lined up with the titles. */
 .browser-empty,
 .browser-load-more {
   display: flex;
@@ -782,12 +765,12 @@ button.browser-empty:hover,
 .browser-load-more:hover {
   color: var(--ink);
 }
-/* The list's own notes and paging line up with root titles; a sub thread's paging keeps its lead. */
-.browser-threads > :is(.browser-empty, .browser-load-more),
-.sidebar-thread-list > .browser-load-more {
+.browser-threads > :is(.browser-empty, .browser-load-more) {
   padding-left: 8px;
 }
-/* A project's "Show N more" keeps the rows' 32px, so it stays on their 34px pitch. */
+.sidebar-thread-list > :is(.browser-empty, .browser-load-more) {
+  padding-left: var(--thread-title-inset);
+}
 .sidebar-thread-list > .browser-load-more {
   min-height: 32px;
 }
@@ -915,7 +898,6 @@ button.browser-empty:hover,
   margin-right: auto;
 }
 .sidebar-account.sidebar-sign-in {
-  gap: 8px;
   font-size: var(--text-base);
   line-height: var(--leading-18);
   color: var(--ink-3);

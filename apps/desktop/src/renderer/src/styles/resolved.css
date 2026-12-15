@@ -14,7 +14,7 @@
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 8px 0 var(--project-title-inset);
+  padding: 0 8px 0 var(--thread-title-inset);
   border-radius: var(--radius-md);
   outline: 1px dashed transparent;
   outline-offset: -1px;
@@ -81,10 +81,6 @@
 }
 .project-resolved[data-drop] .resolved-check {
   color: var(--accent-ink);
-}
-/* Why it lists nothing lines up with the titles its rows would have. */
-.resolved-list > .browser-empty {
-  padding-left: 8px;
 }
 .resolved-list.motion-stagger > * {
   animation: resolved-row-arrive var(--duration-arrive) var(--ease-out) var(--motion-delay, 0ms) both;
