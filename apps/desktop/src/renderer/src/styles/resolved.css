@@ -5,10 +5,9 @@
 .project-resolved {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
 }
-.project-resolved:not(:first-child) {
-  margin-top: 8px;
+.project-resolved[data-open] {
+  gap: var(--thread-row-gap);
 }
 .resolved-toggle {
   display: flex;

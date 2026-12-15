@@ -475,6 +475,9 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
 .sidebar-project {
   --project-title-inset: 34px;
 }
+.sidebar-project[data-open] > .sidebar-thread-list {
+  padding-top: var(--thread-row-gap);
+}
 .sidebar-project > .sidebar-thread-list {
   /* Center the 16px status icon under the 18px project mark. */
   --workspace-row-inset: 7px;
@@ -483,9 +486,10 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
   margin-right: calc(var(--project-title-inset) - var(--workspace-row-inset) - 16px - 8px);
 }
 .sidebar-thread-list {
+  --thread-row-gap: 2px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--thread-row-gap);
 }
 /* Inside an open project, a faint label over each day's rows after today's, which lead with none: Yesterday,
    Previous 7 days, Previous 30 days, then each calendar month. It sits on the titles' line in the fourth ink, a
