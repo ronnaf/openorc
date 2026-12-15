@@ -16,10 +16,10 @@ export interface OrclingPickerChoices {
   blocked?: (orcling: Orcling) => { label: string; reason: string } | undefined;
 }
 
-export type RowProps = { disabled?: boolean | undefined; closeOnSelect: boolean; close: () => void; moveRowFocus: (event: KeyboardEvent<HTMLButtonElement>) => void };
+export type RowProps = { disabled?: boolean | undefined; close: () => void; moveRowFocus: (event: KeyboardEvent<HTMLButtonElement>) => void };
 
 /** Orclings the picker offers, each with the model it brings. */
-export function OrclingRows({ orclings, models, disabled, closeOnSelect, close, moveRowFocus }: RowProps & { orclings: OrclingPickerChoices | undefined; models: ModelOption[] }) {
+export function OrclingRows({ orclings, models, disabled, close, moveRowFocus }: RowProps & { orclings: OrclingPickerChoices | undefined; models: ModelOption[] }) {
   const enabled = useEnabledHarnesses();
   const options = orclings?.options.filter((orcling) => enabled.includes(orcling.settings.agent)) ?? [];
   if (orclings?.unavailable) return <p className="model-picker-message">{orclings.unavailable}</p>;
@@ -47,7 +47,7 @@ export function OrclingRows({ orclings, models, disabled, closeOnSelect, close, 
             data-tip={blocked?.reason ?? `${orcling.name} · ${model?.label ?? orcling.settings.model}`}
             onClick={() => {
               orclings.onSelect(orcling);
-              if (closeOnSelect) close();
+              close();
             }}
             onKeyDown={moveRowFocus}
           >

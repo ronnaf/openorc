@@ -157,7 +157,7 @@ app.whenReady().then(async () => {
 
     // The single model panel must stay inside the conversation pane; the
     // native preview would cover any portion beyond its left edge.
-    await read(`document.querySelector('button[aria-label="Model and effort"]').click()`);
+    await read(`document.querySelector('button[aria-label="Choose model"]').click()`);
     await until(`document.querySelector('.model-picker-popup')`, "model picker");
     const popup = await read(`(function(){ var r=document.querySelector('.model-picker-popup').getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom}; })()`);
     assert.ok(popup.left >= 8 && popup.right <= pane.x - 8, `model picker enters the native preview: ${JSON.stringify({ popup, pane })}`);

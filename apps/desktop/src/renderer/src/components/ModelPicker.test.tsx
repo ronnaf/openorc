@@ -1,8 +1,10 @@
-import { defaultOrclingLook, type ModelOption, type Orcling, type SystemInfo } from "@openorc/protocol";
+import { defaultOrclingLook, type ModelOption, type Orcling, type SystemInfo, type ThreadSummary } from "@openorc/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useConversationSettings } from "../lib/client";
+import { useThreadAccounts } from "../lib/use-thread-accounts";
 import { ComposerModelPicker, defaultChoice, ModelPicker, type ModelChoice } from "./ModelPicker";
 
 const mocks = vi.hoisted(() => ({ call: vi.fn(), navigate: vi.fn() }));
@@ -93,19 +95,25 @@ describe("ModelPicker", () => {
         changed(next);
         setChoice(next);
       };
-      return composer ? <ComposerModelPicker value={choice} onChange={onChange} modelSelector={<span>Model selector</span>} /> : <ModelPicker value={choice} onChange={onChange} />;
+      return composer ? <ComposerModelPicker value={choice} onChange={onChange} /> : <ModelPicker value={choice} onChange={onChange} />;
     }
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <Fixture />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: composer ? "Model and effort" : "Big" }));
-    const selector = await screen.findByRole("combobox", { name: "Reasoning effort" });
-    expect((selector as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("Default");
+    fireEvent.click(await screen.findByRole("button", { name: composer ? "Reasoning effort" : "Big" }));
     expect(screen.queryByRole("slider", { name: "Reasoning effort" })).toBeNull();
     expect(screen.queryByTestId("effort-galaxy")).toBeNull();
-    fireEvent.change(selector, { target: { value: "2" } });
+    if (composer) {
+      expect(screen.getByRole("button", { name: "Default", pressed: true })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Deep-analysis" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reasoning effort" }));
+    } else {
+      const selector = await screen.findByRole("combobox", { name: "Reasoning effort" });
+      expect((selector as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("Default");
+      fireEvent.change(selector, { target: { value: "2" } });
+    }
     expect(changed).toHaveBeenLastCalledWith({ agent: "opencode", model: model.id, effort: "deep-analysis" });
     fireEvent.click(screen.getByRole("button", { name: "Reset effort to model default" }));
     expect(changed).toHaveBeenLastCalledWith({ agent: "opencode", model: model.id, effort: "default" });
@@ -118,20 +126,19 @@ describe("ModelPicker", () => {
       const value: ModelChoice = { agent: "codex", model: "gpt", effort: "low", fastMode };
       render(
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          {composer ? <ComposerModelPicker value={value} onChange={() => {}} modelSelector={<span>Model selector</span>} /> : <ModelPicker value={value} onChange={() => {}} />}
+          {composer ? <ComposerModelPicker value={value} onChange={() => {}} /> : <ModelPicker value={value} onChange={() => {}} />}
         </QueryClientProvider>,
       );
-      fireEvent.click(await screen.findByRole("button", { name: composer ? "Model and effort" : /^GPT Low/ }));
-      // The slider only appears once the catalog has loaded the model's efforts.
-      await screen.findByRole("slider", { name: "Reasoning effort" });
+      fireEvent.click(await screen.findByRole("button", { name: composer ? "Reasoning effort" : /^GPT Low/ }));
+      await screen.findByRole(composer ? "group" : "slider", { name: composer ? "Effort levels" : "Reasoning effort" });
     }
     await open(false);
-    expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
+    expect(screen.queryByRole(composer ? "switch" : "button", { name: "Fast mode" })).toBeNull();
     expect(screen.queryByText(/Usage credits are off/)).toBeNull();
     cleanup();
     await open(true);
-    const fast = screen.getByRole("button", { name: "Fast mode" });
-    expect(fast.getAttribute("data-blocked")).toBe("true");
+    const fast = screen.getByRole(composer ? "switch" : "button", { name: "Fast mode" });
+    expect(fast.closest("[data-blocked]")?.getAttribute("data-blocked")).toBe("true");
     expect((fast as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -148,7 +155,7 @@ describe("ModelPicker", () => {
     expect(screen.queryByText(/effort options/)).toBeNull();
   });
 
-  it("offers ultracode as the last Claude stop and explains it beneath the slider", async () => {
+  it("offers Ultracode with its explanation in the effort menu", async () => {
     const opus: ModelOption = { id: "claude-opus-5", agent: "claude", label: "Opus", efforts: ["low", "medium", "high", "xhigh", "max", "ultracode"], defaultEffort: "medium", isDefault: true };
     mocks.call.mockImplementation(async (method) => (method === "agents.modelCatalog" ? { models: [opus], providers: [] } : info));
     function Fixture() {
@@ -160,14 +167,14 @@ describe("ModelPicker", () => {
         <Fixture />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Model and effort" }));
-    const slider = await screen.findByRole("slider", { name: "Reasoning effort" });
-    expect(slider.getAttribute("max")).toBe("5");
-    expect(screen.queryByText("Extra high + workflows")).toBeNull();
-    fireEvent.change(slider, { target: { value: "5" } });
-    expect(slider.getAttribute("aria-valuetext")).toBe("Ultracode");
-    expect(screen.getByText("Extra high + workflows")).toBeTruthy();
-    expect(slider.closest(".composer-effort-slider")?.getAttribute("data-ultracode")).toBe("true");
+    const chip = await screen.findByRole("button", { name: "Reasoning effort" });
+    fireEvent.click(chip);
+    const ultra = screen.getByRole("button", { name: "Ultracode" });
+    expect(ultra.dataset["tip"]).toBe("Extra high + workflows");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Max" }), { key: "End" });
+    expect(document.activeElement).toBe(ultra);
+    fireEvent.click(ultra);
+    expect(chip.textContent).toBe("Ultracode");
   });
   it("shows only the current effort word beside the model, one gap from it, and follows a change", async () => {
     const opus: ModelOption = { id: "claude-opus-5", agent: "claude", label: "Opus", efforts: ["low", "medium", "high", "xhigh", "max", "ultracode"], defaultEffort: "medium", isDefault: true };
@@ -181,15 +188,15 @@ describe("ModelPicker", () => {
         <Fixture />
       </QueryClientProvider>,
     );
-    const trigger = await screen.findByRole("button", { name: "Model and effort" });
+    const trigger = await screen.findByRole("button", { name: "Reasoning effort" });
     const effort = () => trigger.querySelector(".composer-model-effort")?.textContent;
     await waitFor(() => expect(effort()).toBe("Low"));
     fireEvent.click(trigger);
-    fireEvent.change(await screen.findByRole("slider", { name: "Reasoning effort" }), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Extra high" }));
     expect(effort()).toBe("Extra high");
     expect(trigger.querySelectorAll(".composer-model-effort *")).toHaveLength(0);
   });
-  it("keeps model selection and effort in one composer panel", async () => {
+  it("separates the composer menus and carries only compatible effort to the next model", async () => {
     const gpt: ModelOption = { ...models[0]!, fastMode: { supported: true } };
     const plus: ModelOption = { ...gpt, id: "gpt-plus", label: "GPT Plus", defaultEffort: "high", isDefault: false };
     const catalog = [gpt, plus, { ...plus, id: "gpt-deep", label: "GPT Deep", efforts: ["medium", "high"] }];
@@ -203,24 +210,25 @@ describe("ModelPicker", () => {
         <Fixture />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Model and effort" }));
-    expect(screen.getByRole("dialog", { name: "Model and effort" })).toBeTruthy();
-    expect(document.querySelectorAll(".menu-popup")).toHaveLength(0);
-    expect(screen.getByRole("group", { name: "Model providers" }).contains(screen.getByRole("button", { name: "Fast mode" }))).toBe(true);
+    const model = await screen.findByRole("button", { name: "Choose model" });
+    fireEvent.click(model);
+    expect(screen.getByRole("dialog", { name: "Choose a model" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Fast mode" })).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
     const search = screen.getByRole("textbox", { name: "Search models" });
     expect(document.activeElement).not.toBe(search);
     await waitFor(() => expect((screen.getByRole("button", { name: /GPT default/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.keyDown(search, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /GPT default/ }));
     fireEvent.click(screen.getByRole("button", { name: "GPT Plus" }));
-    expect(screen.getByRole("dialog", { name: "Model and effort" })).toBeTruthy();
-    // The chosen effort follows to a model that offers it, and gives way to the model's default where it does not.
-    expect(screen.getByRole("slider", { name: "Reasoning effort" }).getAttribute("aria-valuetext")).toBe("Low");
-    expect(screen.getByRole("button", { name: "GPT Plus" }).getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Reasoning effort" }).textContent).toBe("Low");
+    fireEvent.click(model);
+    expect(screen.getByRole("button", { name: "GPT Plus", pressed: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "GPT Deep" }));
-    expect(screen.getByRole("slider", { name: "Reasoning effort" }).getAttribute("aria-valuetext")).toBe("High");
+    expect(screen.getByRole("button", { name: "Reasoning effort" }).textContent).toBe("High");
   });
-  it("keeps the rocket for Fast and the galaxy at maximum effort", async () => {
+  it("keeps Fast independent of the named effort choices", async () => {
     const astra: ModelOption = {
       id: "gpt-6-astra",
       agent: "codex",
@@ -240,17 +248,18 @@ describe("ModelPicker", () => {
         <Fixture />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Model and effort" }));
-    const fast = await screen.findByRole("button", { name: "Fast mode" });
-    await waitFor(() => expect((fast as HTMLButtonElement).disabled).toBe(false));
+    const chip = await screen.findByRole("button", { name: "Reasoning effort" });
+    fireEvent.click(chip);
+    const fast = screen.getByRole("switch", { name: "Fast mode" });
     fireEvent.click(fast);
-    expect(screen.getByTestId("fast-mode-rocket")).toBeTruthy();
-    expect(document.querySelector(".composer-effort-thumb")).toBeNull();
-    const slider = screen.getByRole("slider", { name: "Reasoning effort" });
-    fireEvent.change(slider, { target: { value: "5" } });
-    expect(slider.getAttribute("aria-valuetext")).toBe("Ultra");
-    expect(screen.getByTestId("effort-galaxy")).toBeTruthy();
-    expect(slider.closest(".composer-effort-slider")?.getAttribute("data-max")).toBe("true");
+    expect(chip.querySelector(".composer-fast-indicator")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ultra" }));
+    expect(chip.textContent).toBe("Ultra");
+    fireEvent.click(chip);
+    expect(screen.getByRole("switch", { name: "Fast mode", checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset effort to model default" }));
+    expect(chip.textContent).toBe("Medium");
+    expect(chip.querySelector(".composer-fast-indicator")).toBeTruthy();
   });
   it("uses one provider panel, scopes search to the selected provider, and closes after selection", async () => {
     const onChange = vi.fn();
@@ -287,10 +296,152 @@ describe("ModelPicker", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("selects a model from a provider's tab and finds each agent's earlier choice again", async () => {
+  it("compares both Claude accounts from a Codex thread and saves the chosen provider before switching accounts", async () => {
+    const thread = { id: "thread", agent: "codex", model: "gpt", activity: "idle", claudeAccountId: "mine", mode: "act", permissionMode: "trusted" } as ThreadSummary;
+    const signedIn = { ...info, harnesses: info.harnesses.map((row) => ({ ...row, state: "ready" })) };
+    let finishSave!: () => void;
+    const saved = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    mocks.call.mockImplementation(async (method, params) => {
+      if (method === "agents.modelCatalog") return { models, providers: [] };
+      if (method === "agents.models") return models;
+      if (method === "system.info") return signedIn;
+      if (method === "app.settings.get") return { enabledHarnesses: ["codex", "claude"] };
+      if (method === "claude.accounts.list")
+        return {
+          defaultId: "mine",
+          accounts: [
+            { id: "mine", name: "My Claude", status: "ready" },
+            { id: "work", name: "Work Claude", status: "ready" },
+          ],
+        };
+      if (method === "providers.usage")
+        return { status: "available", windows: [{ id: "seven_day", label: "Weekly", usedPercent: params.claudeAccountId === "work" ? 13 : 21, remainingPercent: null }] };
+      if (method === "threads.update") return saved;
+      return {};
+    });
+    function Picker({ activity }: { activity: ThreadSummary["activity"] }) {
+      const settings = useConversationSettings({ thread, activeRun: undefined });
+      const accounts = useThreadAccounts({ ...thread, activity }, null, settings.queueClaudeAccount);
+      return <ComposerModelPicker value={settings.choice} accounts={accounts} onChange={settings.selectModel} />;
+    }
+    const client = new QueryClient();
+    const show = (activity: ThreadSummary["activity"]) => (
+      <QueryClientProvider client={client}>
+        <Picker activity={activity} />
+      </QueryClientProvider>
+    );
+    const ui = render(show("running"));
+    fireEvent.click(await screen.findByRole("button", { name: "Choose model" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Provider & account" }));
+    const mine = await screen.findByRole("button", { name: /^My Claude Week 79% left/ });
+    fireEvent.click(mine);
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Sonnet/ }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Provider & account" }));
+    const work = await screen.findByRole("button", { name: /^Work Claude Week 87% left/ });
+    expect(screen.queryByRole("button", { name: /^Claude Code/ })).toBeNull();
+    fireEvent.click(work);
+    const sonnet = await screen.findByRole<HTMLButtonElement>("button", { name: /^Sonnet/ });
+    expect(sonnet.disabled).toBe(true);
+    expect(sonnet.getAttribute("aria-description")).toBe("Switch accounts when this turn ends.");
+    fireEvent.click(sonnet);
+    expect(screen.getByRole("button", { name: "Provider & account" }).textContent).toContain("Work Claude");
+    expect(screen.getByRole("button", { name: "Choose model" }).textContent).toContain("GPT");
+    expect(mocks.call).toHaveBeenCalledWith("agents.modelCatalog", { claudeAccountId: "work" });
+    expect(mocks.call).not.toHaveBeenCalledWith("threads.update", expect.anything());
+    expect(mocks.call).not.toHaveBeenCalledWith("threads.switchClaudeAccount", expect.anything());
+    ui.rerender(show("idle"));
+    await waitFor(() => expect(sonnet.disabled).toBe(false));
+    expect(mocks.call).not.toHaveBeenCalledWith("threads.update", expect.anything());
+    fireEvent.click(sonnet);
+    await waitFor(() => expect(mocks.call).toHaveBeenCalledWith("threads.update", { id: "thread", patch: expect.objectContaining({ agent: "claude", model: "sonnet" }) }));
+    expect(mocks.call).not.toHaveBeenCalledWith("threads.switchClaudeAccount", expect.anything());
+    finishSave();
+    await waitFor(() => expect(mocks.call).toHaveBeenCalledWith("threads.switchClaudeAccount", { id: "thread", claudeAccountId: "work" }));
+  });
+
+  it("shows a weekly-only limit without a leading separator in both composer menus", async () => {
+    mocks.call.mockImplementation(async (method) => {
+      if (method === "agents.modelCatalog") return { models, providers: [] };
+      if (method === "providers.usage") return { status: "available", windows: [{ id: "seven_day", label: "Weekly", usedPercent: 6, remainingPercent: null }] };
+      return info;
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ComposerModelPicker value={{ agent: "codex", model: "gpt", effort: null }} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Choose model" }));
+    const header = await screen.findByRole("button", { name: "Provider & account" });
+    await within(header).findByText("94%");
+    fireEvent.click(header);
+    const codex = await screen.findByRole("button", { name: /^Codex Week 94% left$/ });
+    for (const row of [header, codex]) {
+      expect(row.textContent).not.toContain("·");
+      expect(row.textContent).not.toContain("5h");
+    }
+  });
+
+  it("compares account limits before switching and explains a locked account on demand", async () => {
+    const choose = vi.fn();
+    const accounts = {
+      current: "mine",
+      choose,
+      blocked: "Accounts are kept separate, so this conversation stays on its account.",
+      accounts: [
+        { id: "mine", name: "Personal", status: "ready" as const },
+        { id: "work", name: "Work", status: "ready" as const },
+      ],
+    };
+    mocks.call.mockImplementation(async (method, params) => {
+      if (method === "agents.modelCatalog") return { models, providers: [] };
+      if (method === "providers.usage") {
+        const work = params.claudeAccountId === "work";
+        return {
+          status: "available",
+          windows: [
+            { id: "five_hour", label: "5-hour", usedPercent: work ? 100 : 70, remainingPercent: null },
+            { id: "seven_day", label: "Weekly", usedPercent: work ? 18 : 39, remainingPercent: null },
+          ],
+        };
+      }
+      return { ...info, harnesses: info.harnesses.map((row) => ({ ...row, state: "ready" })) };
+    });
+    const client = new QueryClient();
+    const show = (blocked?: string) => (
+      <QueryClientProvider client={client}>
+        <ComposerModelPicker value={{ agent: "claude", model: "sonnet", effort: null }} onChange={vi.fn()} accounts={{ ...accounts, blocked }} />
+      </QueryClientProvider>
+    );
+    const ui = render(show(accounts.blocked));
+    fireEvent.click(await screen.findByRole("button", { name: "Choose model" }));
+    const header = await screen.findByRole("button", { name: "Provider & account" });
+    await within(header).findByText("30%");
+    expect(within(header).getByText("61%")).toBeTruthy();
+    expect(screen.queryByText(accounts.blocked)).toBeNull();
+    fireEvent.click(header);
+    const work = await screen.findByRole("button", { name: /^Work/ });
+    await within(work).findByText("0%");
+    expect(within(work).getByText("82%")).toBeTruthy();
+    expect(work.getAttribute("aria-disabled")).toBe("true");
+    expect(work.dataset["tipDetail"]).toBe(accounts.blocked);
+    fireEvent.click(work);
+    expect(choose).not.toHaveBeenCalled();
+    ui.rerender(show());
+    fireEvent.click(work);
+    expect(choose).not.toHaveBeenCalled();
+    expect(header.textContent).toContain("Work");
+    const model = await screen.findByRole("button", { name: /^Sonnet/ });
+    expect(model.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(model);
+    expect(choose).toHaveBeenCalledWith("work");
+  });
+
+  it("previews providers without changing the composer and discards the preview on close", async () => {
     const states: Partial<Record<string, SystemInfo["harnesses"][number]["state"]>> = { claude: "ready", opencode: "sign_in" };
     const signedIn: SystemInfo = { ...info, harnesses: info.harnesses.map((row) => ({ ...row, state: states[row.id] ?? row.state })) };
-    mocks.call.mockImplementation(async (method) => (method === "agents.modelCatalog" ? { models, providers: [] } : signedIn));
+    mocks.call.mockImplementation(async (method) => (method === "agents.modelCatalog" ? { models, providers: [{ agent: "opencode", message: "Catalog unavailable" }] } : signedIn));
     const selected = vi.fn();
     function Fixture() {
       const [choice, setChoice] = useState<ModelChoice>({ agent: "codex", model: "gpt", effort: "high" });
@@ -305,24 +456,35 @@ describe("ModelPicker", () => {
         <Fixture />
       </QueryClientProvider>,
     );
-    const trigger = await screen.findByRole("button", { name: "Model and effort" });
+    const trigger = await screen.findByRole("button", { name: "Choose model" });
     fireEvent.click(trigger);
     await waitFor(() => expect((screen.getByRole("button", { name: /GPT default/ }) as HTMLButtonElement).disabled).toBe(false));
 
-    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
-    expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({ agent: "claude", model: "sonnet" }));
-    expect(screen.getByRole("button", { name: /^Sonnet/ }).getAttribute("aria-pressed")).toBe("true");
-    expect(trigger.textContent).toContain("Sonnet");
-    expect(screen.getByRole("dialog", { name: "Model and effort" })).toBeTruthy();
+    expect(screen.queryByText(/Catalog unavailable/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Provider & account" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+    expect(selected).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Sonnet/ }).getAttribute("aria-pressed")).toBe("false");
+    expect(trigger.textContent).toContain("GPT");
+    expect(screen.getByRole("dialog", { name: "Choose a model" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Codex" }));
-    expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({ agent: "codex", model: "gpt", effort: "high" }));
+    fireEvent.click(screen.getByRole("button", { name: "Provider & account" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Codex/ }));
+    expect(selected).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /GPT default/ }).getAttribute("aria-pressed")).toBe("true");
 
     // A provider that isn't signed in only shows its models.
-    fireEvent.click(screen.getByRole("button", { name: "OpenCode · Sign in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Provider & account" }));
+    fireEvent.click(screen.getByRole("button", { name: /OpenCode.*Sign in/ }));
+    expect(screen.getByText(/Catalog unavailable/)).toBeTruthy();
     expect(rows()).toEqual(["Bigdefault", "Acme Fast"]);
-    expect(selected).toHaveBeenCalledTimes(2);
+    expect(selected).not.toHaveBeenCalled();
     expect(trigger.textContent).toContain("GPT");
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("button", { name: /GPT default/ })).toBeTruthy();
+    expect(selected).not.toHaveBeenCalled();
   });
 
   it("keeps a chosen Orcling when a provider's tab opens", async () => {
@@ -334,10 +496,11 @@ describe("ModelPicker", () => {
         <ComposerModelPicker value={orcling.settings} onChange={onChange} orclings={{ options: [orcling], selectedId: "scout", onSelect: vi.fn() }} />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Model and effort" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Choose model" }));
     expect(await screen.findByRole("button", { name: /^Scout/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Provider & account" }));
     // Sign-in hints show once the providers' status has loaded.
-    await screen.findByRole("button", { name: "Claude Code · Sign in" });
+    await screen.findByRole("button", { name: /Claude Code.*Sign in/ });
     fireEvent.click(screen.getByRole("button", { name: "OpenCode" }));
     expect(rows()).toEqual(["Bigdefault", "Acme Fast"]);
     expect(onChange).not.toHaveBeenCalled();
@@ -506,6 +669,82 @@ it("retains a saved selection when refresh marks its model unavailable and block
   expect(onChange).not.toHaveBeenCalled();
 });
 
+it("shows the newest Claude families, searches hidden versions, and keeps an older selection visible", async () => {
+  const labels = [
+    "Opus 5.5",
+    "Fable 5.2",
+    "Sonnet 5.5",
+    "Haiku 5.5",
+    "Fable 5.1",
+    "Haiku 4.5",
+    "Sonnet 5",
+    "Opus 5",
+    "Fable 5",
+    "Opus 4.8",
+    "Opus 4.7",
+    "Opus 4.6",
+    "Sonnet 4.6",
+    "Mythos 5.2",
+    "Mythos 5.1",
+    "Opus 4.5",
+  ];
+  const catalog = labels.map((label) => ({ ...models[1]!, id: label, label, isDefault: label === "Sonnet 5.5", legacy: label === "Opus 4.5" }));
+  mocks.call.mockImplementation(async (method) => {
+    if (method === "agents.modelCatalog") return { models: catalog, providers: [] };
+    return { ...info, harnesses: info.harnesses.map((row) => ({ ...row, state: "ready" })) };
+  });
+  function Picker() {
+    const [choice, setChoice] = useState<ModelChoice>({ agent: "claude", model: "Sonnet 5.5", effort: null });
+    return <ComposerModelPicker value={choice} onChange={setChoice} />;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Picker />
+    </QueryClientProvider>,
+  );
+  const trigger = await screen.findByRole("button", { name: "Choose model" });
+  fireEvent.click(trigger);
+  const more = await screen.findByRole("button", { name: "More models · 11" });
+  const latest = ["Opus 5.5", "Fable 5.2", "Sonnet 5.5default", "Haiku 5.5", "Mythos 5.2"];
+  expect(rows()).toEqual(latest);
+  fireEvent.click(more);
+  expect(rows()).toHaveLength(16);
+  const flyout = await screen.findByRole("dialog", { name: "More models" });
+  expect(within(flyout).getAllByRole("button")).toHaveLength(11);
+  expect(within(flyout).queryByText("Opus 5.5")).toBeNull();
+  fireEvent.keyDown(flyout, { key: "ArrowLeft" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "More models" })).toBeNull());
+  expect(rows()).toEqual(latest);
+  const search = screen.getByLabelText("Search models");
+  fireEvent.change(search, { target: { value: "opus 4.5" } });
+  expect(rows()).toEqual(["Opus 4.5legacy"]);
+  fireEvent.change(search, { target: { value: "fable 5.1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Fable 5.1" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(trigger);
+  expect(await screen.findByRole("button", { name: "More models · 10" })).toBeTruthy();
+  expect(rows()).toEqual(["Fable 5.1", ...latest]);
+  fireEvent.click(screen.getByRole("button", { name: "More models · 10" }));
+  expect(new Set(rows()).size).toBe(16);
+  expect(rows()).toHaveLength(16);
+  fireEvent.click(screen.getByRole("button", { name: "Opus 4.7" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger.textContent).toContain("Opus 4.7");
+});
+
+it("keeps Codex variants distinct and compares version numbers even out of order", async () => {
+  const catalog = ["GPT-6.2-Astra", "GPT-6-Sol", "GPT-6.10-Astra", "GPT-6.1-Sol", "GPT-6-Luna"].map((label) => ({ ...models[0]!, label, id: label, isDefault: false }));
+  mocks.call.mockImplementation(async (method) => (method === "agents.modelCatalog" ? { models: catalog, providers: [] } : info));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ComposerModelPicker value={{ agent: "codex", model: "GPT-6-Luna", effort: null }} onChange={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Choose model" }));
+  await screen.findByRole("button", { name: "More models · 2" });
+  expect(rows()).toEqual(["GPT-6.10-Astra", "GPT-6.1-Sol", "GPT-6-Luna"]);
+});
+
 it("finds legacy models by search, labels them, and never picks one by default", async () => {
   const legacy: ModelOption = {
     id: "gpt-old",
@@ -550,11 +789,13 @@ it.each([false, true])("offers only enabled agents even when a cached catalog an
       )}
     </QueryClientProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: composer ? "Model and effort" : "Choose a model" }));
-  await screen.findByRole("button", { name: "Codex" });
+  fireEvent.click(await screen.findByRole("button", { name: composer ? "Choose model" : "Choose a model" }));
+  if (composer) fireEvent.click(screen.getByRole("button", { name: "Provider & account" }));
+  await screen.findByRole("button", { name: /^Codex/ });
   expect(screen.queryByRole("button", { name: "OpenCode" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Oh My Pi/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Cursor/ })).toBeNull();
+  if (composer) fireEvent.keyDown(screen.getByRole("button", { name: /^Codex/ }), { key: "ArrowLeft" });
   expect(rows()).toEqual(["GPTdefault"]);
 });

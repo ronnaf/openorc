@@ -16,6 +16,7 @@ export interface PickerAccounts {
   choose: (id: string) => void;
   /** Why choosing is off for now, as while a turn runs. */
   blocked?: string | undefined;
+  canPreviewWhileBlocked?: boolean;
   /** A switch that failed, in its own words. */
   error?: string | undefined;
   /** Forgets a failed switch once the picker closes. */
@@ -39,9 +40,9 @@ export interface PickerAccounts {
 
 /** A report this young answers at once from what any reader last fetched; only older ones ask the CLI again. */
 const USAGE_AGE_MS = 5 * 60_000;
-const usageParams = (claudeAccountId: string): RpcParams<"providers.usage"> => ({ provider: "claude", claudeAccountId, maxAgeMs: USAGE_AGE_MS });
+export const claudeUsageParams = (claudeAccountId: string): RpcParams<"providers.usage"> => ({ provider: "claude", claudeAccountId, maxAgeMs: USAGE_AGE_MS });
 
-const unavailable: Record<ClaudeAccountConnection["status"], string | null> = {
+export const accountStatus: Record<ClaudeAccountConnection["status"], string | null> = {
   ready: null,
   signing_in: "Signing in",
   signed_out: "Signed out",
@@ -55,7 +56,7 @@ const readable = (accounts: PickerAccounts["accounts"]) => accounts.filter((acco
 /** Starts each account's usage read as the pointer or focus reaches the picker's trigger, so its rows fill as they show. */
 export function warmAccountUsage(accounts: PickerAccounts | undefined) {
   const warm = () => {
-    const usage = accounts?.usage ?? usageParams;
+    const usage = accounts?.usage ?? claudeUsageParams;
     for (const account of readable(accounts?.accounts ?? [])) void ensureRpc("providers.usage", usage(account.id)).catch(() => undefined);
   };
   return { onPointerEnter: warm, onFocus: warm };
@@ -81,7 +82,7 @@ function useAccountUsage(accounts: PickerAccounts | undefined) {
   const ready = readable(accounts?.accounts ?? []);
   const reads = useRpcs(
     "providers.usage",
-    ready.map((account) => (accounts?.usage ?? usageParams)(account.id)),
+    ready.map((account) => (accounts?.usage ?? claudeUsageParams)(account.id)),
     { staleTime: 60_000 },
   );
   return (id: string) => {
@@ -115,7 +116,7 @@ export function useRailAccounts(accounts: PickerAccounts | undefined, disabled: 
   if (!railed) return null;
   const entries = railed.accounts.map((account): RailAccount => {
     const current = account.id === railed.current;
-    const reason = current ? null : (unavailable[account.status] ?? railed.blocked ?? null);
+    const reason = current ? null : (accountStatus[account.status] ?? railed.blocked ?? null);
     const said = reason ?? usageOf(account.id)?.title;
     return {
       id: account.id,
@@ -140,7 +141,7 @@ function AccountHead({ accounts }: { accounts: PickerAccounts }) {
   useEffect(() => () => clearError.current?.(), []);
   const account = accounts.accounts.find((each) => each.id === accounts.current);
   const apart = accounts.current === accounts.outside ? "Not in this project" : null;
-  const said = (account && unavailable[account.status]) ?? apart ?? (account && usageOf(account.id)?.line);
+  const said = (account && accountStatus[account.status]) ?? apart ?? (account && usageOf(account.id)?.line);
   return (
     <div className="model-picker-group" role="group" aria-label="Claude account">
       <div className="model-picker-account-head">
@@ -235,7 +236,7 @@ function AccountRows({ accounts, disabled, moveRowFocus }: { accounts: PickerAcc
       ) : null}
       {accounts.accounts.map((account) => {
         const current = account.id === accounts.current;
-        const reason = current ? null : unavailable[account.status];
+        const reason = current ? null : accountStatus[account.status];
         const apart = account.id === accounts.outside ? "Not in this project" : null;
         const usage = usageOf(account.id);
         return (

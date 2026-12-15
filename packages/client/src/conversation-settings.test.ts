@@ -38,6 +38,55 @@ it("saves rapid choices in order and holds send until both writes finish", async
   expect(call.mock.calls.filter(([method]) => method === "threads.update").map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ mode: "plan" }, { mode: "act" }]);
 });
 
+it("holds send for the Claude account switch after the model save", async () => {
+  let finishSwitch!: () => void;
+  const switched = new Promise<void>((resolve) => {
+    finishSwitch = resolve;
+  });
+  const order: string[] = [];
+  call.mockImplementation(async (method) => {
+    if (method === "threads.update") order.push("model");
+    return {};
+  });
+  const { result } = renderHook(() => client.useConversationSettings({ thread, activeRun: undefined }), { wrapper });
+  act(() => {
+    result.current.selectModel({ agent: "claude", model: "sonnet", effort: null });
+    result.current.queueClaudeAccount(() => {
+      order.push("account");
+      return switched;
+    });
+  });
+  const sending = result.current.waitForSave().then(() => order.push("send"));
+  await waitFor(() => expect(order).toEqual(["model", "account"]));
+  await act(async () => {
+    finishSwitch();
+    await sending;
+  });
+  expect(order).toEqual(["model", "account", "send"]);
+});
+
+it("retries the model before switching accounts and blocks send if the switch fails", async () => {
+  let refuse = true;
+  call.mockImplementation(async (method) => {
+    if (method === "threads.update" && refuse) throw new Error("Model refused");
+    return {};
+  });
+  const { result } = renderHook(() => client.useConversationSettings({ thread, activeRun: undefined }), { wrapper });
+  let attempts = 0;
+  act(() => {
+    result.current.selectModel({ agent: "claude", model: "sonnet", effort: null });
+    result.current.queueClaudeAccount(async () => {
+      if (++attempts === 1) throw new Error("Account refused");
+    });
+  });
+  await expect(result.current.waitForSave()).rejects.toThrow("Model refused");
+  expect(attempts).toBe(0);
+  refuse = false;
+  await expect(result.current.waitForSave()).rejects.toThrow("Account refused");
+  await result.current.waitForSave();
+  expect(attempts).toBe(2);
+});
+
 const updates = () => call.mock.calls.filter(([method]) => method === "threads.update").map(([, input]) => (input as { patch: unknown }).patch);
 
 it("blocks send after a failed save, and the next send saves it again before it goes", async () => {

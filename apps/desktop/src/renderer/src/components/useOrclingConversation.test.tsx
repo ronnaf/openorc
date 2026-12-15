@@ -57,7 +57,8 @@ const show = () =>
   );
 const askable = () => screen.getAllByRole("listitem").map((item) => item.textContent);
 async function orclingRow(name: string): Promise<HTMLButtonElement> {
-  fireEvent.click(await screen.findByRole("button", { name: "Model and effort" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Choose model" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Provider & account" }));
   fireEvent.click(await screen.findByRole("button", { name: "Orclings" }));
   return screen.findByRole<HTMLButtonElement>("button", { name: new RegExp(`^${name}`) });
 }

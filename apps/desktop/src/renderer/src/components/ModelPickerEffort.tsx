@@ -1,11 +1,12 @@
 import { Popover } from "@base-ui/react/popover";
 import type { ModelChoice } from "@openorc/client";
 import { ULTRACODE_EFFORT, effortHint, effortLabel, type AgentKind, type ModelOption } from "@openorc/protocol";
-import { useId, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { EffortGalaxy } from "./EffortGalaxy";
 import { FastModeRocket } from "./FastModeRocket";
-import { RotateCcw, Zap } from "./icons";
-import { Select } from "./ui";
+import { Check, RotateCcw, Zap } from "./icons";
+import { HostedControlReason } from "./HostedControlReason";
+import { Select, Switch } from "./ui";
 
 /** How the Fast description opens: silent when Fast is off, and a request the catalog says cannot run is not called requested. */
 export function fastStatus(fast: boolean, blocked: boolean): string {
@@ -96,89 +97,88 @@ function EffortFooter({
   );
 }
 
-/** The composer's effort popup: Fast, reset and the effort control around the model selector. */
 export function ComposerEffortPanel({
   value,
-  current,
   onChange,
-  disabled,
   efforts,
   index,
-  label,
   defaultEffort,
   fast,
-  fastAvailable,
+  showSpeed,
+  fastReason,
   fastBlocked,
   fastHint,
-  hint,
-  failed,
-  children,
-}: EffortSettings & { label: string; fastAvailable: boolean; hint: string | null; children: ReactNode }) {
-  const fastDescriptionId = useId();
-  // Nothing changes without a model.
-  const fixed = disabled || !value;
-  // Fast shows only where it can run, or while a saved request is on so it can be turned off.
-  const fastShown = fastAvailable || fast;
+  close,
+}: Pick<EffortSettings, "onChange" | "efforts" | "index" | "defaultEffort" | "fast" | "fastBlocked" | "fastHint"> & {
+  value: ModelChoice;
+  showSpeed: boolean;
+  fastReason: string | null;
+  close: () => void;
+}) {
+  const description = useId();
+  const choosing = efforts.length > 1;
+  const change = (effort: string | null) => {
+    if (effort !== value.effort) onChange({ ...value, effort });
+    close();
+  };
   return (
     <>
-      <div className="composer-effort-heading">
-        {fastShown ? (
+      {choosing ? (
+        <div className="picker-effort-head">
+          <Popover.Title>Reasoning effort</Popover.Title>
           <button
             type="button"
-            className="composer-icon-button composer-fast-toggle"
-            aria-label="Fast mode"
-            aria-pressed={fast}
-            data-blocked={fastBlocked || undefined}
-            aria-describedby={fastDescriptionId}
-            data-tip={`${fast ? "Turn off" : "Request"} Fast mode. ${fastHint}`}
-            disabled={fixed}
-            onClick={() => {
-              if (value) onChange({ ...value, fastMode: !fast });
-            }}
+            className="model-picker-reset"
+            aria-label="Reset effort to model default"
+            data-tip="Reset to model default"
+            disabled={value.effort === defaultEffort}
+            onClick={() => change(defaultEffort)}
           >
-            <Zap size={18} />
+            <RotateCcw size={14} />
           </button>
-        ) : (
-          <span />
-        )}
-        <Popover.Title className="composer-effort-title">{label}</Popover.Title>
-        <button
-          type="button"
-          className="composer-icon-button"
-          aria-label="Reset effort to model default"
-          data-tip="Reset to model default"
-          disabled={fixed || !current || value?.effort === defaultEffort}
-          onClick={() => {
-            if (value && current) onChange({ ...value, effort: defaultEffort });
+        </div>
+      ) : (
+        <Popover.Title className="sr-only">Fast mode</Popover.Title>
+      )}
+      {choosing ? (
+        <div
+          className="picker-effort-levels"
+          role="group"
+          aria-label="Effort levels"
+          onKeyDown={(event) => {
+            if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const rows = event.currentTarget.querySelectorAll("button");
+            const i = Array.from(rows).findIndex((row) => row === event.target);
+            let next = i + (event.key === "ArrowDown" ? 1 : -1);
+            if (event.key === "Home") next = 0;
+            if (event.key === "End") next = rows.length - 1;
+            rows[(next + rows.length) % rows.length]?.focus();
           }}
         >
-          <RotateCcw size={17} />
-        </button>
-      </div>
-      <div className="composer-effort-model">{children}</div>
-
-      {efforts.length > 1 && value ? (
-        <EffortControl
-          key={`${value.agent}:${value.model}`}
-          agent={value.agent}
-          efforts={efforts}
-          fast={fast && !fastBlocked}
-          disabled={fixed}
-          value={index}
-          onChange={(next) => {
-            const selected = efforts[next];
-            if (selected && selected !== value.effort) onChange({ ...value, effort: selected });
-          }}
-        />
-      ) : (
-        <EffortNote note={effortNote(current, failed)} />
-      )}
-      {hint ? <p className="composer-effort-hint">{hint}</p> : null}
-      {fastShown ? (
-        <Popover.Description id={fastDescriptionId} className="composer-fast-description">
-          {fastStatus(fast, fastBlocked)}
-          {fastHint}
-        </Popover.Description>
+          {efforts.map((effort, i) => (
+            <button key={effort} type="button" className="model-picker-row" aria-pressed={i === index} data-tip={effortHint(effort) ?? undefined} onClick={() => change(effort)}>
+              <span className="model-picker-row-name">{effortLabel(effort)}</span>
+              {effort === defaultEffort && effort !== "default" ? <span className="model-picker-row-meta">default</span> : null}
+              {i === index ? <Check size={15} className="model-picker-check" aria-hidden="true" /> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {showSpeed ? (
+        <div className="picker-speed">
+          <HostedControlReason label="Fast mode" reason={fastReason}>
+            <label className="model-picker-row" data-tip={fastReason ?? fastHint} data-blocked={(fast && fastBlocked) || undefined}>
+              <Zap size={15} />
+              <span className="model-picker-row-name">Fast mode</span>
+              <Switch size="sm" aria-label="Fast mode" checked={fast} disabled={Boolean(fastReason)} aria-describedby={description} onChange={() => onChange({ ...value, fastMode: !fast })} />
+            </label>
+          </HostedControlReason>
+          <span id={description} className={fast && fastBlocked ? "model-picker-effort-hint" : "sr-only"}>
+            {fastStatus(fast, fastBlocked)}
+            {fastHint}
+          </span>
+        </div>
       ) : null}
     </>
   );
@@ -191,10 +191,6 @@ export function ComposerEffortPanel({
 export function effortNote(model: ModelOption | undefined, failed: boolean): string | null {
   if (model?.unavailable) return model.unavailable;
   return failed ? "Could not load effort options. Try Refresh models." : null;
-}
-
-function EffortNote({ note }: { note: string | null }) {
-  return note ? <p className="text-xs text-ink-3 text-center mt-3">{note}</p> : null;
 }
 
 type EffortControlProps = { efforts: string[]; value: number; fast: boolean; onChange: (index: number) => void; disabled?: boolean };

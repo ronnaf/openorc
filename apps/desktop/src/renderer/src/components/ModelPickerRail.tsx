@@ -10,7 +10,7 @@ import { HostedControlReason } from "./HostedControlReason";
 
 export type PickerSection = HarnessId | "orclings";
 
-function providerHint(status: ReturnType<typeof harnessInfo> | null): string | null {
+export function providerHint(status: ReturnType<typeof harnessInfo> | null): string | null {
   if (status && !harnessInstalled(status)) return "Not installed";
   if (status && !harnessLoggedIn(status)) return "Sign in";
   return null;

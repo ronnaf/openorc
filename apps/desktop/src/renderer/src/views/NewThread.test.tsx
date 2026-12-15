@@ -1,5 +1,5 @@
 import { WORKSPACE_ID, harnessIds, type AccountStatus, type Project, type RpcResults } from "@openorc/protocol";
-import { useThreadStart } from "@openorc/client";
+import { useThreadStart, type ModelChoice } from "@openorc/client";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readNewThreadDraft, readNewThreadProject, rememberNewThreadProject, writeNewThreadDraft } from "../lib/new-thread-draft";
@@ -74,9 +74,18 @@ vi.mock("../components/TopBar", () => ({ TopBar: ({ children }: { children: Reac
 // The picker's own rows are its tests'; here, the Claude accounts the screen hands it, and what choosing one does.
 vi.mock("../components/ModelPicker", () => ({
   ModelPicker: () => <button type="button">Choose model</button>,
-  ComposerModelPicker: ({ accounts, limits }: { accounts?: PickerAccounts; limits?: { harnesses: readonly string[]; fast: boolean } }) => (
+  ComposerModelPicker: ({ accounts, limits, onSelectModel }: { onSelectModel: (model: ModelChoice) => void; accounts?: PickerAccounts; limits?: { harnesses: readonly string[]; fast: boolean } }) => (
     <>
       <button type="button">Choose model</button>
+      <button
+        type="button"
+        onClick={() => {
+          onSelectModel({ agent: "claude", model: "claude-fixture", effort: null });
+          accounts?.choose("client");
+        }}
+      >
+        Choose Claude with client account
+      </button>
       <span data-testid="agents-offered">{limits ? `${limits.harnesses.join(", ")}${limits.fast ? "" : ", no fast mode"}` : "this Mac's"}</span>
       {accounts ? (
         <div role="group" aria-label="Claude account" data-section={accounts.section ?? "claude"}>
@@ -593,6 +602,15 @@ describe("NewThread", () => {
     fireEvent.keyDown(message, { key: "Enter", code: "Enter" });
     expect(start).not.toHaveBeenCalled();
   });
+});
+
+it("saves the new provider and its account when a single model click changes both", async () => {
+  models = [...models, { id: "claude-fixture", label: "Claude", agent: "claude", isDefault: true, efforts: [], defaultEffort: null }];
+  system.harnesses = system.harnesses.map((row) => ({ ...row, state: "ready" }));
+  writeNewThreadDraft({ ...readNewThreadDraft("p1"), target: { kind: "model", choice: { agent: "codex", model: "codex-model", effort: "medium" } } });
+  render(<NewThread projectId="p1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose Claude with client account" }));
+  expect(readNewThreadDraft("p1")).toMatchObject({ target: { choice: { agent: "claude", model: "claude-fixture" } }, claudeAccountId: "client" });
 });
 
 it("keeps a chosen third Claude account in the draft and sends it when starting", async () => {

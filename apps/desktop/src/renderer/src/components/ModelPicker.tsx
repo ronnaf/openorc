@@ -2,7 +2,6 @@ import { Popover } from "@base-ui/react/popover";
 import { useHostedControlReason } from "./HostedConversationBoundary";
 import { browserModels, catalogModel, modelChoiceFor, pickerCatalog, pickerSettings, providerChoice, providerGroups, type ModelChoice } from "@openorc/client";
 import {
-  effortHint,
   effortLabel,
   harnessInfo,
   harnessInstalled,
@@ -21,13 +20,14 @@ import { CoversPreview } from "../lib/browser-preview";
 import { useClaudeAccountId } from "../lib/claude-account";
 import { PickerAccountRows, railedAccounts, useRailAccounts, warmAccountUsage, type PickerAccounts } from "./ModelPickerAccounts";
 import { useRpc } from "../lib/client";
-import { cn } from "../lib/cn";
+import { PickerFlyout } from "./PickerFlyout";
+import { ComposerProviders } from "./ComposerProviders";
 import { useRouter } from "../lib/router";
 import { floatingGround } from "../lib/use-anchor-ground";
 import { useModelCatalog } from "../lib/use-model-catalog";
 import { useEnabledHarnesses } from "../lib/enabled-harnesses";
 import { HarnessLogo } from "./HarnessLogo";
-import { Check, ChevronDown, Plus, RotateCcw, Search, Zap } from "./icons";
+import { Brain, Check, ChevronDown, ChevronRight, Plus, RotateCcw, Search, Zap } from "./icons";
 import { BrowserEffortFooter, ComposerEffortPanel, fastStatus } from "./ModelPickerEffort";
 import { ModelPickerRail, type PickerSection } from "./ModelPickerRail";
 import { OrclingRows, type OrclingPickerChoices } from "./ModelPickerRows";
@@ -80,6 +80,7 @@ function useEnabledChoice(value: ModelChoice | null, harnesses?: readonly Harnes
 /** Keep the floating panel inside the conversation pane, including after a pane resize. */
 function usePickerPopup() {
   const [open, setOpen] = useState(false);
+  const [side, setSide] = useState<"top" | "bottom">("top");
   const [boundary, setBoundary] = useState<Element>();
   const [maxWidth, setMaxWidth] = useState<number>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -88,7 +89,11 @@ function usePickerPopup() {
     if (!next) return;
     const element = trigger.current?.closest(".thread-pane") ?? trigger.current?.closest(".well") ?? undefined;
     setBoundary(element);
-    const width = element?.getBoundingClientRect().width;
+    const bounds = element?.getBoundingClientRect();
+    const anchor = trigger.current?.getBoundingClientRect();
+    // Leave room for a longer list when browsing another provider.
+    if (anchor && bounds) setSide(anchor.top - bounds.top >= bounds.bottom - anchor.bottom ? "top" : "bottom");
+    const width = bounds?.width;
     setMaxWidth(width && width > 0 ? Math.max(0, width - 24) : undefined);
   };
   useLayoutEffect(() => {
@@ -100,7 +105,7 @@ function usePickerPopup() {
     observer.observe(boundary);
     return () => observer.disconnect();
   }, [open, boundary]);
-  return { open, setOpen, trigger, boundary, maxWidth, onOpenChange };
+  return { open, setOpen, trigger, boundary, maxWidth, side, onOpenChange };
 }
 
 const SECTION_LABELS: Record<"orclings", string> = { orclings: "Orclings" };
@@ -110,7 +115,7 @@ const sectionLabel = (section: PickerSection) => (isHarnessId(section) ? `${harn
 function moveRowFocusIn(event: KeyboardEvent<HTMLButtonElement>, results: HTMLElement | null, search: HTMLInputElement | null): void {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   event.preventDefault();
-  const rows = [...(results?.querySelectorAll<HTMLButtonElement>("[data-picker-row]:not(:disabled)") ?? [])];
+  const rows = [...(results?.querySelectorAll<HTMLButtonElement>(":is([data-picker-row], [data-more-models]):not(:disabled)") ?? [])];
   const index = rows.indexOf(event.currentTarget);
   if (event.key === "ArrowDown") rows[index + 1]?.focus();
   else if (index > 0) rows[index - 1]?.focus();
@@ -203,7 +208,8 @@ function ModelBrowser({
   showEffort,
   showFast,
   disabled,
-  closeOnSelect,
+  compact = false,
+  boundary,
   close,
   harnesses,
   cloud,
@@ -218,23 +224,33 @@ function ModelBrowser({
   showEffort: boolean;
   showFast: boolean;
   disabled?: boolean;
-  closeOnSelect: boolean;
+  compact?: boolean;
+  boundary?: Element;
   close: () => void;
   harnesses?: readonly HarnessId[];
   /** The models OpenOrc Cloud runs, in place of this Mac's. */
   cloud?: boolean | undefined;
   unset?: PickerUnset | undefined;
 }) {
-  const models = useModelCatalog(cloud);
+  const [previewAccountId, setPreviewAccountId] = useState<string>();
+  const hostingReason = useHostedControlReason("claudeAccount");
+  const offered = (cloud || hostingReason) && !accounts?.cloud ? undefined : accounts;
+  const preview = offered?.accounts.find((account) => account.id === previewAccountId);
+  const changingAccount = previewAccountId !== undefined && previewAccountId !== offered?.current;
+  const previewBlocked = changingAccount && (!preview || preview.status !== "ready" || Boolean(offered?.blocked && !offered.canPreviewWhileBlocked));
+  const switchReason = changingAccount ? offered?.blocked : undefined;
+  const previewClaudeId = !offered?.cloud && !previewBlocked ? preview?.id : undefined;
+  const models = useModelCatalog(cloud, previewClaudeId);
   const enabled = useEnabledHarnesses(harnesses);
-  const claudeAccountId = useClaudeAccountId();
+  const scoped = useClaudeAccountId();
+  const claudeAccountId = previewClaudeId ?? scoped;
   const system = useRpc("system.info", claudeAccountId ? { claudeAccountId } : {});
   const list = useMemo(() => pickerCatalog((models.data ?? []).filter((model) => isHarnessId(model.agent) && enabled.includes(model.agent))), [models.data, enabled]);
   const current = catalogModel(list, value);
   const [chosenSection, setSection] = useState<PickerSection>(() => initialPickerSection(orclings, value, enabled));
   const section = enabledPickerSection(chosenSection, initialPickerSection(orclings, value, enabled), enabled);
   const [query, setQuery] = useState("");
-  const [showLegacy, setShowLegacy] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   // An Orcling brings its own effort and Fast mode.
@@ -244,7 +260,7 @@ function ModelBrowser({
   // OpenOrc Cloud runs its agents with the person's sign-ins there; this Mac runs those it is signed in to.
   const runs = (agent: HarnessId) => Boolean(cloud) || Boolean(system.data && harnessLoggedIn(harnessInfo(system.data, agent)));
   const ready = !harness || runs(harness);
-  const { legacy, searching, visible, multiProvider } = browserModels({ list, section: harness, query });
+  const { more, searching, visible, multiProvider } = browserModels({ list, section: harness, query, compact, selected: changingAccount || orclingSettings ? undefined : current });
   const {
     efforts: effortOptions,
     defaultEffort,
@@ -257,20 +273,22 @@ function ModelBrowser({
   } = pickerSettings({ model: current, value, loading: models.isPending, failed: models.isError });
   const selectProvider = useProviderTabChoice({ list, value, runs, locked: orclingSettings || Boolean(disabled), select: onSelectModel, results });
 
-  const switchSection = (next: PickerSection) => {
+  const switchSection = (next: PickerSection, accountId?: string) => {
+    setPreviewAccountId(accountId);
     setSection(next);
     setQuery("");
-    setShowLegacy(false);
+    setShowMore(false);
     if (results.current) results.current.scrollTop = 0;
-    selectProvider(next);
+    if (!compact) selectProvider(next);
   };
   const chooseModel = (model: ModelOption) => {
     onSelectModel(modelChoiceFor(model, value));
-    if (closeOnSelect) close();
+    if (changingAccount && preview && offered && model.agent === (offered.section ?? "claude")) offered.choose(preview.id);
+    close();
   };
   const moveRowFocus = (event: KeyboardEvent<HTMLButtonElement>) => moveRowFocusIn(event, results.current, search.current);
-  const modelRow = (model: ModelOption, showProvider: boolean) => {
-    const selected = !orclings?.selectedId && value?.agent === model.agent && value.model === model.id;
+  const modelRow = (model: ModelOption, showProvider: boolean, inFlyout = false) => {
+    const selected = !changingAccount && !orclings?.selectedId && value?.agent === model.agent && value.model === model.id;
     return (
       <button
         key={`${model.agent}:${model.id}`}
@@ -279,10 +297,11 @@ function ModelBrowser({
         data-model-row
         className="model-picker-row"
         aria-pressed={selected}
-        data-tip={model.unavailable ?? model.id}
-        disabled={disabled || !ready || Boolean(model.unavailable)}
+        data-tip={switchReason ?? model.unavailable ?? model.id}
+        aria-description={switchReason}
+        disabled={disabled || previewBlocked || Boolean(switchReason) || !ready || Boolean(model.unavailable)}
         onClick={() => chooseModel(model)}
-        onKeyDown={moveRowFocus}
+        onKeyDown={inFlyout ? undefined : moveRowFocus}
       >
         <span className="model-picker-row-name">{model.label}</span>
         {showProvider && model.provider && multiProvider.has(model.agent) ? <span className="model-picker-row-meta">{model.provider.label}</span> : null}
@@ -292,63 +311,82 @@ function ModelBrowser({
     );
   };
 
-  const railAccounts = useRailAccounts(accounts, disabled);
+  const railAccounts = useRailAccounts(compact ? undefined : accounts, disabled);
   // Fast shows only where it can run, or while a saved request is on so it can be turned off.
   const fastShown = showFast && !orclingSettings && (fastAvailable || fast);
   return (
     <div className="model-picker-layout">
       <Popover.Title className="sr-only">{showEffort ? "Model and effort" : "Choose a model"}</Popover.Title>
-      <ModelPickerRail
-        section={section}
-        onSectionChange={switchSection}
-        enabled={enabled}
-        orclings={Boolean(orclings)}
-        system={system.data}
-        accounts={railAccounts}
-        fast={
-          fastShown
-            ? {
-                active: fast,
-                blocked: fastBlocked,
-                hint: fastHint,
-                disabled: Boolean(disabled || !value),
-                onToggle: () => {
-                  if (value) onChange({ ...value, fastMode: !fast });
-                },
-              }
-            : null
-        }
-      />
+      {!compact ? (
+        <ModelPickerRail
+          section={section}
+          onSectionChange={switchSection}
+          enabled={enabled}
+          orclings={Boolean(orclings)}
+          system={system.data}
+          accounts={railAccounts}
+          fast={
+            fastShown
+              ? {
+                  active: fast,
+                  blocked: fastBlocked,
+                  hint: fastHint,
+                  disabled: Boolean(disabled || !value),
+                  onToggle: () => {
+                    if (value) onChange({ ...value, fastMode: !fast });
+                  },
+                }
+              : null
+          }
+        />
+      ) : null}
       <div className="model-picker-main">
-        <div className="model-picker-search">
-          <Search size={16} aria-hidden="true" />
-          <input
-            ref={search}
-            value={query}
-            aria-label="Search models"
-            placeholder="Search models"
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                results.current?.querySelector<HTMLButtonElement>("[data-picker-row]:not(:disabled)")?.focus();
-              }
-            }}
+        {compact ? (
+          <ComposerProviders
+            section={section}
+            enabled={enabled}
+            accounts={offered}
+            orclings={Boolean(orclings)}
+            system={system.data}
+            cloud={Boolean(cloud)}
+            claudeAccountId={claudeAccountId}
+            disabled={Boolean(disabled)}
+            boundary={boundary}
+            previewAccountId={preview?.id}
+            onChoose={switchSection}
           />
-          <button type="button" aria-label="Refresh models" data-tip="Refresh models" disabled={models.isFetching} onClick={() => void models.refreshModels()}>
-            <RotateCcw size={15} />
-          </button>
-        </div>
+        ) : null}
+        {!compact || harness ? (
+          <div className="model-picker-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              ref={search}
+              value={query}
+              aria-label="Search models"
+              placeholder="Search models"
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  results.current?.querySelector<HTMLButtonElement>(":is([data-picker-row], [data-more-models]):not(:disabled)")?.focus();
+                }
+              }}
+            />
+            <button type="button" aria-label="Refresh models" data-tip="Refresh models" disabled={models.isFetching} onClick={() => void models.refreshModels()}>
+              <RotateCcw size={15} />
+            </button>
+          </div>
+        ) : null}
         <div ref={results} className="model-picker-results" aria-label={sectionLabel(section)}>
           {models.providers
-            .filter((item) => item.message && enabled.includes(item.agent))
+            .filter((item) => item.message && (compact ? item.agent === section : enabled.includes(item.agent)))
             .map((item) => (
               <p key={item.agent} role="status" className="model-picker-message">
                 {harnessName(item.agent)}: {item.message}
               </p>
             ))}
           {value && !current && models.data ? <p className="model-picker-message">Saved model: {value.model}. It is not in the current catalog; your selection is unchanged.</p> : null}
-          {models.isFetching ? (
+          {models.isFetching && (!compact || !models.data) ? (
             <p role="status" className="model-picker-message">
               {models.data ? "Refreshing models…" : "Loading models…"}
             </p>
@@ -362,7 +400,7 @@ function ModelBrowser({
             </div>
           ) : null}
 
-          {section === "orclings" ? <OrclingRows orclings={orclings} models={list} disabled={disabled} closeOnSelect={closeOnSelect} close={close} moveRowFocus={moveRowFocus} /> : null}
+          {section === "orclings" ? <OrclingRows orclings={orclings} models={list} disabled={disabled} close={close} moveRowFocus={moveRowFocus} /> : null}
           {harness ? (
             <>
               {!ready && system.data ? (
@@ -371,7 +409,12 @@ function ModelBrowser({
                 </p>
               ) : null}
               {unset && !searching ? <UnsetRow unset={unset} chosen={!value} disabled={disabled} close={close} moveRowFocus={moveRowFocus} /> : null}
-              <PickerAccountRows section={harness} searching={searching} accounts={accounts} disabled={disabled} moveRowFocus={moveRowFocus} />
+              {compact && offered?.error ? (
+                <p role="alert" className="model-picker-message text-bad">
+                  {offered.error}
+                </p>
+              ) : null}
+              {!compact || (!offered && hostingReason) ? <PickerAccountRows section={harness} searching={searching} accounts={accounts} disabled={disabled} moveRowFocus={moveRowFocus} /> : null}
               {searching
                 ? visible.map((model) => modelRow(model, true))
                 : providerGroups(visible, harness).map(([label, group]) => (
@@ -380,18 +423,37 @@ function ModelBrowser({
                       {group.map((model) => modelRow(model, false))}
                     </div>
                   ))}
-              {!searching && legacy.length > 0 ? (
+              {compact && more.length > 0 ? (
+                <Popover.Root open={showMore} onOpenChange={setShowMore}>
+                  <Popover.Trigger
+                    data-more-models
+                    className="model-picker-text-action justify-between"
+                    onKeyDown={(event) => {
+                      if (event.key === "ArrowRight") {
+                        event.preventDefault();
+                        setShowMore(true);
+                      } else moveRowFocus(event);
+                    }}
+                  >
+                    More models · {more.length} <ChevronRight size={14} />
+                  </Popover.Trigger>
+                  <PickerFlyout boundary={boundary} align="end" title="More models" groupLabel="Older models" onClose={() => setShowMore(false)}>
+                    {more.map((model) => modelRow(model, true, true))}
+                  </PickerFlyout>
+                </Popover.Root>
+              ) : null}
+              {!compact && more.length > 0 ? (
                 <>
-                  <button type="button" className="model-picker-text-action" aria-expanded={showLegacy} onClick={() => setShowLegacy(!showLegacy)}>
-                    Legacy models · {legacy.length} <ChevronDown size={13} />
+                  <button type="button" className="model-picker-text-action" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>
+                    Legacy models · {more.length} <ChevronDown size={13} className={showMore ? "rotate-180" : undefined} />
                   </button>
-                  {showLegacy ? legacy.map((model) => modelRow(model, true)) : null}
+                  {showMore ? more.map((model) => modelRow(model, true)) : null}
                 </>
               ) : null}
-              {visible.length === 0 && !models.isFetching && !models.isError ? (
+              {visible.length === 0 && more.length === 0 && !models.isFetching && !models.isError ? (
                 <p className="model-picker-message">{searching ? "No models match." : `${harnessName(harness)} listed no models.`}</p>
               ) : null}
-              {cloud ? null : (
+              {cloud || compact ? null : (
                 <button type="button" className="model-picker-text-action model-picker-manage" onClick={() => useRouter.getState().navigate({ view: "settings" })}>
                   <Plus size={14} /> Add providers
                 </button>
@@ -502,7 +564,6 @@ export function ModelPicker({
               harnesses={limits?.harnesses}
               cloud={limits?.cloud}
               unset={unset}
-              closeOnSelect
               close={() => popup.setOpen(false)}
             />
           </Popover.Popup>
@@ -510,15 +571,6 @@ export function ModelPicker({
       </Popover.Portal>
     </Popover.Root>
   );
-}
-
-/**
- * The effort label holds the width of the model's longest one. The popup tracks the
- * trigger's size, so a label that grew and shrank with each step slid the popup sideways
- * while the effort slider was dragged.
- */
-function TriggerEffort({ label }: { label: string }) {
-  return <span className="composer-model-effort">{label}</span>;
 }
 
 function ComposerTriggerIcon({ orcling, value, unset, accounts }: { orcling: Orcling | null; value: ModelChoice | null; unset: PickerUnset | undefined; accounts: PickerAccounts | undefined }) {
@@ -540,7 +592,6 @@ interface ComposerModelPickerProps {
   orclings?: OrclingPickerChoices;
   /** The accounts the conversation can run on; the picker shows them with their usage and switches between them. */
   accounts?: PickerAccounts | undefined;
-  modelSelector?: ReactNode;
   disabled?: boolean;
   settingsDisabled?: boolean;
   limits?: ModelLimits | undefined;
@@ -553,19 +604,7 @@ interface ComposerModelPickerProps {
 /** Where the turn runs takes only these agents, and Fast only when `fast`; on OpenOrc Cloud, its models (`cloud`). */
 export type ModelLimits = { harnesses: readonly HarnessId[]; fast: boolean; cloud?: boolean };
 
-export function ComposerModelPicker({
-  value,
-  onChange,
-  onSelectModel,
-  orclings,
-  accounts,
-  modelSelector,
-  disabled,
-  settingsDisabled = false,
-  limits,
-  unset,
-  showEffort = true,
-}: ComposerModelPickerProps) {
+export function ComposerModelPicker({ value, onChange, onSelectModel, orclings, accounts, disabled, settingsDisabled = false, limits, unset, showEffort = true }: ComposerModelPickerProps) {
   const fastReason = useHostedControlReason("speed");
   const models = useModelCatalog(limits?.cloud);
   const popup = usePickerPopup();
@@ -582,75 +621,102 @@ export function ComposerModelPicker({
     fastHint,
   } = pickerSettings({ model: current, value, loading: models.isPending, failed: models.isError });
   const label = effort ? effortLabel(effort) : "Default";
-  const hint = effortHint(effort);
-  const title = `${modelTitle(current, value?.model) ?? "Choose a model"} · ${label}`;
-  const control = useComposerControl(disabled, fast && fastBlocked ? `${title} · ${fastStatus(fast, fastBlocked)}${fastHint}` : title);
+  const effortPopup = usePickerPopup();
+  const showSpeed = fastOffered(showEffort, fastReason, limits) && (fastAvailable || fast || Boolean(fastReason));
+  const selectable = efforts.length > 1;
+  const control = useComposerControl(disabled, modelTitle(current, value?.model) ?? "Choose a model");
+  const speedHint = fast && fastBlocked ? fastStatus(fast, fastBlocked) + fastHint : null;
   return (
-    <span className="composer-model">
-      <Popover.Root
-        open={popup.open && !control.disabled}
-        onOpenChange={(next) => {
-          popup.onOpenChange(next);
-          if (next) void models.refetch();
-        }}
-      >
-        <Popover.Trigger ref={popup.trigger} disabled={control.disabled} className="composer-model-trigger" aria-label="Model and effort" {...warmAccountUsage(accounts)} data-tip={control.reason}>
-          <ComposerTriggerIcon orcling={chosenOrcling(orclings)} value={value} unset={unset} accounts={accounts} />
-          {fast ? (
-            <Zap size={13} aria-label={fastBlocked ? "Fast mode can't run" : "Fast mode requested"} className="composer-fast-indicator shrink-0" data-blocked={fastBlocked || undefined} />
-          ) : null}
-          <span className="composer-model-name">{composerModelName(orclings, current, value, unset)}</span>
-          {value && showEffort ? <TriggerEffort label={label} /> : null}
-        </Popover.Trigger>
-        <Popover.Portal>
-          <CoversPreview />
-          <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={12} collisionBoundary={popup.boundary}>
-            <Popover.Popup
-              ref={floatingGround}
-              className={cn(modelSelector ? "composer-effort-popup" : "model-picker-popup", "composer-float")}
-              initialFocus={modelSelector ? undefined : false}
-              style={popup.maxWidth ? { maxWidth: popup.maxWidth } : undefined}
+    <>
+      <span className="composer-model">
+        <Popover.Root
+          open={popup.open && !control.disabled}
+          onOpenChange={(next) => {
+            popup.onOpenChange(next);
+            if (next) void models.refetch();
+          }}
+        >
+          <Popover.Trigger ref={popup.trigger} disabled={control.disabled} className="composer-model-trigger" aria-label="Choose model" {...warmAccountUsage(accounts)} data-tip={control.reason}>
+            <ComposerTriggerIcon orcling={chosenOrcling(orclings)} value={value} unset={unset} accounts={accounts} />
+            <span className="composer-model-name">{composerModelName(orclings, current, value, unset)}</span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <CoversPreview />
+            <Popover.Positioner
+              collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
+              side={popup.side}
+              align="start"
+              sideOffset={6}
+              collisionPadding={12}
+              collisionBoundary={popup.boundary}
             >
-              {modelSelector ? (
-                <ComposerEffortPanel
-                  value={value}
-                  current={current}
-                  onChange={onChange}
-                  disabled={settingsDisabled}
-                  efforts={efforts}
-                  index={index}
-                  label={label}
-                  defaultEffort={defaultEffort}
-                  fast={fast}
-                  fastAvailable={fastAvailable}
-                  fastBlocked={fastBlocked}
-                  fastHint={fastHint}
-                  hint={hint}
-                  failed={models.isError}
-                >
-                  {modelSelector}
-                </ComposerEffortPanel>
-              ) : (
+              <Popover.Popup ref={floatingGround} className="model-picker-popup picker-compact composer-float" initialFocus={false} style={{ maxWidth: popup.maxWidth }}>
                 <ModelBrowser
+                  compact
+                  boundary={popup.boundary}
                   value={value}
                   onChange={onChange}
                   onSelectModel={onSelectModel}
                   orclings={orclings}
                   accounts={accounts}
-                  showEffort={showEffort}
-                  showFast={fastOffered(showEffort, fastReason, limits)}
+                  showEffort={false}
+                  showFast={false}
                   harnesses={limits?.harnesses}
                   cloud={limits?.cloud}
                   unset={unset}
                   disabled={settingsDisabled}
-                  closeOnSelect={!showEffort}
                   close={() => popup.setOpen(false)}
                 />
-              )}
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    </span>
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      </span>
+      {value && showEffort && !orclings?.selectedId && (selectable || showSpeed) ? (
+        <Popover.Root open={effortPopup.open && !control.disabled} onOpenChange={effortPopup.onOpenChange}>
+          <Popover.Trigger
+            ref={effortPopup.trigger}
+            className="composer-chip picker-effort-trigger"
+            aria-label="Reasoning effort"
+            disabled={control.disabled || settingsDisabled}
+            data-tip={control.disabled ? control.reason : (speedHint ?? label)}
+          >
+            {fast ? (
+              <Zap size={13} aria-label={fastBlocked ? "Fast mode can't run" : "Fast mode requested"} className="composer-fast-indicator" data-blocked={fastBlocked || undefined} />
+            ) : (
+              <Brain size={13} className="picker-effort-mark" />
+            )}
+            <span className="composer-model-effort">{selectable ? label : "Fast mode"}</span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <CoversPreview />
+            <Popover.Positioner
+              collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
+              side="top"
+              align="start"
+              sideOffset={6}
+              collisionPadding={12}
+              collisionBoundary={effortPopup.boundary}
+            >
+              <Popover.Popup ref={floatingGround} className="composer-effort-popup picker-compact composer-float" style={{ maxWidth: effortPopup.maxWidth }}>
+                <ComposerEffortPanel
+                  value={value}
+                  onChange={onChange}
+                  efforts={efforts}
+                  index={index}
+                  defaultEffort={defaultEffort}
+                  fast={fast}
+                  showSpeed={showSpeed}
+                  fastReason={fastReason}
+                  fastBlocked={fastBlocked}
+                  fastHint={fastHint}
+                  close={() => effortPopup.setOpen(false)}
+                />
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      ) : null}
+    </>
   );
 }

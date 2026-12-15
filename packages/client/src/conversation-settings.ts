@@ -105,13 +105,30 @@ export function useConversationSettingsWith(queries: ClientQueries, permissions:
     });
   };
   const shown: Record<Setting, SettingsPatch> = { model: choice ? { ...choice, fastMode: Boolean(choice.fastMode) } : {}, mode: { mode }, permission: { permissionMode: permission } };
+  // The core switches accounts only after the saved agent is Claude. Keep that write
+  // behind the provider change and ahead of a send, including a retried model save.
+  const pendingAccount = useRef<(() => Promise<unknown>) | null>(null);
+  const saveAccount = async () => {
+    const change = pendingAccount.current;
+    if (!change || unsaved.current.has("model")) return;
+    await change();
+    if (pendingAccount.current === change) pendingAccount.current = null;
+  };
+  const queueClaudeAccount = (change: () => Promise<unknown>) => {
+    pendingAccount.current = change;
+    void enqueue(saveAccount).catch(() => {
+      // The account mutation reports the failure. Send waits for a successful retry.
+    });
+  };
   const waitForSave = () =>
-    enqueue(() => {
+    enqueue(async () => {
       const patch: SettingsPatch = Object.assign({}, ...[...unsaved.current].map((setting) => shown[setting]));
-      return thread && Object.keys(patch).length ? write(thread.id, patch) : undefined;
+      if (thread && Object.keys(patch).length) await write(thread.id, patch);
+      await saveAccount();
     });
 
   const selectModel = (next: ModelChoice) => {
+    if (next.agent !== "claude") pendingAccount.current = null;
     setPicked(next);
     persist({ ...next, fastMode: Boolean(next.fastMode) });
   };
@@ -136,6 +153,7 @@ export function useConversationSettingsWith(queries: ClientQueries, permissions:
     permissionError,
     error: updateThread.error,
     selectModel,
+    queueClaudeAccount,
     selectMode,
     selectPermission,
     selectExecutionMode,

@@ -61,13 +61,44 @@ export function pickerSettings(input: { model: ModelOption | undefined; value: M
   return { efforts, defaultEffort, effort, effortIndex, fast, fastAvailable, fastBlocked, fastHint };
 }
 
+/** Compare versions within a billing provider, keeping named variants such as GPT-6-Astra and GPT-6-Sol distinct. */
+function latestModels(options: ModelOption[]) {
+  const families = new Map<string, { model: ModelOption; version: string }>();
+  const visible = new Set<ModelOption>();
+  for (const model of options) {
+    if (model.legacy) continue;
+    const match = /^(.+?)[ -](\d+(?:\.\d+)*)([ -].*)?$/.exec(model.label);
+    if (!match?.[2]) {
+      visible.add(model);
+      continue;
+    }
+    const version = match[2];
+    const key = JSON.stringify([model.provider?.id, match[1], match[3]]);
+    const previous = families.get(key);
+    if (previous && Boolean(previous.model.unavailable) !== Boolean(model.unavailable)) {
+      if (model.unavailable) continue;
+    } else if (previous && version.localeCompare(previous.version, "en", { numeric: true }) <= 0) continue;
+    families.set(key, { model, version });
+  }
+  for (const { model } of families.values()) visible.add(model);
+  return visible;
+}
+
 /** A harness's models for the browser; Orclings list no models (a null harness). */
-export function browserModels(input: { list: ModelOption[]; section: HarnessId | null; query: string }) {
+export function browserModels(input: { list: ModelOption[]; section: HarnessId | null; query: string; compact?: boolean; selected?: ModelOption | undefined }) {
   const options = input.section === null ? [] : input.list.filter((model) => model.agent === input.section);
-  const legacy = options.filter((model) => model.legacy);
   const searching = input.query.trim().length > 0;
-  const visible = options.filter((model) => (searching || !model.legacy) && (!searching || matchesQuery(model, input.query)));
-  return { legacy, searching, visible, multiProvider: multiProviderAgents(input.list) };
+  const multiProvider = multiProviderAgents(input.list);
+  if (searching) return { searching, multiProvider, visible: options.filter((model) => matchesQuery(model, input.query)), more: [] };
+  const latest = input.compact ? latestModels(options) : null;
+  const visible: ModelOption[] = [];
+  const more: ModelOption[] = [];
+  for (const model of options) {
+    if (latest ? latest.has(model) : !model.legacy) visible.push(model);
+    else if (latest && model === input.selected) visible.unshift(model);
+    else more.push(model);
+  }
+  return { searching, multiProvider, visible, more };
 }
 
 /** The effort a switch to `model` runs at: the one already chosen where the model offers it, else `fallback`. */

@@ -75,7 +75,7 @@ it.each([false, true])("keeps a read-only composer's controls inactive, with wor
   expect(send.hasAttribute("disabled")).toBe(true);
   expect(send.getAttribute("data-tip")).toBe(reason);
   expect(document.querySelectorAll(".composer-send-cluster button")).toHaveLength(1);
-  for (const name of ["Model and effort", /^Mode:/, "Add to this message"]) {
+  for (const name of ["Choose model", /^Mode:/, "Add to this message"]) {
     const control = screen.getByRole("button", { name });
     expect(control.hasAttribute("disabled")).toBe(true);
     expect(control.getAttribute("data-tip")).toBe(reason);
@@ -119,7 +119,7 @@ it("does not repeat a refused send's words once the composer shows them as why i
 
 it.each([null, "This thread can't be reached."])("keeps an owner's controls when only sending is blocked (%s)", (disabledReason) => {
   mount({ value: "", disabledReason, live: { runId: "run", working: true } });
-  for (const name of ["Model and effort", /^Mode:/, "Add to this message", "Stop"]) expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(false);
+  for (const name of ["Choose model", /^Mode:/, "Add to this message", "Stop"]) expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(false);
 });
 
 it("keeps queued messages readable but prevents their actions and background Stop in a read-only composer", () => {

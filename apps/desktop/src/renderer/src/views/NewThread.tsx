@@ -183,8 +183,11 @@ function NewThreadProject({
   const start = useRpcMutation("threads.start");
   const mounted = useMounted();
   const cloudStart = useCloudStart();
+  // One model click can update both the target and its account before React renders again.
+  const latestDraft = useRef(draft);
   const changeDraft = (patch: Partial<NewThreadDraft>) => {
-    const next = { ...draft, ...patch };
+    const next = { ...latestDraft.current, ...patch };
+    latestDraft.current = next;
     setStorageError(writeNewThreadDraft(next) ? null : "This draft could not be saved on your device. Keep this task open while you work.");
     setDraft(next);
     start.reset();

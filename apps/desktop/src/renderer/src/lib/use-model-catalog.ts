@@ -6,9 +6,10 @@ import { useRpc, useRpcMutation } from "./client";
  * The models a picker offers: this Mac's, or with `cloud` the ones OpenOrc Cloud runs for the person, as its machines'
  * own agent CLIs list them. A server from before the cloud's catalog answers none, and this Mac's list stands in.
  */
-export function useModelCatalog(cloud = false) {
+export function useModelCatalog(cloud = false, previewAccountId?: string) {
   const client = useQueryClient();
-  const claudeAccountId = useClaudeAccountId();
+  const scoped = useClaudeAccountId();
+  const claudeAccountId = previewAccountId ?? scoped;
   const params = claudeAccountId ? { claudeAccountId } : {};
   const fromCloud = useRpc("cloudModels.catalog", {}, { enabled: cloud, staleTime: 5 * 60_000 });
   const served = cloud && fromCloud.data !== null;

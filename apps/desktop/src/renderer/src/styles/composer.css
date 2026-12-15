@@ -149,10 +149,11 @@
 
 /* The bar: attach and the chips lead, the context ring and send close it. */
 .composer-bar {
+  --composer-control-gap: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--composer-control-gap);
   min-width: 0;
 }
 /* One row that never wraps and never clips: as the composer narrows, the chips give up words in steps (below), keeping
@@ -161,7 +162,7 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: var(--composer-control-gap);
   min-width: 0;
   margin-left: -4px;
 }
@@ -172,7 +173,7 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--composer-control-gap);
   min-width: 0;
 }
 .composer-activity {
@@ -220,14 +221,14 @@
 .composer-aside > span {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--composer-control-gap);
   min-width: 0;
   overflow: clip;
   overflow-clip-margin: 4px;
 }
 .composer-aside[data-folded] {
   grid-template-columns: 0fr;
-  margin-right: -10px;
+  margin-right: calc(-1 * var(--composer-control-gap));
   opacity: 0;
 }
 .composer-aside:has(> span:empty) {
@@ -483,7 +484,6 @@
 }
 .composer-model-effort {
   flex-shrink: 0;
-  color: var(--ink-3);
   white-space: nowrap;
 }
 
@@ -546,7 +546,6 @@
   gap: 6px;
   flex-shrink: 0;
   height: var(--control-sm);
-  margin-right: -4px;
   padding: 0 6px;
   border-radius: var(--radius-pill);
   color: var(--ink-3);
@@ -627,7 +626,7 @@
 .composer-send-cluster {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--composer-control-gap);
   flex-shrink: 0;
 }
 .composer-send-cluster > :not(.composer-send) {
@@ -1446,7 +1445,8 @@
   font-size: var(--text-sm);
   text-align: left;
 }
-.model-picker-text-action:hover {
+.model-picker-text-action:hover,
+.model-picker-text-action[data-popup-open] {
   background: var(--surface-2);
   color: var(--ink);
 }
@@ -1502,36 +1502,203 @@
   line-height: var(--text-sm--line-height);
 }
 
-/* A compact effort popup. */
-.composer-effort-popup {
-  --effort-galaxy-base: #906acb;
-  --effort-galaxy-light: #c6a3f2;
-  --effort-galaxy-deep: #684397;
-  --effort-rocket-accent: #a879dc;
-  width: min(288px, calc(100vw - 24px));
-  padding: 16px;
+/* Composer menus size to their contents until the pane runs out of room. */
+.picker-compact {
+  --picker-gap: 6px;
+  width: min(224px, calc(100vw - 24px));
+  box-shadow:
+    var(--raised-shadow),
+    0 0 0 var(--hairline) var(--line-strong);
+  outline: none;
+  height: auto;
+  max-height: min(var(--available-height), calc(100vh - 24px));
+  overflow-y: auto;
+  padding: var(--picker-gap);
   border-radius: var(--radius-3xl);
   background: var(--float-fill);
   color: var(--ink);
 }
-.composer-effort-heading {
-  display: grid;
-  grid-template-columns: var(--control-lg) 1fr var(--control-lg);
-  align-items: center;
-}
-.composer-effort-title {
-  text-align: center;
-  color: var(--ink);
-  font-size: var(--text-lg);
-}
-.composer-effort-model {
+.picker-compact .model-picker-layout,
+.picker-compact .model-picker-main {
   display: flex;
-  justify-content: center;
-  margin-top: 2px;
+  flex-direction: column;
+  height: auto;
+  max-height: calc(var(--available-height) - 2 * var(--picker-gap));
 }
-.composer-effort-model > button {
-  font-size: var(--text-base);
+.picker-compact .model-picker-results,
+.picker-compact .model-picker-group {
+  gap: 0;
+  padding: 0;
 }
+.picker-compact .model-picker-main,
+.picker-compact .model-picker-main .model-picker-results,
+.picker-flyout .model-picker-results {
+  gap: var(--picker-gap);
+}
+.picker-compact .model-picker-search {
+  position: relative;
+  flex: none;
+  height: 28px;
+  gap: 5px;
+  margin: calc(var(--picker-gap) + var(--hairline)) 0 0;
+  padding-left: 8px;
+}
+.picker-compact .model-picker-search::before {
+  content: "";
+  position: absolute;
+  inset: auto calc(-1 * var(--picker-gap)) calc(100% + var(--picker-gap));
+  border-top: var(--hairline) solid var(--line-strong);
+}
+.picker-compact .model-picker-search input {
+  font-size: var(--text-sm);
+}
+.picker-compact .model-picker-row {
+  min-height: 32px;
+  padding: 5px 9px;
+  gap: 6px;
+}
+.picker-compact .model-picker-row-name {
+  font-size: var(--text-sm);
+}
+.picker-compact .model-picker-row-meta {
+  font-size: var(--text-xs);
+}
+.picker-effort-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 0 9px;
+  min-height: calc(32px - var(--picker-gap));
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.picker-effort-head .model-picker-reset {
+  flex-shrink: 0;
+}
+.picker-provider-trigger {
+  position: relative;
+  flex: none;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: var(--radius-md);
+}
+.picker-provider-trigger:is(:hover, [data-popup-open]) {
+  background: var(--surface-2);
+}
+.picker-provider-trigger .picker-provider-name {
+  padding-right: 18px;
+}
+.picker-provider-arrow {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  color: var(--ink-3);
+}
+.picker-flyout {
+  display: flex;
+  flex-direction: column;
+  max-width: var(--available-width);
+}
+.picker-compact .model-picker-group {
+  display: contents;
+}
+.picker-compact .model-picker-results [data-model-row],
+.composer-effort-popup .model-picker-row {
+  flex: 0 1 calc(32px - var(--picker-gap));
+  padding-block: 0;
+}
+.picker-compact .model-picker-results [data-model-row] {
+  min-height: calc(23px - var(--picker-gap));
+}
+.picker-compact .model-picker-results .model-picker-text-action {
+  min-height: 26px;
+  padding-block: 2px;
+}
+.picker-compact .picker-provider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.picker-compact .model-picker-row.picker-provider {
+  padding: 8px 7px;
+}
+.picker-provider > .harness-logo,
+.picker-provider-name svg {
+  flex-shrink: 0;
+}
+.picker-provider-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  line-height: var(--leading-18);
+}
+.picker-provider-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+.model-picker-row .picker-provider-name {
+  justify-content: space-between;
+}
+.picker-provider[aria-disabled="true"] .picker-provider-name {
+  color: var(--ink-3);
+}
+.picker-usage,
+.picker-usage > span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.picker-usage {
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.composer-effort-popup {
+  width: min(190px, calc(100vw - 24px));
+}
+.picker-effort-levels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--picker-gap);
+}
+.picker-effort-levels::before,
+.picker-effort-levels + .picker-speed::before {
+  content: "";
+  display: block;
+  margin: var(--picker-gap) calc(-1 * var(--picker-gap));
+  border-top: var(--hairline) solid var(--line-strong);
+}
+.picker-effort-levels::before {
+  margin-bottom: 0;
+}
+.composer-effort-popup .model-picker-row {
+  min-height: calc(32px - var(--picker-gap));
+}
+.picker-speed > span:first-child {
+  width: 100%;
+}
+.picker-speed .model-picker-effort-hint {
+  display: block;
+  margin: 4px 8px;
+}
+.picker-effort-trigger .picker-effort-mark {
+  display: none;
+}
+.picker-effort-trigger .composer-fast-indicator {
+  color: var(--accent-ink);
+}
+.composer-bar:is([data-fit="no-effort"], [data-fit="marks"], [data-fit="no-context"], [data-fit="logos"], [data-fit="least"]) .picker-effort-mark {
+  display: block;
+}
+
 .composer-effort-slider {
   position: relative;
   container-type: inline-size;
@@ -1641,13 +1808,6 @@
   background: var(--effort-galaxy-base, #906acb);
   opacity: 1;
 }
-.composer-effort-hint {
-  margin: 8px 0 0;
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
-  text-align: center;
-}
 /* The knob takes the accent's own ink, so it reads inside the fill's end on any accent, white ones included. */
 .composer-effort-thumb {
   position: absolute;
@@ -1687,29 +1847,11 @@
   outline-offset: 2px;
 }
 
-/* Fast uses the readable accent; the effort knob stays white. */
-.composer-fast-toggle[aria-pressed="true"] {
-  color: var(--accent-ink);
-}
-.composer-fast-description {
-  margin: 8px 0 0;
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
-  text-align: center;
-}
-
-/* Maximum effort follows the lavender Codex reference, independent of app accent. */
-.composer-effort-popup:has(.composer-effort-slider[data-max]) .composer-effort-title,
-.composer-effort-popup .composer-fast-toggle[aria-pressed="true"] {
-  color: light-dark(#7541a8, #c5a2ff);
-}
-
 /* A saved Fast request the model or account cannot serve stays on so it can be
    turned off, but reads as a warning rather than as Fast running. */
-.composer-model-trigger > .composer-fast-indicator[data-blocked],
+.picker-effort-trigger .composer-fast-indicator[data-blocked],
 .model-picker-fast[aria-pressed="true"][data-blocked],
-.composer-effort-popup .composer-fast-toggle[aria-pressed="true"][data-blocked] {
+.picker-speed [data-blocked] {
   color: var(--warn);
 }
 

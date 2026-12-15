@@ -265,7 +265,6 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   const thread = scope.kind === "thread" ? scope.thread : null;
   const conversation = { kind: scope.kind, id: scope.kind === "thread" ? scope.thread.id : scope.task.id };
   const { checkout, changes: composerChanges, git, commits } = useCheckout(held, project);
-  const accounts = useThreadAccounts(thread, project);
 
   const activeRun: Run | undefined = runs[runs.length - 1];
   const links = linkFolder(scope, project);
@@ -275,6 +274,7 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   const footers = useTurnFooters({ threadId: thread?.id ?? null, transcripts, blocks: merged?.blocks, basePath: toolPathBase(scope, links ?? project.rootPath), hosted });
 
   const settings = useConversationSettings({ thread, activeRun });
+  const accounts = useThreadAccounts(thread, project, settings.queueClaudeAccount);
   const { choice, mode, permission, permissionReady, permissionError } = settings;
   const orclings = useOrclingConversation({ thread, runs, choice, onModel: settings.selectModel, accounts });
   const voice = useRunVoices(orclings.voice, runs, thread);
