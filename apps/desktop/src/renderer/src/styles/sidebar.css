@@ -465,12 +465,22 @@ button.sidebar-nav-row:active:not([aria-current="page"]) {
 /* Groups: a project's name, or Pinned and Snoozed, as a quiet 28px label in the third ink, its chevron after
    the word. Folded labels stack 8px apart; a group that shows its rows keeps 16px after them, so its threads
    read as one group and the label that follows as the next. The chevron shows while the group is folded and on
-   hover; it turns down as the group opens. Its rows sit flush under it, at the lead slot's start. */
+   hover; it turns down as the group opens. */
 .sidebar-section + .sidebar-section {
   margin-top: 8px;
 }
 .sidebar-section[data-open] + .sidebar-section {
   margin-top: 16px;
+}
+.sidebar-project {
+  --project-title-inset: 34px;
+}
+.sidebar-project > .sidebar-thread-list {
+  /* Center the 16px status icon under the 18px project mark. */
+  --workspace-row-inset: 7px;
+}
+.sidebar-project .thread-lead-slot {
+  margin-right: calc(var(--project-title-inset) - var(--workspace-row-inset) - 16px - 8px);
 }
 .sidebar-thread-list {
   display: grid;
@@ -583,7 +593,9 @@ html[data-transparent-sidebar="true"] .sidebar-project-head:not([data-stuck]) {
 }
 /* A label's lead slot gives back after it what the rows' inset took before it, so the words keep the screens' column
    at 42. */
-.sidebar-project-mark,
+.sidebar-project-mark {
+  margin-right: calc(var(--project-title-inset) - var(--workspace-row-inset) - 18px - 4px);
+}
 .sidebar-edge-chevron {
   margin-right: calc(12px - var(--workspace-row-inset, 8px));
 }

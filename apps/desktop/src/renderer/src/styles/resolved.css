@@ -1,5 +1,5 @@
-/* Resolved is the last part of an open project's rows: the word and a chevron on the day labels' line, in their
-   ink and size, with the same hairline to the rows' end. It stays folded until opened; its rows then arrive a step
+/* Resolved lines up with thread titles and uses the day labels' ink, size and hairline.
+   It stays folded until opened; its rows then arrive a step
    apart. While a thread of the project is dragged, the label draws a dashed ring with a check in place of the
    chevron; held over it, the ring turns solid on the current row's fill. */
 .project-resolved {
@@ -15,7 +15,7 @@
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 8px 0 var(--project-title-inset);
   border-radius: var(--radius-md);
   outline: 1px dashed transparent;
   outline-offset: -1px;
