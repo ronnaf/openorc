@@ -23,6 +23,7 @@ vi.mock("../lib/rpc", () => ({
     onPush: () => () => {},
     call: vi.fn(async (method: string, params: { cloud?: true }) => {
       host.reads.push(method);
+      if (method === "agents.availability") return [{ id: "claude", state: "ready" }];
       if (method === "threads.get") return host.thread;
       if (method === "account.status") return host.account;
       if (method === "hosted.capabilities") return { version: 1, features: host.features };
@@ -75,8 +76,8 @@ it("keeps the Mac account picker for a local Claude conversation", async () => {
   expect(result.current?.accounts.map((account) => account.name)).toEqual(["Personal"]);
 });
 
-it.each(["claude", "codex"] as const)("shows the cloud %s sign-in's last reading, never this Mac's accounts", async (agent) => {
-  host.thread = { ...cloudReviewThread, agent };
+it.each(["claude", "codex"] as const)("shows the cloud %s sign-in alongside local accounts", async (agent) => {
+  host.account = signedIn([{ agent, ended: false, name: "Personal" }]);
   host.cloud = {
     status: "available",
     windows: [{ id: "seven_day", label: "Weekly", usedPercent: 81, remainingPercent: 19, resetsAt: null, observedAt: Date.now() }],
@@ -84,23 +85,26 @@ it.each(["claude", "codex"] as const)("shows the cloud %s sign-in's last reading
     plan: "Max",
     context: "OpenOrc Cloud",
   };
-  render(<AccountUsage choice={null} />, { wrapper });
-  expect(await screen.findByRole("button", { name: "OpenOrc Cloud: 19% left this week" })).toBeTruthy();
-  expect(host.asked).toEqual([{ provider: agent, cloud: true }]);
-  expect(host.reads).not.toContain("claude.accounts.list");
-  expect(screen.queryByRole("button", { name: /64% left/ })).toBeNull();
+  render(<AccountUsage />, { wrapper });
+  expect(await screen.findByRole("button", { name: "OpenOrc Cloud · Personal: 19% left this week" })).toBeTruthy();
+  expect(host.asked).toContainEqual({ provider: agent, cloud: true });
+  expect(host.reads).not.toContain("threads.get");
+  fireEvent.click(screen.getByRole("button", { name: /19% left/ }));
+  expect(await screen.findByRole("row", { name: /Claude.*64% left/ })).toBeTruthy();
+  expect(await screen.findByRole("row", { name: /OpenOrc Cloud.*19% left/ })).toBeTruthy();
 });
 
-it("shows nothing for a cloud thread whose sign-in has no reading yet, rather than a guess", async () => {
-  render(<AccountUsage choice={null} />, { wrapper });
+it("keeps the local reading when a cloud account has no report", async () => {
+  host.account = signedIn([{ agent: "claude", ended: false }]);
+  render(<AccountUsage />, { wrapper });
   await settled();
-  expect(host.asked).toEqual([{ provider: "claude", cloud: true }]);
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(host.asked).toContainEqual({ provider: "claude", cloud: true });
+  expect(await screen.findByRole("button", { name: /64% left this week/ })).toBeTruthy();
 });
 
 it("keeps the local account's reported allowance in the meter", async () => {
   host.thread = { ...localReviewThread, id: cloudReviewThread.id, agent: "claude" };
-  render(<AccountUsage choice={null} />, { wrapper });
+  render(<AccountUsage />, { wrapper });
   expect(await screen.findByRole("button", { name: /64% left this week/ })).toBeTruthy();
   expect(host.reads).toContain("claude.accounts.list");
   expect(host.reads).toContain("providers.usage");
@@ -163,7 +167,7 @@ it("offers no cloud accounts where the thread's server keeps one sign-in per age
   expect(result.current).toBeUndefined();
 });
 
-it("reads the usage of the account a cloud thread runs on, by its name", async () => {
+it("reads all connected cloud accounts by id, skipping ended sign-ins", async () => {
   host.features = { agentAccounts: { available: true } };
   host.account = signedIn(claudeAccounts);
   host.thread = { ...cloudReviewThread, agent: "codex" };
@@ -174,12 +178,16 @@ it("reads the usage of the account a cloud thread runs on, by its name", async (
     plan: "Pro",
     context: "OpenOrc Cloud",
   };
-  render(<AccountUsage choice={null} />, { wrapper });
-  expect(await screen.findByRole("button", { name: "OpenOrc Cloud · ChatGPT Pro: 70% left this week" })).toBeTruthy();
+  render(<AccountUsage />, { wrapper });
+  fireEvent.click(await screen.findByRole("button", { name: /64% left this week/ }));
+  expect(await screen.findByRole("row", { name: /OpenOrc Cloud · ChatGPT Pro.*70% left/ })).toBeTruthy();
+  expect(host.asked).toContainEqual({ provider: "claude", cloud: true, cloudAccountId: "personal" });
+  expect(host.asked).not.toContainEqual({ provider: "claude", cloud: true, cloudAccountId: "work" });
   expect(host.asked).toContainEqual({ provider: "codex", cloud: true, cloudAccountId: "pro" });
 });
 
 it("says when an old cloud reading was taken, in plain colours, since a cloud account is read only on its turns", async () => {
+  host.account = signedIn([{ agent: "claude", name: "Personal", ended: false }]);
   const observedAt = Date.now() - 2 * 3_600_000;
   host.cloud = {
     status: "available",
@@ -192,8 +200,8 @@ it("says when an old cloud reading was taken, in plain colours, since a cloud ac
     context: "OpenOrc Cloud",
     refreshedAt: observedAt,
   };
-  render(<AccountUsage choice={null} />, { wrapper });
-  fireEvent.click(await screen.findByRole("button", { name: "OpenOrc Cloud: 19% left this week" }));
+  render(<AccountUsage />, { wrapper });
+  fireEvent.click(await screen.findByRole("button", { name: "OpenOrc Cloud · Personal: 19% left this week" }));
   const reported = `Reported ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(observedAt)}`;
   // Said once, under the account, as the reading is one.
   expect(await screen.findAllByText(reported)).toHaveLength(1);

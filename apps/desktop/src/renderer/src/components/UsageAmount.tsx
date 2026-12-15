@@ -34,10 +34,11 @@ function limitTone(window: AllowanceWindow, shown: number | null, stale: boolean
  * Under a limit: out of date, or when it resets. A reading of OpenOrc Cloud's says when it was taken on its row, and a
  * reset already passed says nothing, since only a turn reads it again.
  */
-function resetWords(window: AllowanceWindow, now: number, stale: boolean, reading: Reading): string {
+function resetWords(window: AllowanceWindow, now: number, stale: boolean, reading: Reading, period?: string): string {
   if (stale) return "Out of date";
   if (window.resetsAt === null || (reading === "cloud" && window.resetsAt <= now)) return "";
-  return usageResetLabel(window.resetsAt, now).replace(/^Resets /, "");
+  const label = usageResetLabel(window.resetsAt, now);
+  return period ? label : label.replace(/^Resets /, "");
 }
 
 /** A balance: its figure, over its own name where the table has the width for it. */
@@ -52,12 +53,12 @@ function CreditCell({ credit, roomy }: { credit: ProviderCredit; roomy: boolean 
   );
 }
 
-/** A limit: its disc and the share left, over when it resets, or over its own name where the column's head does not name it. */
-function LimitCell({ window, caption, now, reading, roomy }: { window: AllowanceWindow; caption: string | undefined; now: number; reading: Reading; roomy: boolean }) {
+/** The popover shows a bar for each reported share. Settings keeps its disc and additional detail. */
+function LimitCell({ window, caption, now, reading, roomy, period }: { period?: string; window: AllowanceWindow; caption: string | undefined; now: number; reading: Reading; roomy: boolean }) {
   const left = percentLeft(window);
   const shown = left === null ? null : Math.round(left);
   const stale = reading === "outdated" || (reading === "local" && allowanceState(window, now).stale);
-  const reset = resetWords(window, now, stale, reading);
+  const reset = resetWords(window, now, stale, reading, period);
   const showBoth = roomy || left === null;
   const showCaption = caption && (showBoth || !stale);
   const showReset = reset && (showBoth || !showCaption);
@@ -68,8 +69,18 @@ function LimitCell({ window, caption, now, reading, roomy }: { window: Allowance
       data-tip={[caption, window.resetsAt === null ? null : formatUsageTime(window.resetsAt)].filter(Boolean).join(" · ") || undefined}
     >
       <span className="usage-table-limit">
-        {left !== null && <AmountShare fraction={left / 100} size={USAGE_ICON} />}
+        {period && (
+          <span className="usage-period" aria-hidden="true">
+            {period}
+          </span>
+        )}
+        {roomy && left !== null && <AmountShare fraction={left / 100} size={USAGE_ICON} />}
         <span className="usage-table-value tabular">{shown === null ? "Not reported" : `${shown}% left`}</span>
+        {!roomy && left !== null && (
+          <span className="usage-bar" aria-hidden="true">
+            <span style={{ width: `${left}%` }} />
+          </span>
+        )}
         {showCaption && <span className="usage-table-reset">{caption}</span>}
         {showReset && <span className="usage-table-reset usage-table-date">{reset}</span>}
       </span>
@@ -81,14 +92,19 @@ function LimitCell({ window, caption, now, reading, roomy }: { window: Allowance
  * One amount in a table of accounts: a limit or a balance. A limit the account does not report says so, and a cell
  * past a row's amounts stays empty. A `roomy` table gives a named limit its own reset line and shows a balance's name.
  */
-export function AmountCell({ amount, now, reading, roomy = false }: { amount: UsageAmount | null | undefined; now: number; reading: Reading; roomy?: boolean }) {
+export function AmountCell({ amount, now, reading, period, roomy = false }: { period?: string; amount: UsageAmount | null | undefined; now: number; reading: Reading; roomy?: boolean }) {
   if (amount === undefined) return <td className="usage-table-cell" />;
   if (amount === null)
     return (
       <td className="usage-table-cell" data-empty>
-        Not reported
+        {period && (
+          <span className="usage-period" aria-hidden="true">
+            {period}
+          </span>
+        )}
+        <span>Not reported</span>
       </td>
     );
   if ("credit" in amount) return <CreditCell credit={amount.credit} roomy={roomy} />;
-  return <LimitCell window={amount.limit} caption={amount.caption} now={now} reading={reading} roomy={roomy} />;
+  return <LimitCell period={period} window={amount.limit} caption={amount.caption} now={now} reading={reading} roomy={roomy} />;
 }

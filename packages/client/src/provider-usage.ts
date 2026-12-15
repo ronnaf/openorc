@@ -27,10 +27,7 @@ export function creditBalanceLabel(credit: Pick<ProviderCredit, "unlimited" | "b
   return `${balance.toLocaleString(undefined, { maximumFractionDigits: 2 })} credits`;
 }
 
-/**
- * What a model pill's meter shows and says. `left` is the share to fill its disc with, 0 to 100; null where the
- * account has nothing to measure, and the meter is a plain glyph. `low` turns it amber.
- */
+/** Remaining allowance as a percentage, or a plain glyph for a balance. */
 export interface UsageMeter {
   left: number | null;
   /** The meter in a few words, its tooltip on a pointer. */
@@ -72,19 +69,11 @@ function fxMeter(account: MeterAccount, primary: AllowanceWindow[], credits: rea
   return { left: null, words, label: `fx: ${words}`, low: !credit.unlimited && Number(credit.balance) <= 0 };
 }
 
-/**
- * The meter for an account's report: the week's share left; for fx its own budget or balance; and for an account with
- * no weekly limit a plain glyph once its conversation has a `cost` to open on. Null where there is nothing to show.
- */
-export function usageMeter(account: MeterAccount, report: MeterReport | undefined, cost: number | null): UsageMeter | null {
+/** The weekly allowance, or the relevant fx budget or balance. */
+export function usageMeter(account: MeterAccount, report: MeterReport | undefined): UsageMeter | null {
   const windows = report ? meteredWindows(account.provider, report.windows) : null;
-  if (account.provider === "fx") return fxMeter(account, windows ?? [], report?.credits ?? []) ?? noLimitMeter(account, cost);
+  if (account.provider === "fx") return fxMeter(account, windows ?? [], report?.credits ?? []);
   const week = windows ? weeklyWindow(windows) : null;
   const left = week ? percentLeft(week) : null;
-  return left === null ? noLimitMeter(account, cost) : weekMeter(account, left);
-}
-
-/** An account with no weekly limit has nothing to measure: a plain glyph, opening on what the conversation has cost. */
-function noLimitMeter(account: MeterAccount, cost: number | null): UsageMeter | null {
-  return cost === null ? null : { left: null, words: "No weekly limit", label: `${account.name}: no weekly limit`, low: false };
+  return left === null ? null : weekMeter(account, left);
 }

@@ -7,7 +7,6 @@ export { isUnifiedDiff, toolDiff } from "./chat-diff.js";
 export { createClientState, type ClientState, type ClientStateOptions } from "./client-state.js";
 export { composerActivity, composerPlaceholder, composerSendBlock, queueHint } from "./composer-presentation.js";
 export type { ClientPush, CoreConnection, Notice } from "./connection.js";
-export { conversationCost, formatCost } from "./conversation-cost.js";
 export { failureParts } from "./failure-parts.js";
 export { conversationActivity, conversationCanSteer, conversationPlaceholder, heardTranscript, conversationSendDisabledReason, conversationSteerReason } from "./conversation-presentation.js";
 export type { SavedThreadSettings } from "./conversation-settings.js";

@@ -43,7 +43,7 @@ function Chip({ label, quiet, yields = false, children, onPress }: { label: stri
  */
 function useChipMeter(settings: ComposerSettings) {
   const usage = useComposerUsage(settings);
-  return usage ? usageMeter(usage.limits, usage.limits, null) : null;
+  return usage ? usageMeter(usage.limits, usage.limits) : null;
 }
 
 function ChipMeter({ left, low }: { left: number | null; low: boolean }) {

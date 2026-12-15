@@ -1,78 +1,61 @@
-/* The usage meter's popover, opened from the model chip: every account's limits and balances in one table, two
-   amounts to a row. Hairlines sit between rows; the open thread's account sits on the current-row fill instead. */
+.sidebar-tool.sidebar-usage[data-low] {
+  color: var(--warn);
+}
+
 .account-usage-popup {
-  width: min(504px, calc(100vw - 24px));
+  width: min(368px, calc(100vw - 24px));
   max-height: min(calc(100dvh - 24px), var(--available-height, 100dvh));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px;
 }
-.usage-table-wrap {
+.usage-table,
+.usage-table tbody {
+  display: block;
+}
+.usage-table tbody tr {
   display: grid;
-  gap: 4px;
-}
-.usage-table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-.usage-table :is(th, td) {
-  padding: 0 10px;
-  font-weight: 400;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+  padding: 14px 12px;
   text-align: left;
 }
-.usage-table thead th {
-  height: 30px;
-  font-size: var(--text-xs);
-  line-height: var(--leading-18);
-  color: var(--ink-4);
-}
-.usage-table-amount {
-  width: 148px;
-}
-.usage-table tbody :is(th, td) {
-  height: 52px;
-}
-.usage-table tbody tr + tr > * {
+.usage-table tbody tr + tr:not([data-more]),
+.usage-table + .usage-table-more {
   border-top: var(--hairline) solid var(--line);
 }
-.usage-table tbody tr[data-current] > *,
-.usage-table tbody tr[data-current] + tr > * {
-  border-top-color: transparent;
+.usage-table tbody tr[data-more] {
+  padding-top: 0;
 }
-.usage-table tbody tr[data-current] > * {
-  background: var(--current-row-fill);
+.usage-table th {
+  grid-column: 1 / -1;
+  font-weight: 400;
 }
-.usage-table tbody tr[data-current] > :first-child {
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
+.usage-table tr[data-more] th {
+  display: none;
 }
-.usage-table tbody tr[data-current] > :last-child {
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-}
-/* A row that carries on the one above it, with the amounts that did not fit there: no line between the two. */
-.usage-table tbody tr[data-more] > * {
-  border-top-color: transparent;
-}
-.usage-table-account {
+.usage-table-account,
+.usage-table-name {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .usage-table-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
   font-size: var(--text-base);
+  font-weight: 500;
   line-height: var(--leading-18);
   color: var(--ink);
 }
-.usage-table-plan {
-  overflow: hidden;
+.usage-table-plan,
+.usage-period {
   font-size: var(--text-xs);
   line-height: var(--leading-18);
-  color: var(--ink-4);
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.usage-table-plan {
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -87,7 +70,7 @@
   color: var(--ink-2);
 }
 /* A balance has no disc: its figure keeps the column the shares left stand in. */
-.usage-table-limit > :not(.amount-share) {
+.limits-table .usage-table-limit > :not(.amount-share) {
   grid-column: 2;
 }
 .usage-table-cell[data-tone] .amount-share {
@@ -120,38 +103,63 @@
   line-height: var(--leading-18);
   color: var(--ink-4);
 }
-/* Under the table: the way to Usage in Settings and, at the row's end, what the open conversation has cost. */
-.usage-table-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+
+.usage-table .usage-table-cell[colspan="2"],
+.usage-table .usage-table-cell:has(+ .usage-table-cell:empty) {
+  grid-column: 1 / -1;
+}
+.usage-table .usage-table-cell:empty {
+  display: none;
+}
+.usage-table .usage-table-limit {
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+}
+.usage-table .usage-table-limit > * {
+  grid-column: 1 / -1;
+}
+.usage-table .usage-table-limit > .usage-period {
+  grid-column: 1;
+}
+.usage-table .usage-period + .usage-table-value {
+  grid-column: 2;
+  justify-self: end;
+}
+.usage-table .usage-table-value {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.usage-bar {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--ink-2);
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+}
+.usage-table-cell[data-tone] .usage-bar {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+}
+.usage-table-cell[data-empty] .usage-period {
+  display: block;
+  margin-bottom: 6px;
 }
 .usage-table-more {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  line-height: var(--leading-18);
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  font-size: var(--text-sm);
   color: var(--ink-3);
-  transition:
-    background-color var(--duration-quick) var(--ease-out),
-    color var(--duration-quick) var(--ease-out);
 }
 .usage-table-more:hover {
-  background-color: var(--surface-2);
+  background: var(--surface-2);
   color: var(--ink);
-}
-.usage-cost {
-  display: flex;
-  gap: 8px;
-  padding: 0 10px;
-  font-size: var(--text-xs);
-  line-height: var(--leading-18);
-  color: var(--ink-4);
-  white-space: nowrap;
-}
-.usage-cost-value {
-  color: var(--ink);
+  border-radius: var(--radius-md);
 }

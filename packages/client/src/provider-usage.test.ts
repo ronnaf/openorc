@@ -26,29 +26,28 @@ it("formats monetary balances separately from credits and keeps an unknown balan
   expect(creditBalanceLabel({ balance: null, unlimited: true })).toBe("Unlimited");
 });
 
-describe("a model pill's meter", () => {
+describe("account usage meter", () => {
   const window = (id: string, label: string, remainingPercent: number | null, group?: string) => ({ ...report, id, label, remainingPercent, usedPercent: null, ...(group ? { group } : {}) });
   const claude = { provider: "claude" as const, name: "Claude · Work" };
 
   it("measures the week's share left, amber at a tenth or less, and says whose it is", () => {
     const windows = [window("five_hour", "5-hour window", 80), window("seven_day", "7-day window · all models", 41.4)];
-    expect(usageMeter(claude, { windows }, null)).toEqual({ left: 41.4, words: "41% left this week", label: "Claude · Work: 41% left this week", low: false });
-    expect(usageMeter(claude, { windows: [window("seven_day", "7-day window", 10)] }, null)?.low).toBe(true);
+    expect(usageMeter(claude, { windows })).toEqual({ left: 41.4, words: "41% left this week", label: "Claude · Work: 41% left this week", low: false });
+    expect(usageMeter(claude, { windows: [window("seven_day", "7-day window", 10)] })?.low).toBe(true);
   });
 
-  it("shows nothing for an account with no weekly limit until its conversation has a cost to open on", () => {
+  it("shows nothing for an account with no weekly limit", () => {
     const windows = [window("five_hour", "5-hour window", 80)];
-    expect(usageMeter(claude, { windows }, null)).toBeNull();
-    expect(usageMeter(claude, undefined, null)).toBeNull();
-    expect(usageMeter(claude, { windows }, 0.42)).toEqual({ left: null, words: "No weekly limit", label: "Claude · Work: no weekly limit", low: false });
+    expect(usageMeter(claude, { windows })).toBeNull();
+    expect(usageMeter(claude, undefined)).toBeNull();
   });
 
   it("measures Antigravity by its Gemini pool and fx by its first pool, or by its balance", () => {
     const antigravity = { provider: "antigravity" as const, name: "Antigravity" };
-    expect(usageMeter(antigravity, { windows: [window("claude-weekly", "Weekly", 5), window("gemini-weekly", "Weekly", 70)] }, null)?.left).toBe(70);
+    expect(usageMeter(antigravity, { windows: [window("claude-weekly", "Weekly", 5), window("gemini-weekly", "Weekly", 70)] })?.left).toBe(70);
     const fx = { provider: "fx" as const, name: "fx" };
-    expect(usageMeter(fx, { windows: [window("a", "Monthly budget", 30, "pool-a"), window("b", "Weekly", 90, "pool-b")] }, null)?.words).toBe("30% left · Monthly budget");
-    expect(usageMeter(fx, { windows: [], credits: [{ label: "Balance", balance: "0", unlimited: false, currency: "USD" }] }, null)).toEqual({
+    expect(usageMeter(fx, { windows: [window("a", "Monthly budget", 30, "pool-a"), window("b", "Weekly", 90, "pool-b")] })?.words).toBe("30% left · Monthly budget");
+    expect(usageMeter(fx, { windows: [], credits: [{ label: "Balance", balance: "0", unlimited: false, currency: "USD" }] })).toEqual({
       left: null,
       words: "Balance: $0.00",
       label: "fx: Balance: $0.00",

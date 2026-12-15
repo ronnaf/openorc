@@ -16,7 +16,6 @@ import {
   type Orcling,
 } from "@openorc/protocol";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { AccountUsage } from "./AccountUsage";
 import { useComposerControl } from "./composer-read-only";
 import { CoversPreview } from "../lib/browser-preview";
 import { useClaudeAccountId } from "../lib/claude-account";
@@ -534,7 +533,6 @@ function composerModelName(orclings: OrclingPickerChoices | undefined, current: 
 /** Whether the browser offers Fast mode: beside the effort, where Fast can run here, or where the hosted conversation says why it can't. */
 const fastOffered = (showEffort: boolean, hostedReason: string | null, limits: ModelLimits | undefined): boolean => showEffort && (Boolean(hostedReason) || (limits?.fast ?? true));
 
-/** A compact trigger with one model browser, and beside it in the same pill the usage meter of the account it would spend. */
 interface ComposerModelPickerProps {
   value: ModelChoice | null;
   onChange: (choice: ModelChoice) => void;
@@ -653,7 +651,6 @@ export function ComposerModelPicker({
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
-      <AccountUsage choice={value} />
     </span>
   );
 }

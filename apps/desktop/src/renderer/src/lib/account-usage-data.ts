@@ -2,7 +2,7 @@ import { DEFAULT_CLAUDE_ACCOUNT, harnessCatalog, type AllowanceWindow, type Clau
 import { useRpc, useRpcs } from "./client";
 
 /** `tint`: the color of a Claude account's mark, which tells two accounts apart; the agent's own when unset. */
-export type UsageAccount = { provider: HarnessId; claudeAccountId?: string; fxModel?: string; name: string; tint?: string | undefined };
+export type UsageAccount = { provider: HarnessId; claudeAccountId?: string; cloud?: boolean; cloudAccountId?: string; name: string; tint?: string | undefined };
 export type UsageAccountReport = UsageAccount & {
   id: string;
   plan: string | null;
@@ -14,16 +14,16 @@ export type UsageAccountReport = UsageAccount & {
 export const USAGE_MAX_AGE_MS = 60_000;
 const quotaProviders = new Set<HarnessId>(["codex", "claude", "antigravity", "fx"]);
 
-export function usageAccountId(account: UsageAccount): string {
-  if (account.provider === "fx" && account.fxModel) return `fx:${account.fxModel.split("/")[0]}`;
+function usageAccountId(account: UsageAccount): string {
+  if (account.cloud) return `cloud:${account.provider}:${account.cloudAccountId ?? ""}`;
   return account.provider === "claude" ? `claude:${account.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT}` : account.provider;
 }
 
-export function usageParams(account: Pick<UsageAccount, "provider" | "claudeAccountId" | "fxModel">) {
+export function usageParams(account: Pick<UsageAccount, "provider" | "claudeAccountId" | "cloud" | "cloudAccountId">) {
+  if (account.cloud) return { provider: account.provider, cloud: true as const, ...(account.cloudAccountId && { cloudAccountId: account.cloudAccountId }) };
   return {
     provider: account.provider,
     ...(account.provider === "claude" ? { claudeAccountId: account.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT } : {}),
-    ...(account.provider === "fx" && account.fxModel ? { fxModel: account.fxModel } : {}),
     maxAgeMs: USAGE_MAX_AGE_MS,
   };
 }
@@ -38,39 +38,43 @@ function listedAccounts(installed: HarnessAvailability[], claude: ClaudeAccounts
   });
 }
 
-/**
- * Every account's usage. Independent queries let cached and fast accounts appear while another CLI is still answering.
- * `current` is the account a conversation is on, which leads the list and shows before the rest are found; null where
- * no account is the one in use. `kept` holds the answers longer than a read is otherwise kept, for a screen that
- * shows its last ones the moment it opens again.
- */
-export function useUsageAccounts(current: UsageAccount | null, kept: { gcTime?: number } = {}) {
+const reportedAt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** Read each configured account independently so a slow provider never holds up the rest. */
+export function useUsageAccounts({ includeCloud = false, ...kept }: { gcTime?: number; includeCloud?: boolean } = {}) {
   const options = { ...kept, staleTime: USAGE_MAX_AGE_MS };
   const availability = useRpc("agents.availability", {}, options);
-  const hasClaude = availability.data?.some(({ id, state }) => id === "claude" && state !== "not_found") ?? current?.provider === "claude";
+  const hasClaude = availability.data?.some(({ id, state }) => id === "claude" && state !== "not_found") ?? false;
   const claude = useRpc("claude.accounts.list", {}, { ...options, enabled: hasClaude });
-  const accounts = listedAccounts(availability.data ?? [], claude.data).map((account) => (account.provider === "fx" && current?.provider === "fx" ? current : account));
-  if (current) {
-    const discovering = !availability.data || (current.provider === "claude" && hasClaude && !claude.data);
-    if (discovering && quotaProviders.has(current.provider) && !accounts.some((account) => usageAccountId(account) === usageAccountId(current))) accounts.unshift(current);
-    accounts.sort((a, b) => Number(usageAccountId(b) === usageAccountId(current)) - Number(usageAccountId(a) === usageAccountId(current)));
+  const accounts = listedAccounts(availability.data ?? [], claude.data);
+  const status = useRpc("account.status", {}, { ...options, enabled: includeCloud });
+  if (includeCloud && status.data?.state === "signed-in") {
+    for (const signIn of status.data.signIns ?? []) {
+      if (signIn.ended || !quotaProviders.has(signIn.agent)) continue;
+      const name = signIn.name ?? harnessCatalog[signIn.agent].name;
+      accounts.push({ provider: signIn.agent, cloud: true, cloudAccountId: signIn.id, name: `OpenOrc Cloud · ${name}` });
+    }
   }
-  const reports = useRpcs("providers.usage", accounts.map(usageParams), options);
+  const reports = useRpcs("providers.usage", accounts.map(usageParams), {
+    ...options,
+    refetchInterval: ({ state }) => (state.status === "error" || state.data?.status === "error" ? USAGE_MAX_AGE_MS : false),
+  });
   return {
     accounts: accounts.map((account, index): UsageAccountReport => {
       const report = reports[index]!;
       return {
         ...account,
         id: usageAccountId(account),
-        plan: report.data?.plan ?? null,
+        plan: account.cloud && report.data?.refreshedAt != null ? `Reported ${reportedAt.format(report.data.refreshedAt)}` : (report.data?.plan ?? null),
         windows: report.data?.windows ?? [],
         credits: report.data?.credits ?? [],
         context: report.data?.context ?? "",
         status: usageReadStatus(report),
       };
     }),
-    pending: availability.isPending || (hasClaude && claude.isPending),
-    failed: availability.isError || (hasClaude && claude.isError),
+    retry: (index: number) => reports[index]?.refetch(),
+    pending: availability.isPending || (hasClaude && claude.isPending) || (includeCloud && status.isPending),
+    failed: availability.isError || (hasClaude && claude.isError) || (includeCloud && status.isError),
   };
 }
 

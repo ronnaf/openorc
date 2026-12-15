@@ -227,7 +227,7 @@ export function PullsSection({ listed, open, failure }: { listed: BriefPull[]; o
  * demand. An account that reports no weekly limit is left out, and so is the list when none does.
  */
 export function UsageSection() {
-  const { accounts } = useUsageAccounts(null, DASHBOARD_KEPT);
+  const { accounts } = useUsageAccounts(DASHBOARD_KEPT);
   const now = useNow();
   const weeks = accounts.flatMap((account) => {
     const week = weeklyWindow(account.windows);

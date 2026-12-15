@@ -729,14 +729,14 @@ it("goes back to a new thread when Settings was opened first", () => {
   expect(useRouter.getState().route).toEqual({ view: "newthread" });
 });
 
-it("keeps Settings in the footer, under the list, and no update while none waits", () => {
+it("keeps account usage beside Settings in the footer and no update while none waits", () => {
   mountSidebar();
   const footer = screen.getByRole("contentinfo");
   expect(
     within(footer)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
-  ).toEqual(["Settings"]);
+  ).toEqual(["Account usage", "Settings"]);
 });
 
 it.each([
