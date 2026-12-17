@@ -190,7 +190,6 @@ function NewThreadProject({
   const start = useRpcMutation("threads.start");
   const mounted = useMounted();
   const cloudStart = useCloudStart();
-  // One model click can update both the target and its account before React renders again.
   const changeDraft = (patch: Partial<NewThreadDraft>) => {
     // Over the draft as it stands, which a refused start may have added its words to since this render.
     const next = { ...readNewThreadDraft(projectId), ...patch };
