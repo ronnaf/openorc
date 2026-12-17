@@ -6,7 +6,6 @@ import { WorkTranscript } from "./Transcript";
 
 const counts = vi.hoisted(() => ({ messages: 0 }));
 vi.mock("../lib/rpc", () => ({ core: { call: vi.fn(), onReady: vi.fn(), onPush: () => () => {} } }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 vi.mock("./TaskCard", () => ({ TaskCard: () => null }));
 vi.mock("./QuestionCard", () => ({ QuestionCard: () => null }));
 // Counts every render of an assistant message's rich text, the costly part of a row.

@@ -26,15 +26,16 @@ function moment(dot: MarkDot, radius: number, frame: DotFrame) {
  * A state mark at `size`: its dots, each playing its own loop, in the theme's colour for what the mark says. Every
  * mark of a kind keeps the same time, so two rows at the same work move together. A dot only changes its transform
  * and opacity, which the compositor plays by itself, so a moving mark costs the interface no work. Under reduced
- * motion a moving mark holds its most telling moment. `label` is what it says aloud; a mark without one is decoration.
+ * motion, or `still` for something that has settled, a moving mark holds its most telling moment. `label` is what it
+ * says aloud; a mark without one is decoration.
  */
-export function StateMark({ motion, size = 16, label, className }: { motion: MarkMotion; size?: number; label?: string; className?: string }) {
+export function StateMark({ motion, size = 16, still = false, label, className }: { motion: MarkMotion; size?: number; still?: boolean; label?: string; className?: string }) {
   const mark = useRef<HTMLSpanElement>(null);
   const rest = restMoment(motion);
   useLayoutEffect(() => {
     const dots = mark.current?.children;
     // Where the platform cannot animate an element, the mark holds its resting moment.
-    if (!motion.period || prefersReducedMotion() || !dots?.[0]?.animate) return;
+    if (still || !motion.period || prefersReducedMotion() || !dots?.[0]?.animate) return;
     const plays = Array.from(dots, (element, index) => {
       const dot = motion.dots[index]!;
       const play = element.animate(
@@ -45,7 +46,7 @@ export function StateMark({ motion, size = 16, label, className }: { motion: Mar
       return play;
     });
     return () => plays.forEach((play) => play.cancel());
-  }, [motion]);
+  }, [motion, still]);
   return (
     <span
       ref={mark}
@@ -67,4 +68,9 @@ export function StateMark({ motion, size = 16, label, className }: { motion: Mar
  */
 export function WorkingMark({ kind = "working", size = 16, className }: { kind?: ThreadMarkKind; size?: number; className?: string }) {
   return <StateMark motion={threadMarkMotion(kind)} size={size} className={className} />;
+}
+
+/** Something finished, as the whole cube held still and quiet: an agent's run. */
+export function DoneMark({ size = 16, label }: { size?: number; label?: string }) {
+  return <StateMark motion={threadMarkMotion("done")} still size={size} label={label} className="state-mark-done" />;
 }

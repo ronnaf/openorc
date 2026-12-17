@@ -67,7 +67,29 @@ describe("pull request reviews", () => {
     pullReviews.clearPosted(db, key, sent);
     expect(pullReviews.get(db, key)).toMatchObject({ summary: "", comments: [{ id: kept.id, body: "Edited while posting." }, { body: "Added while posting." }] });
     pullReviews.update(db, key, { summary: "Rewritten while posting." });
-    pullReviews.clearPosted(db, key, { summary: "Nearly there.", modelSummary: null, comments: [] });
+    pullReviews.clearPosted(db, key, { summary: "Nearly there.", modelSummary: null, comments: [], updatedAt: sent.updatedAt });
     expect(pullReviews.get(db, key)?.summary).toBe("Rewritten while posting.");
+  });
+
+  it("leaves nothing to post by itself once a review posted, with the verdict its model gave", () => {
+    const { db, key } = setup();
+    pullReviews.open(db, key, "a".repeat(40));
+    pullReviews.update(db, key, { summary: "Ready to merge.", modelSummary: "Ready to merge.", modelVerdict: "approve", postsItself: true });
+    expect(pullReviews.get(db, key)).toMatchObject({ postsItself: true });
+    pullReviews.clearPosted(db, key, pullReviews.get(db, key)!);
+    expect(pullReviews.get(db, key)).toMatchObject({ summary: "", modelSummary: null, modelVerdict: null, postsItself: false });
+  });
+
+  it("keeps what a round that started while a review posted set: that it posts by itself, and its verdict", () => {
+    const { db, key } = setup();
+    pullReviews.open(db, key, "a".repeat(40));
+    pullReviews.update(db, key, { summary: "Ready to merge.", modelSummary: "Ready to merge.", modelVerdict: "approve", postsItself: true });
+    const sent = { ...pullReviews.get(db, key)!, updatedAt: 1 };
+    db.stmt("UPDATE pull_request_reviews SET updated_at = 1").run();
+    // The next round starts, and its model reaches a verdict, before GitHub has answered the post.
+    pullReviews.update(db, key, { commitId: "b".repeat(40), postsItself: true });
+    pullReviews.update(db, key, { summary: "One thing left.", modelSummary: "One thing left.", modelVerdict: "request_changes" });
+    pullReviews.clearPosted(db, key, sent);
+    expect(pullReviews.get(db, key)).toMatchObject({ summary: "One thing left.", modelSummary: "One thing left.", modelVerdict: "request_changes", postsItself: true });
   });
 });

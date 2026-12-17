@@ -16,7 +16,8 @@ import type { AccountChoice } from "./settings-bridge";
  */
 export function AccountMenu({ choice }: { choice: AccountChoice }) {
   const mode = useMode();
-  const name = choice.accounts.find((account) => account.id === choice.id)?.name ?? "";
+  // A thread whose account was removed has none checked.
+  const name = choice.accounts.find((account) => account.id === choice.id)?.name ?? "Choose an account";
   const unavailable = (account: AccountChoice["accounts"][number]) => (account.id === choice.id ? null : account.unavailable);
   return (
     <View className="gap-2">

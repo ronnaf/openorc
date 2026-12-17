@@ -1,5 +1,6 @@
 import type { Db } from "./database.js";
 import { retiredThreadIds } from "./retired-teams.js";
+import { rewoundSubagentIds } from "./rewinds.js";
 
 /**
  * A thread coming here from OpenOrc Cloud is hidden while its rows are written, with the threads started under it, which
@@ -11,8 +12,11 @@ const ARRIVING = `WITH RECURSIVE arriving(member) AS (
   UNION SELECT t.id FROM threads t JOIN arriving a ON t.parent_thread_id = a.member WHERE t.parent_relation = 'started'
 ) SELECT member FROM arriving`;
 
-/** The threads a person's lists read: raw rows remain available internally, but retired and arriving ones are left out. */
-export const VISIBLE = `id NOT IN (${retiredThreadIds}) AND id NOT IN (${ARRIVING})`;
+/**
+ * The threads a person's lists read: raw rows remain available internally, but retired and arriving ones, and the
+ * subagents a rewind took out, are left out.
+ */
+export const VISIBLE = `id NOT IN (${retiredThreadIds}) AND id NOT IN (${ARRIVING}) AND id NOT IN (${rewoundSubagentIds})`;
 
 /** The threads hidden while they arrive, read on their own for a query that can't nest the search (thread-list-tree.ts). */
 export function arrivingThreadIds(db: Db): string[] {

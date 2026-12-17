@@ -3,7 +3,7 @@ import { availableParallelism } from "node:os";
 import path from "node:path";
 import { projects, threadFolders, type Db } from "@openorc/db";
 import type { LocalServer, ThreadServer } from "@openorc/protocol";
-import { costsUnder, elapsedSeconds, rootOver, runningProcesses, shareOfProcessor, startedBy, type RunningProcess } from "../devices/process-tree.js";
+import { costsUnder, elapsedSeconds, rootOver, runningProcesses, shareOfProcessor, startedBy, type ProcessRead, type RunningProcess } from "../devices/process-tree.js";
 import { nodeSystem, terminateAll, type DeviceSystem } from "../devices/system.js";
 
 /** What a person calls a server, by the program that runs it. A storybook runs on vite, so it is asked first. */
@@ -158,8 +158,8 @@ export class ThreadServers {
    * `listAcross`, with what the same read found running beside the servers it lists. What a thread's agent costs is
    * counted from those processes, so nothing a listed server is told with is told again.
    */
-  async readAcross(folders: ServerFolder[]): Promise<ServersRead> {
-    const [{ listening, running, apart }, known] = await Promise.all([this.read(), Promise.all(folders.map(async (folder) => ({ ...folder, path: await real(folder.path) })))]);
+  async readAcross(folders: ServerFolder[], measure: ProcessRead = {}): Promise<ServersRead> {
+    const [{ listening, running, apart }, known] = await Promise.all([this.read(measure), Promise.all(folders.map(async (folder) => ({ ...folder, path: await real(folder.path) })))]);
     const servers: LocalServer[] = [];
     for (const { server, cwd, cpuPercent } of listening) {
       const [nearest] = known.filter((folder) => inside(folder.path, cwd)).sort((left, right) => right.path.length - left.path.length);
@@ -185,12 +185,14 @@ export class ThreadServers {
 
   /**
    * Stops a listed server with every process it started: a server does its work in those, and they do not all end
-   * with it. This app is left alone when it runs under the server it stops, and ends as that server does.
+   * with it. This app is left alone when it runs under the server it stops, and ends as that server does. A server an
+   * agent started runs under the app too, so what is stopped is each process the server is nearer to than the app.
    */
   private async stopListed(listed: ThreadServer[], pid: number): Promise<void> {
     if (!listed.some((server) => server.pid === pid)) throw new Error("That server is no longer running.");
     const running = await runningProcesses(this.system);
-    await terminateAll(this.system, [pid, ...startedBy(running, pid).filter((each) => rootOver(each, running, OWN) === null)]);
+    const roots = new Set([pid, ...OWN]);
+    await terminateAll(this.system, [pid, ...startedBy(running, pid).filter((each) => rootOver(each, running, roots) === pid)]);
   }
 
   /**
@@ -199,12 +201,12 @@ export class ThreadServers {
    * an agent's work is its thread's cost, not that of a server the app itself runs under, as it does when run from its
    * source.
    */
-  private async read(): Promise<Reading> {
+  private async read(measure: ProcessRead = {}): Promise<Reading> {
     const open = await this.system.run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"], { timeoutMs: 5000 });
     const ports = byProcess(open.stdout, (name) => Number(name.slice(name.lastIndexOf(":") + 1)) || null);
     const [folders, running] = await Promise.all([
       ports.size > 0 ? this.system.run("lsof", ["-a", "-d", "cwd", "-Fn", "-p", [...ports.keys()].join(",")], { timeoutMs: 5000 }) : null,
-      runningProcesses(this.system),
+      runningProcesses(this.system, measure),
     ]);
     const cwds = byProcess(folders?.stdout ?? "", (name) => name);
     const served = new Map<number, { cwd: string; own: RunningProcess }>();

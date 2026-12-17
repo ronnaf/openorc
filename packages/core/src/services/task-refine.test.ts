@@ -302,6 +302,17 @@ it("reads a Worktree task's thread's worktree, and the project folder once that 
   expect(sessions.get(second.runId!)!.spec.cwd).toBe(project.rootPath);
 });
 
+it("reads a pull request review's copy guarded as someone else's code, for a task the review made", async () => {
+  const copy = await mkdtemp(path.join(dataRoot, "review-copy-"));
+  const review = threads.insert(core.db, { projectId, title: "Review #7", agent: "claude", model: null, mode: "act", permissionMode: "autonomous" });
+  threads.update(core.db, review.id, { worktreePath: copy, baseSha: "a".repeat(40) });
+  tasks.update(core.db, taskId, { threadId: review.id });
+  const refine = await started();
+  const { spec } = sessions.get(refine.runId!)!;
+  expect(spec.cwd).toBe(copy);
+  expect(spec.untrustedCheckout).toBe(true);
+});
+
 it("ends a refine left running when OpenOrc closed as an error, or with the suggestion it saved", async () => {
   const refine = await started();
   await call("tasks.refine.stop", { taskId });

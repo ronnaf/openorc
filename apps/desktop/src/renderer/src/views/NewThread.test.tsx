@@ -4,12 +4,16 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readNewThreadDraft, readNewThreadProject, rememberNewThreadProject, writeNewThreadDraft } from "../lib/new-thread-draft";
 import { useLayout } from "../lib/layout";
-import { starts } from "../lib/outbox";
+import { conversationDraftKey } from "../lib/drafts";
+import { returnedAttachment } from "../lib/composer-attachments";
+import { outbox, starts } from "../lib/outbox";
 import { openThread, useRouter } from "../lib/router";
 import { spaceNavigation } from "../lib/space-navigation";
 
 const start = vi.fn();
 const resetStart = vi.fn();
+/** The threads the Mac holds, as `threads.get` answers them by id. */
+let macThreads: Record<string, { hasStarted: boolean }>;
 let projects: Project[];
 /** The project list's first answer has not arrived. */
 let listLoading = false;
@@ -58,7 +62,13 @@ vi.mock("../lib/client", async (original) => ({
   usePermissionSelection: () => ({ permission: "review", ready: true, select: vi.fn(), error: null }),
 }));
 // A start on this Mac goes from the window's port, as it outlives the screen; it reaches the same stand-in.
-vi.mock("../lib/rpc", () => ({ core: { call: async (method: string, params: unknown) => (method === "threads.start" ? start(params) : null), onReady: () => () => {}, onPush: () => () => {} } }));
+vi.mock("../lib/rpc", () => ({
+  core: {
+    call: async (method: string, params: { id: string }) => (method === "threads.start" ? start(params) : (method === "threads.get" && macThreads[params.id]) || null),
+    onReady: () => () => {},
+    onPush: () => () => {},
+  },
+}));
 vi.mock("../lib/skill-commands", async (original) => ({
   projectScope: (await original<typeof import("../lib/skill-commands")>()).projectScope,
   useSkillCommands: (scope: unknown) => (reads.push(["skills.list", { scope }]), { commands: [], onCommandsWanted: () => {} }),
@@ -127,6 +137,7 @@ afterEach(() => {
   if (spaceNavigation.getState().key) spaceNavigation.getState().end();
 });
 beforeEach(() => {
+  macThreads = {};
   gitState = "ready";
   localStorage.clear();
   projects = [makeProject("p1"), makeProject("p2")];
@@ -286,23 +297,70 @@ describe("NewThread", () => {
     expect(readNewThreadDraft("p1").prompt).toBe("");
   });
 
-  it("puts a refused start's words back in its draft once nothing shows its thread any more", async () => {
+  it("puts a refused start's words back in its draft the moment the Mac refuses, takes them again on Retry, and gives them back once", async () => {
     saveModelDraft("p1", "Recovered request");
     start.mockRejectedValue(new Error("The project folder is missing."));
     render(<NewThread projectId="p1" />);
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter", code: "Enter" });
     await waitFor(() => expect(start).toHaveBeenCalled());
-    const [sent] = start.mock.calls[0] as [{ id: string }];
+    const [sent] = start.mock.calls[0] as [{ id: string; messageId: string }];
     // The thread's view, beside the tab strip above, which shows the thread in a tab of its own.
     const view = renderHook(() => useThreadStart(starts, sent.id));
     await waitFor(() => expect(view.result.current?.failed).toBe("The project folder is missing."));
+    expect(readNewThreadDraft("p1").prompt, "saved while Retry and Edit are in reach, so a quit or reload keeps it").toBe("Recovered request");
+
+    act(() => outbox.retry(conversationDraftKey(sent.id), sent.messageId));
+    expect(readNewThreadDraft("p1").prompt, "on its way again").toBe("");
+    await waitFor(() => expect(view.result.current?.failed).toBe("The project folder is missing."));
+    expect(readNewThreadDraft("p1").prompt).toBe("Recovered request");
 
     // Another thread opens in its place: its view goes first, and its tab still lists it.
     view.unmount();
-    expect(readNewThreadDraft("p1").prompt, "with the thread, while its Retry and Edit are in reach").toBe("");
     act(() => openThread("thread-2"));
-    expect(readNewThreadDraft("p1").prompt).toBe("Recovered request");
+    expect(readNewThreadDraft("p1").prompt, "given back once").toBe("Recovered request");
     expect(starts.read(sent.id)).toBeNull();
+  });
+
+  it("shows a start's words and files back beside what was typed since, when the Mac refuses it while New thread is open", async () => {
+    saveModelDraft("p1", "First idea");
+    localStorage.setItem("openorc.draft.newthread.p1.attachments", JSON.stringify({ attachments: [returnedAttachment("/tmp/openorc/attachments/sketch.png")] }));
+    let refuse!: (error: Error) => void;
+    start.mockImplementation(() => new Promise((_resolve, reject) => (refuse = reject)));
+    render(<NewThread projectId="p1" />);
+    const message = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.keyDown(message, { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ prompt: "First idea", attachments: ["/tmp/openorc/attachments/sketch.png"] })));
+    await waitFor(() => expect(messageOf(message)).toBe(""));
+    expect(screen.queryByRole("img", { name: "sketch.png" })).toBeNull();
+    type(message, "Next idea");
+
+    await act(async () => refuse(new Error("The project folder is missing.")));
+    await waitFor(() => expect(messageOf(message)).toBe("Next idea\n\nFirst idea"));
+    expect(screen.getByRole("img", { name: "sketch.png" })).toBeTruthy();
+    type(message, "Next idea\n\nFirst idea, again");
+    expect(readNewThreadDraft("p1").prompt, "typing keeps what came back").toBe("Next idea\n\nFirst idea, again");
+  });
+
+  it("gives back the words of a start a quit cut off before the Mac answered, once the Mac says it holds no such thread", async () => {
+    saveModelDraft("p1", "");
+    localStorage.setItem("openorc.starts.cut-off", JSON.stringify({ threadId: "cut-off", projectId: "p1", draft: { text: "Trim the access logs", attachments: [] } }));
+    render(<NewThread projectId="p1" />);
+    const message = screen.getByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(messageOf(message)).toBe("Trim the access logs"));
+    expect(localStorage.getItem("openorc.starts.cut-off"), "settled").toBeNull();
+  });
+
+  it("gives back the words of a start a quit cut off while the Mac set its worktree up, which left the thread without a turn", async () => {
+    saveModelDraft("p1", "");
+    macThreads = { "cut-off": { hasStarted: false }, taken: { hasStarted: true } };
+    localStorage.setItem("openorc.starts.cut-off", JSON.stringify({ threadId: "cut-off", projectId: "p1", draft: { text: "Trim the access logs", attachments: [] } }));
+    localStorage.setItem("openorc.starts.taken", JSON.stringify({ threadId: "taken", projectId: "p1", draft: { text: "Sent already", attachments: [] } }));
+    render(<NewThread projectId="p1" />);
+    const message = screen.getByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(messageOf(message)).toBe("Trim the access logs"));
+    await waitFor(() => expect(localStorage.getItem("openorc.starts.taken"), "the Mac holds its first turn").toBeNull());
+    expect(messageOf(message), "sent once, never given back").toBe("Trim the access logs");
+    expect(localStorage.getItem("openorc.starts.cut-off"), "settled").toBeNull();
   });
 
   it("remounts the composer with each project’s own recovered prompt and target", () => {

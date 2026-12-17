@@ -1,15 +1,16 @@
-import { ownToolView, toolCallPresentation, toolInputView, toolOutputView, toolResult, type InputView, type OutputView } from "@openorc/client";
+import { ownToolView, shortFolder, shortPath, toolCallPresentation, toolInputView, toolOutputView, toolResult, type InputView, type OutputView } from "@openorc/client";
 import { TOOL_IMAGE_URL } from "@openorc/protocol";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { call, useLinkRead } from "../client";
 import type { LinkRead } from "../connection/link-hooks";
-import { ChevronDown, ChevronRight } from "../generated/icons";
 import { Mono } from "../ui/Mono";
 import { WorkingMark } from "../ui/StateMark";
 import { Text } from "../ui/Text";
+import { FoldBody, RowChevron, useFold } from "./fold";
 import { ImageTile } from "./images";
 import { matchLines } from "./mono-lines";
+import { Console } from "./sheet-parts";
 import { Outline, OwnView } from "./sheet-own";
 import type { ToolBlock } from "./tools";
 import { TranscriptPressable } from "./TranscriptPressable";
@@ -63,8 +64,9 @@ export const InputPart = memo(function InputPart({ view }: { view: InputView }) 
     case "command":
       return (
         <View className="gap-1.5">
-          <Mono tone="text-ink" text={view.steps.map((step) => `$ ${step.text}${step.body ? `\n${step.body.code}` : ""}`).join("\n")} />
-          {view.cwd ? <Label>{view.cwd}</Label> : null}
+          {/* Where it ran, by its last folders, above the command as the desktop names it. */}
+          {view.cwd ? <Label>{shortFolder(shortPath(view.cwd))}</Label> : null}
+          <Console steps={view.steps} text="" />
         </View>
       );
     case "file":
@@ -148,8 +150,8 @@ const OutputPart = memo(function OutputPart({ view }: { view: OutputView }) {
     case "tests":
       return (
         <View className="gap-1.5">
-          <Text className={view.tally.failed ? "text-bad" : "text-ok"}>
-            {[`${view.tally.passed} passed`, view.tally.failed ? `${view.tally.failed} failed` : "", view.tally.skipped ? `${view.tally.skipped} skipped` : ""].filter(Boolean).join(" · ")}
+          <Text className={view.run.failed ? "text-bad" : "text-ok"}>
+            {[`${view.run.passed} passed`, view.run.failed ? `${view.run.failed} failed` : "", view.run.skipped ? `${view.run.skipped} skipped` : ""].filter(Boolean).join(" · ")}
           </Text>
           <Mono text={view.text} />
         </View>
@@ -195,26 +197,29 @@ export function Call({ block }: { block: ToolBlock }) {
   );
 }
 
-/** One of several calls behind a line, folded to what it did until pressed. */
+/** One of several calls behind a line, folded to what it did until pressed, opening and closing as a row's fold does. */
 function FoldedCall({ block }: { block: ToolBlock }) {
-  const [open, setOpen] = useState(false);
+  const fold = useFold(`call:${block.id}`, false);
   const { verb, object } = toolCallPresentation(block.name, block.input);
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <View className="gap-3">
+    <View>
       <TranscriptPressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
+        accessibilityState={{ expanded: fold.shown }}
+        onPress={fold.toggle}
         className="-mx-2 min-h-touch flex-row items-center gap-2 rounded-xl px-2 active:bg-surface-2"
       >
         <Text numberOfLines={1} className="min-w-0 flex-1 text-ink-2">
           <Text className="text-ink-4">{`${verb} `}</Text>
           {object}
         </Text>
-        <Chevron size={14} className="text-ink-4" />
+        <RowChevron open={fold.shown} />
       </TranscriptPressable>
-      {open ? <Call block={block} /> : null}
+      {fold.open ? (
+        <FoldBody fold={fold} className="pt-3">
+          <Call block={block} />
+        </FoldBody>
+      ) : null}
     </View>
   );
 }

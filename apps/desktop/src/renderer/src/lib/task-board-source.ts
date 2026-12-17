@@ -2,11 +2,12 @@ import { useCallback, useMemo, useState } from "react";
 import { BOARD_COLUMNS_MAX, type BoardColumn, type Project } from "@openorc/protocol";
 import { useRpc, useRpcMutation } from "./client";
 import { boardSlots, taskBoardColumns, type BoardKeeper, type BoardSlot, type TaskBoardColumn } from "./task-board";
-import { boardsFull, boardUnion, projectBoards, unionBoardColumns, unionChange, unionSlots, type UnionColumn } from "./task-board-union";
+import { useSharedBoardSaves } from "./task-board-saves";
+import { boardsFull, boardUnion, projectBoards, unionBoardColumns, unionChange, unionSlots, type ProjectBoard, type UnionColumn } from "./task-board-union";
 import type { TaskRecord } from "./task-records";
 import { useTaskProjects } from "./task-list-source";
 import { useTeamUnionBoard, type TeamUnionOwner } from "./task-board-team-union";
-import { useTaskOnlineMutation, useTaskOnlineQuery, useTaskOnlineScope, type TaskOnlineScope } from "./task-online-query";
+import { useTaskOnlineQuery, useTaskOnlineScope, type TaskOnlineScope } from "./task-online-query";
 
 /**
  * Whose columns a project's board shows: this computer's, for a project in a folder here, or its organization's, kept on
@@ -142,9 +143,11 @@ function boardColumnsOf(owner: BoardOwner | null, local: readonly BoardColumn[] 
   return owner.place === "local" ? local : shared;
 }
 
+const NO_BOARDS: readonly ProjectBoard[] = [];
+
 /**
- * One project's board: this computer's columns, or its organization's, saved whole each time from the revision read.
- * Without an owner the board is its statuses and changes nothing.
+ * One project's board: this computer's columns, or its organization's, saved whole each time from the revision it
+ * stands at (task-board-saves.ts). Without an owner the board is its statuses and changes nothing.
  */
 function useProjectBoard(owner: Extract<BoardOwner, { place: "local" | "online" }> | null): BoardSource {
   const local = owner?.place === "local" ? owner.projectId : null;
@@ -152,24 +155,17 @@ function useProjectBoard(owner: Extract<BoardOwner, { place: "local" | "online" 
   const kept = useRpc("board.columns", { projectId: local ?? "" }, { enabled: Boolean(local) });
   const shared = useTaskOnlineQuery(online?.scope ?? null, "tasks.online.board", { spaceId: online?.scope.spaceId ?? "", projectId: online?.projectId ?? "" });
   const saveLocal = useRpcMutation("board.saveColumns");
-  const saveShared = useTaskOnlineMutation(online?.scope ?? null, "tasks.online.saveBoard");
-  // A save that lost to another one reloads the board, since a conflict refreshes it as a save does, and says so.
-  const [lost, setLost] = useState(false);
+  const read = useMemo(() => (online && shared.data ? [{ projectId: online.projectId, slots: boardSlots(shared.data.columns), revision: shared.data.revision }] : NO_BOARDS), [online, shared.data]);
+  const saves = useSharedBoardSaves(online?.scope ?? null, read);
+  const board = saves.boards[0];
   const keeper: BoardKeeper = online ? "online" : "local";
   const columns = boardColumnsOf(owner, kept.data, shared.data?.columns);
-  const slots = useMemo(() => boardSlots(columns ?? []), [columns]);
-  const columnsFor = useCallback((tasks: readonly TaskRecord[]) => taskBoardColumns(tasks, columns, keeper), [columns, keeper]);
-  const revision = shared.data?.revision;
+  const slots = useMemo(() => board?.slots ?? boardSlots(columns ?? []), [board, columns]);
+  const columnsFor = useCallback((tasks: readonly TaskRecord[]) => taskBoardColumns(tasks, slots, keeper), [slots, keeper]);
   const save = (next: BoardSlot[]) => {
-    setLost(false);
     if (local) saveLocal.mutate({ projectId: local, columns: next });
-    else if (online && revision !== undefined)
-      saveShared.mutate(
-        { spaceId: online.scope.spaceId, projectId: online.projectId, requestId: crypto.randomUUID(), ifRevision: revision, columns: next },
-        { onSuccess: (result) => setLost(result.state === "conflict") },
-      );
+    else if (board) saves.save([{ ...board, slots: next }]);
   };
-  const saving = local ? saveLocal : saveShared;
   return {
     ready: columns !== undefined,
     slots,
@@ -178,8 +174,8 @@ function useProjectBoard(owner: Extract<BoardOwner, { place: "local" | "online" 
     editable: Boolean(local || (online && shared.data?.mayEdit)),
     full: slots.length >= BOARD_COLUMNS_MAX,
     save,
-    saving: saving.isPending,
-    notice: saveNotice(saving.error, lost),
+    saving: local ? saveLocal.isPending : saves.saving,
+    notice: saveNotice(local ? saveLocal.error : saves.error, saves.lost),
   };
 }
 

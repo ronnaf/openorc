@@ -3,11 +3,25 @@ import { writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { openorcGround } from "@openorc/client/theme";
-import { protocol, app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeTheme, session, shell, utilityProcess, type UtilityProcess, type WebContents } from "electron";
+import {
+  protocol,
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  MessageChannelMain,
+  nativeImage,
+  nativeTheme,
+  session,
+  shell,
+  utilityProcess,
+  type UtilityProcess,
+  type WebContents,
+} from "electron";
 import { appOrigin, isExternalWebUrl, permitted } from "./app-origin";
-import electronUpdater from "electron-updater";
-import { AppUpdates } from "./app-updates";
-import { configureReleaseFeed } from "./release-feed";
+import { AppUpdates, type Updater } from "./app-updates";
+import { readReleaseFeed, releaseFeedProblem } from "./release-feed";
 import { installUpdateControls } from "./update-ipc";
 import { installDictation } from "./dictation-ipc";
 import { installUpdateMenu } from "./update-menu";
@@ -33,6 +47,7 @@ import { createPreviewHost } from "./preview-host";
 import { installPresence } from "./presence-ipc";
 import { installTrash } from "./trash-ipc";
 import { installDownloads } from "./download-ipc";
+import { installCanvasPictures } from "./canvas-picture";
 import { installOpenBrowser } from "./open-browser-ipc";
 import { installPowerEvents } from "./power-ipc";
 import { cancelPtyUpdate, detachAllPtys, installPtyHost, killAllPtys, preparePtysForUpdate } from "./pty-host";
@@ -182,6 +197,7 @@ function startCore(host: HostChoice): CoreProcess {
   installPresence(child);
   installTrash(child);
   installDownloads(child);
+  installCanvasPictures(child, assetResponse);
   installOpenBrowser(child);
   installPowerEvents(child);
   child.on("exit", (code) => console.log(`[main] core exited with ${code}`));
@@ -250,6 +266,9 @@ const hostControls = installHostControls({
 
 /** The main window, or a second one opened on a route such as a thread. The route reaches the preload as an argument. */
 function createWindow(route?: string): BrowserWindow {
+  const rendererArguments = route ? [`--openorc-route=${route}`] : [];
+  // Memory saver reclaims temporary DOM and JS objects during streaming. A growing reply needs headroom between collections.
+  if (!app.commandLine.hasSwitch("js-flags")) rendererArguments.push("--js-flags=--memory-saver-mode --heap-growing-percent=100");
   const win = new BrowserWindow({
     icon: appIcon,
     width: route ? 1040 : 1280,
@@ -268,7 +287,7 @@ function createWindow(route?: string): BrowserWindow {
       plugins: true,
       // A covered QA window must keep measuring the continuous workload.
       backgroundThrottling: !benchmarking,
-      ...(route ? { additionalArguments: [`--openorc-route=${route}`] } : {}),
+      additionalArguments: rendererArguments,
     },
   });
   installLinkNavigation(win, isAppOrigin);
@@ -327,6 +346,8 @@ function createWindow(route?: string): BrowserWindow {
 }
 
 app.whenReady().then(async () => {
+  // The core takes longest to come up, so it starts first.
+  lifecycle.begin();
   // The app window may show notifications, copy and paste text, and hear the microphone for dictation; nothing else, and nothing for another page or embedded frame.
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
     callback(permitted(permission, details.requestingUrl, isAppOrigin, "mediaTypes" in details ? details.mediaTypes : undefined)),
@@ -334,7 +355,10 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
     permitted(permission, details.requestingUrl ?? contents?.getURL() ?? "", isAppOrigin, details.mediaType ? [details.mediaType] : undefined),
   );
-  await mcpAppSandbox.start({ session: session.defaultSession, direct: devServer ? [new URL(devServer).host] : [] }).catch((error: unknown) => console.warn("MCP Apps sandbox unavailable:", error));
+  // The sandbox routes the session's connections while the rest is installed; the window opens once it has.
+  const sandboxStarted = mcpAppSandbox
+    .start({ session: session.defaultSession, direct: devServer ? [new URL(devServer).host] : [] })
+    .catch((error: unknown) => console.warn("MCP Apps sandbox unavailable:", error));
   ipcMain.handle("mcp-app:register", (event, document: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame || !isAppOrigin(event.senderFrame.url)) throw new Error("Only the app window can host MCP Apps.");
     return mcpAppSandbox.register(event.sender.id, document);
@@ -346,21 +370,13 @@ app.whenReady().then(async () => {
     void mcpAppSandbox.close();
     computerEngine?.close();
   });
-  // Development runs inside Electron.app, whose bundle still has Electron's icon.
-  app.dock?.setIcon(appIcon);
+  // Development runs inside Electron.app, whose bundle still has Electron's icon. 512 px is above the Dock's largest tile
+  // (128 pt at 2x) and costs the launch a third of what the 1024 px file does.
+  app.dock?.setIcon(nativeImage.createFromPath(appIcon).resize({ width: 512, height: 512, quality: "best" }));
   protocol.handle("openorc-asset", assetResponse);
   installFileViewer(fileKey, isAppOrigin, hostPaths);
-  lifecycle.begin();
   installProjectIcons(isAppOrigin, app.getPath("userData"), projectFolder);
-  const disabledUpdates = updateUnavailableReason() ?? configureReleaseFeed(electronUpdater.autoUpdater, join(process.resourcesPath, "app-update.yml"));
-  const updates = new AppUpdates(electronUpdater.autoUpdater, disabledUpdates, () => lifecycle.closeForUpdate());
-  const removeUpdateMenuListener = installUpdateMenu(updates);
-  const removeUpdateControls = installUpdateControls(updates, join(app.getPath("userData"), "updates.json"), isAppOrigin, createWindow);
-  app.once("will-quit", () => {
-    removeUpdateControls();
-    removeUpdateMenuListener();
-    updates.dispose();
-  });
+  const updates = installAppUpdates();
 
   ipcMain.on("bridge:connect", (event) => {
     if (event.senderFrame !== event.sender.mainFrame || !isAppOrigin(event.senderFrame.url)) return;
@@ -435,7 +451,9 @@ app.whenReady().then(async () => {
       if (autoquit && isFinal) setTimeout(() => app.quit(), 200);
     });
 
-  createWindow();
+  await sandboxStarted;
+  // electron-updater is the largest library main loads, so it comes in once the window's page has instead of before it.
+  createWindow().webContents.once("did-finish-load", () => void updates.load().catch((error: unknown) => console.warn("[main] electron-updater did not load:", error)));
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -454,10 +472,37 @@ app.on("before-quit", (event) => {
   if (lifecycle.beforeQuit()) event.preventDefault();
 });
 
+/** The app's own updates, with their menu item and the window's controls, all taken down when the app quits. */
+function installAppUpdates(): AppUpdates {
+  const disabledUpdates = updateUnavailableReason() ?? releaseFeedProblem(releaseFeedPath());
+  const updates = new AppUpdates(
+    () => loadUpdater(disabledUpdates === null),
+    disabledUpdates,
+    () => lifecycle.closeForUpdate(),
+  );
+  const removeUpdateMenuListener = installUpdateMenu(updates);
+  const removeUpdateControls = installUpdateControls(updates, join(app.getPath("userData"), "updates.json"), isAppOrigin, createWindow);
+  app.once("will-quit", () => {
+    removeUpdateControls();
+    removeUpdateMenuListener();
+    updates.dispose();
+  });
+  return updates;
+}
+
+const releaseFeedPath = () => join(process.resourcesPath, "app-update.yml");
+
+/** electron-updater, pointed at the release feed when this build can update. */
+async function loadUpdater(feed: boolean): Promise<Updater> {
+  const { default: electronUpdater } = await import("electron-updater");
+  if (feed) (await import("./release-provider")).useReleaseFeed(electronUpdater.autoUpdater, readReleaseFeed(releaseFeedPath()));
+  return electronUpdater.autoUpdater;
+}
+
 function updateUnavailableReason(): string | null {
   if (!app.isPackaged) return "Run an installed release of OpenOrc to receive updates. Development builds do not contact the update service.";
   if (process.platform === "linux") return "OpenOrc does not update itself on Linux yet. Install new versions from its GitHub releases.";
   if (!["darwin", "win32"].includes(process.platform)) return "Automatic updates are currently supported on macOS and Windows.";
-  if (!existsSync(join(process.resourcesPath, "app-update.yml"))) return "This build has no release repository configured. Install an official release to receive updates.";
+  if (!existsSync(releaseFeedPath())) return "This build has no release repository configured. Install an official release to receive updates.";
   return null;
 }

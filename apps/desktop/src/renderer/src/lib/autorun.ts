@@ -142,7 +142,7 @@ function installThreadBench(): void {
   const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   // Per-process CPU since the previous call, so each phase's figures cover just that phase.
   const cpu = async () => Object.fromEntries((await window.openorc.metrics()).processes.map((p) => [`${p.type}${p.name ? `:${p.name}` : ""}:${p.pid}`, Math.round(p.cpuPercent)]));
-  const measure = async (params: RpcParams<"bench.start"> | null, idleMs = 0) => {
+  const measure = async (params: RpcParams<"bench.start">) => {
     const perSecond: number[] = [];
     let last = performance.now();
     let second = last;
@@ -160,22 +160,20 @@ function installThreadBench(): void {
     };
     requestAnimationFrame(tick);
     await cpu();
-    const done = new Promise<{ eventsSent: number } | null>((resolve) => {
-      if (!params) return resolve(null);
+    const done = new Promise<{ eventsSent: number }>((resolve) => {
       const off = core.onBenchDone((result) => {
         off();
         resolve(result);
       });
     });
     beginBenchmarkFrames();
-    if (params) await core.call("bench.start", params);
-    else await settle(idleMs);
+    await core.call("bench.start", params);
     const sent = await done;
     await new Promise((resolve) => requestAnimationFrame(resolve));
     const frames = await finishBenchmarkFrames();
     sampling = false;
     perSecond.push(long);
-    return { ...frames, perSecond, eventsSent: sent?.eventsSent ?? 0, cpu: await cpu() };
+    return { ...frames, perSecond, eventsSent: sent.eventsSent, cpu: await cpu() };
   };
   core.onReady(() => {
     void (async () => {
@@ -191,15 +189,7 @@ function installThreadBench(): void {
         const turnsShown = document.querySelectorAll(".work-turn").length;
         const stream = await measure({ runs: 1, eventsPerSecond: 400, durationMs: 8000, runIds: [runIds.at(-1)!] });
         const unrelated = await measure({ runs: 5, eventsPerSecond: 5000, durationMs: 8000 });
-        // Diagnostics for the CI runner: the agent orb with no traffic, then the same unrelated traffic without it.
-        const orb = document.querySelector<HTMLElement>(".agent-orb");
-        const orbShader = Boolean(orb?.querySelector("canvas"));
-        const idleWithOrb = await measure(null, 4000);
-        if (orb) orb.style.display = "none";
-        await settle(300);
-        const unrelatedWithoutOrb = await measure({ runs: 5, eventsPerSecond: 5000, durationMs: 8000 });
-        if (orb) orb.style.display = "";
-        window.openorc.report({ kind: "thread-bench", final: true, openMs, turnsShown, stream, unrelated, diagnostics: { orbShader, idleWithOrb, unrelatedWithoutOrb }, ...(await snapshot()) });
+        window.openorc.report({ kind: "thread-bench", final: true, openMs, turnsShown, stream, unrelated, ...(await snapshot()) });
       } catch (error) {
         window.openorc.report({ kind: "thread-bench", final: true, ok: false, error: error instanceof Error ? error.message : String(error) });
       }

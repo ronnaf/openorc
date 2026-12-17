@@ -1,13 +1,14 @@
 import { ClaudeAdapter, CodexAdapter, RunHandle } from "@openorc/agents";
-import { checkpoints, listEvents, projects, runs as runRepo, tasks, threads } from "@openorc/db";
+import { checkpoints, listEvents, projects, runs as runRepo, tasks, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
-import { type Project, type Thread } from "@openorc/protocol";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { type Project, type RunSpec, type Thread } from "@openorc/protocol";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenOrc } from "../openorc.js";
 import { ReviewService } from "./review.js";
+import { ThreadResolveAll } from "./thread-resolve-all.js";
 import { threadTurnChanges } from "./thread-turn-changes.js";
 import { ThreadService, titleFromPrompt } from "./threads.js";
 import { WorkspaceWriters } from "./workspace-writers.js";
@@ -837,6 +838,89 @@ describe("thread creation admission", () => {
       prepare.mockRestore();
       start.mockRestore();
       await workspaces.shutdown();
+    }
+  });
+});
+
+describe("a start under way", () => {
+  /** A Codex process that runs until it is closed, without a real agent. */
+  function fakeCodex() {
+    return vi.spyOn(CodexAdapter.prototype, "start").mockImplementation((spec: RunSpec) => {
+      let finish!: (code: number) => void;
+      const done = new Promise<number>((resolve) => (finish = resolve));
+      return new RunHandle(spec.runId, { send: async () => {}, interrupt() {}, close: () => finish(0), done });
+    });
+  }
+
+  it("counts a thread as starting from the moment it is continued, so Resolve all leaves it", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "About to run", agent: "codex", model: "fixture", mode: "act", permissionMode: "trusted" });
+    const resolveAll = new ThreadResolveAll({ db: core.db, runs: core.runs, invalidate: () => {} });
+    expect(resolveAll.preview(project.id).ids).toContain(thread.id);
+    // The check ahead of the session and the folder holds the continue until the test lets it go on.
+    let go!: () => void;
+    vi.spyOn(core.runs, "validateFastMode").mockReturnValue(new Promise<void>((resolve) => (go = resolve)));
+    const adapter = fakeCodex();
+    const continued = core.threads.continueThread(thread.id, {
+      agent: "codex",
+      model: "fixture",
+      effort: undefined,
+      mode: "act",
+      permissionMode: "trusted",
+      prompt: "Carry on",
+      attachments: undefined,
+    });
+
+    expect(resolveAll.preview(project.id).ids).not.toContain(thread.id);
+    expect(resolveAll.resolve(project.id, [thread.id]).resolved).toEqual([]);
+    go();
+    await continued;
+    expect(adapter).toHaveBeenCalledOnce();
+    expect(threads.get(core.db, thread.id)?.archivedAt).toBeNull();
+  });
+
+  it.skipIf(process.platform === "win32")("sends a follow-up queued while a new thread's setup fails, once the start has failed", async () => {
+    const repo = await mkdtemp(path.join(os.tmpdir(), "openorc-failed-setup-"));
+    try {
+      await git(repo, ["init", "-q", "-b", "main"]);
+      await git(repo, ["config", "user.email", "test@example.com"]);
+      await git(repo, ["config", "user.name", "Test"]);
+      await writeFile(path.join(repo, "README.md"), "# setup\n");
+      await commitAll(repo, "init");
+      const own = await core.projects.import(repo);
+      // The setup script fails once the test lets it.
+      const gate = path.join(repo, ".git", "gate");
+      await mkdir(gate);
+      const [began, go, script] = [path.join(gate, "began"), path.join(gate, "go"), path.join(gate, "setup.cjs")];
+      await writeFile(script, `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(began)}, ""); setInterval(() => fs.existsSync(${JSON.stringify(go)}) && process.exit(1), 20);`);
+      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+      projects.updateSettings(core.db, own.id, { setupScript: `exec ${quote(process.execPath)} ${quote(script)}` });
+      const adapter = fakeCodex();
+      const start = core.threads.start({
+        projectId: own.id,
+        agent: "codex",
+        model: "fixture",
+        effort: undefined,
+        mode: "act",
+        permissionMode: "trusted",
+        workspaceMode: "worktree",
+        prompt: "Build it",
+        attachments: [],
+        title: undefined,
+      });
+      await vi.waitFor(() => access(began), { timeout: 5000 });
+      const [thread] = threads.list(core.db, { projectId: own.id, filter: "all" });
+      // The thread reads as at work during its setup, so the person's next message waits in its queue.
+      expect(core.runs.threadActivity(thread!.id)).toBe("running");
+      core.threads.queue(thread!.id, "Also add a test");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(threadQueue.list(core.db, thread!.id).map((message) => message.state)).toEqual(["pending"]);
+
+      await writeFile(go, "");
+      await expect(start).rejects.toThrow(/setup script exited/);
+      await vi.waitFor(() => expect(threadQueue.list(core.db, thread!.id)).toEqual([]), { timeout: 5000 });
+      expect(adapter).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: "Also add a test" }), expect.anything());
+    } finally {
+      await rm(repo, { recursive: true, force: true });
     }
   });
 });

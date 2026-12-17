@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Block, ObjectState, WorkChip } from "@openorc/client";
 import { Brain, Check, Folder, Globe, Hammer, Search, Terminal, WorkDelegate, X } from "./icons";
 import { WorkingMark } from "./StateMark";
-import { FileGlyph } from "./FileGlyph";
+import { fileIcon } from "./FileGlyph";
 
 /** How raw blocks render: the transcript's own rows. `details` draws a call as its details alone, under its chip. */
 export type RenderBlocks = (blocks: Block[], details?: boolean) => ReactNode;
@@ -59,10 +59,16 @@ export function SizeStat({ added, removed }: { added: number; removed: number })
 
 const kindIcons = { folder: Folder, query: Search, command: Terminal, intent: Terminal, web: Globe, tool: Hammer, agent: WorkDelegate, memory: Brain } as const;
 
-/** A file shows its language's mark; anything else shows what kind of thing it is. The mark is 16px, a step over the
- * line's 15px words. */
-export function ChipIcon({ chip }: { chip: WorkChip }) {
-  if (chip.kind === "file" || chip.kind === "edit") return <FileGlyph path={chip.label} size={16} className="work-chip-icon" />;
+/** A file's mark in outline and the lines' quiet ink, by its kind: never its language's colours. */
+export function FileMark({ name, size = 14 }: { name: string; size?: number }) {
+  const Icon = /[\\/]$/.test(name) ? Folder : fileIcon(name);
+  return <Icon size={size} className="work-chip-icon" />;
+}
+
+/** What kind of thing a line is about, in outline and one quiet ink: a file by its kind, never its language's colours.
+ * On a line the mark is 16px, a step over the line's 15px words; a smaller row passes its own size. */
+export function ChipIcon({ chip, size = 16 }: { chip: WorkChip; size?: number }) {
+  if (chip.kind === "file" || chip.kind === "edit") return <FileMark name={chip.label} size={size} />;
   const Icon = kindIcons[chip.kind];
-  return <Icon size={16} className="work-chip-icon" />;
+  return <Icon size={size} className="work-chip-icon" />;
 }

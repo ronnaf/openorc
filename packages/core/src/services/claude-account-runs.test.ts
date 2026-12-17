@@ -102,9 +102,12 @@ beforeEach(async () => {
   );
 });
 afterEach(async () => {
+  // As the app closes: conversations stop taking work first, so a turn still starting finds them closed, not the database.
+  conversations.stopAccepting();
   await service.closeAll();
   await accounts.close();
   await workspace.shutdown();
+  await conversations.shutdown();
   ledger.close();
   db.close();
   await rm(root, { recursive: true, force: true });

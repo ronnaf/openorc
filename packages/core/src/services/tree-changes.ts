@@ -1,4 +1,4 @@
-import { git } from "@openorc/git";
+import { git, workspaceTransfer } from "@openorc/git";
 import type { TurnFileChanges } from "@openorc/protocol";
 
 const TREE_SHA = /^[a-f0-9]{40,64}$/;
@@ -19,4 +19,15 @@ export async function treeChanges(rootPath: string, base: string, tree: string, 
     });
   const patch = options.includePatch ? (await git(rootPath, [...args, "--patch", ...pathspec], exec)).stdout : null;
   return { files, patch };
+}
+
+/**
+ * What restoring the checkpoint `tree` over the files now, `current`, leaves: the checkpoint's tree, or with `only`, the
+ * files now with just those files as the checkpoint has them, or gone where it has none.
+ */
+export async function restoredTree(cwd: string, current: string, tree: string, only?: readonly string[]): Promise<string> {
+  if (!only) return tree;
+  const files = new Set(only);
+  const entries = (await workspaceTransfer.treeDelta(cwd, current, tree)).filter((entry) => files.has(entry.path));
+  return entries.length ? workspaceTransfer.overlayTree(cwd, current, entries) : current;
 }

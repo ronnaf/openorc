@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { applyEvents, emptyRun } from "./transcript.js";
-import { subagentGroups } from "./transcript-subagents.js";
+import { subagentGroups, subagentLine, type SubagentCard } from "./transcript-subagents.js";
 import { workParts, workTiming } from "./work-transcript.js";
 import { turnStatus, turnStatusWords } from "./turn-model.js";
 import { AgentEvent } from "@openorc/protocol";
@@ -126,4 +126,13 @@ it("presents missing child updates as neutral instead of an error", () => {
   applyEvents(child, [{ type: "turn.completed", runId: "child", ts: 4, turnId: "subagent:child", status: "cancelled", observationEnded: true, durationMs: 1 }]);
   expect(child.blocks[0]).toMatchObject({ tone: "muted", outcome: "no_updates", text: "Updates stopped" });
   expect(turnStatusWords(turnStatus({ ...workTiming(child.blocks, false), writing: false }, 4))).toBe("No updates");
+});
+
+it("gives a closed card one plain line: the progress while it works, then the first sentence it found", () => {
+  const card: SubagentCard = { nativeId: "a", threadId: "child-a", title: "Map events", status: "running", startedAt: 1, endedAt: null, progress: "Reading events.ts" };
+  expect(subagentLine(card)).toBe("Reading events.ts");
+  const done = { ...card, status: "completed" as const, endedAt: 2 };
+  expect(subagentLine({ ...done, result: "Cards render as a **row**. Threads stay out of the sidebar." })).toBe("Cards render as a row.");
+  expect(subagentLine({ ...done, result: "Adapters emit `subagent.started` and `subagent.updated`:\n\n- Claude: `claude/events.ts:212`" })).toBe("Adapters emit subagent.started and subagent.updated");
+  expect(subagentLine({ ...done, result: "  " })).toBeUndefined();
 });

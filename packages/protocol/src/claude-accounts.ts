@@ -42,6 +42,16 @@ export const ClaudeAccount = z.object({
 });
 export type ClaudeAccount = z.infer<typeof ClaudeAccount>;
 
+/**
+ * The account the app's own work goes on with once `id` is removed: the default, or when that is the one removed, the
+ * existing CLI login, else the first other enabled account. Null when no other account is enabled.
+ */
+export function accountAfterRemoval(accounts: readonly ClaudeAccount[], defaultId: string, id: string): string | null {
+  if (defaultId !== id) return defaultId;
+  const others = accounts.filter((account) => account.enabled && account.id !== id);
+  return (others.find((account) => account.kind === "cli") ?? others[0])?.id ?? null;
+}
+
 export interface ClaudeAccountConnection extends ClaudeAccount {
   status: "ready" | "signed_out" | "signing_in" | "unavailable" | "disabled";
   email: string | null;
@@ -66,6 +76,8 @@ export const claudeAccountRpcParams = {
   }),
   "claude.accounts.login": z.object({ id: ClaudeAccountId }),
   "claude.accounts.cancelLogin": z.object({ id: ClaudeAccountId }),
+  /** An added account; the existing CLI login stays. */
+  "claude.accounts.remove": z.object({ id: ClaudeAccountId }),
 };
 export interface ClaudeAccountRpcResults {
   "claude.accounts.list": ClaudeAccounts;
@@ -73,4 +85,6 @@ export interface ClaudeAccountRpcResults {
   "claude.accounts.update": ClaudeAccount;
   "claude.accounts.login": { started: boolean };
   "claude.accounts.cancelLogin": { cancelled: boolean };
+  /** `movedTo`: the account the app's default, Orclings and other projects' work now use. */
+  "claude.accounts.remove": { movedTo: string };
 }

@@ -1,4 +1,4 @@
-import { audit, listEvents, orclingGroups, orclings, projects, retiredTeams, runs as runRepo, runView, taskActor, tasks, threads, type Db } from "@openorc/db";
+import { audit, conversation, listEvents, orclingGroups, orclings, projects, retiredTeams, runs as runRepo, runView, taskActor, tasks, threads, type Db } from "@openorc/db";
 import type { TaskCard, ThreadCard } from "@openorc/mcp";
 import {
   DEFAULT_CLAUDE_ACCOUNT,
@@ -17,7 +17,7 @@ import {
 import { createHash } from "node:crypto";
 import { checkoutBranch } from "./checkout-branch.js";
 import { ACCOUNTS_KEPT_SEPARATE, accountReach, accountsSeparate, listedAccount, reachesTask, runAccount, threadAccount } from "./claude-account-separation.js";
-import { projectGit } from "./project-git.js";
+import { hasGit } from "./project-git.js";
 import type { RunService } from "./runs.js";
 import { titleFromPrompt, type StartThreadInput } from "./thread-inputs.js";
 import type { SpawnTaskInput, ThreadService } from "./threads.js";
@@ -92,6 +92,15 @@ function shownMessages(db: Db, threadId: string, own: readonly Run[], count: num
   return said.flat();
 }
 
+/**
+ * The runs a fork shows of the conversation it was made from, which no message of its own repeats. A task's thread
+ * follows its creator's conversation instead, and its first message carries a brief of it.
+ */
+function forkedRuns(db: Db, thread: Thread): Run[] {
+  if (!thread.forkedAtRunId) return [];
+  return conversation(db, thread.id).flatMap(({ run }) => (run.threadId === thread.id ? [] : [run]));
+}
+
 /** Agents reach the threads of their own project; an Orcling works across all of the person's projects. */
 /**
  * Whether a run may read or message a thread: one in its own project, or any for an Orcling. An Orcling's own chat is
@@ -141,10 +150,11 @@ export class ThreadAgentTools {
         if (thread.projectId === WORKSPACE_ID || thread.workspaceMode !== "current" || thread.worktreePath) return thread;
         const project = projects.get(this.db, thread.projectId);
         if (!project) return { ...thread, branch: null };
+        // Both only read, so the branch is asked alongside the repository check and kept only when there is one.
         const pending =
           branches.get(project.rootPath) ??
-          projectGit(project).then(
-            (git) => (git === "none" ? null : checkoutBranch(project.rootPath)),
+          Promise.all([hasGit(project), checkoutBranch(project.rootPath)]).then(
+            ([repository, branch]) => (repository ? branch : null),
             () => null,
           );
         branches.set(project.rootPath, pending);
@@ -159,19 +169,23 @@ export class ThreadAgentTools {
     return rows.map((row) => ({ ...row, ...(row.attachments ? { attachments: JSON.parse(String(row.attachments)) as string[] } : { attachments: undefined }) })) as ThreadMessage[];
   }
 
-  /** A brief instead of the session for a fresh start, or a provider or Claude account that can't read it here; none when nothing of it shows. */
+  /**
+   * A brief instead of the session: of all the conversation shows for a fresh start, or of what its own runs said for a
+   * provider or Claude account that can't read their session here; none when nothing of it shows.
+   */
   handoffFor(thread: Thread, own: Run[], agent: AgentKind, fresh: boolean | undefined): string | undefined {
-    if (own.length === 0) return undefined;
+    const said = fresh ? [...forkedRuns(this.db, thread), ...own] : own;
+    if (said.length === 0) return undefined;
     const account = thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
     const resumable = own.some((run) => run.agent === agent && (agent !== "claude" || (run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT) === account));
     if (!fresh && resumable) return undefined;
-    const conversation = this.shownConversation(thread, own);
-    return conversation.length ? briefOf(thread, conversation) : undefined;
+    const shown = this.shownConversation(thread, said);
+    return shown.length ? briefOf(thread, shown) : undefined;
   }
 
   /** What the previous agent and the user said, clipped, for an agent that joins the thread cold. */
   handoffBrief(thread: Thread, own: Run[]): string {
-    return briefOf(thread, this.shownConversation(thread, own));
+    return briefOf(thread, this.shownConversation(thread, [...forkedRuns(this.db, thread), ...own]));
   }
 
   private shownConversation(thread: Thread, own: Run[]): ThreadMessage[] {

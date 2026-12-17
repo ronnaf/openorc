@@ -1,4 +1,4 @@
-import type { AgentLaunchEnvironment, RewindCut, RewindCutInput, RunHandle } from "@openorc/agents";
+import type { AgentLaunchEnvironment, FileBefore, FilesBeforeInput, RewindCut, RewindCutInput, RunHandle, SessionMessage } from "@openorc/agents";
 import type { AgentEvent, AgentKind, BackgroundCommand, CorePush, HarnessId, PermissionPreset, Project, Run, RunMode, RunSpec, Task, Thread, Usage } from "@openorc/protocol";
 import { randomUUID } from "node:crypto";
 import type { AppAction } from "./app-actions.js";
@@ -9,14 +9,27 @@ import type { WorkspaceLease } from "./workspace-writers.js";
 export type RunScope =
   | { task: Task; thread: null; comment?: never }
   | { task: null; thread: Thread; comment?: never }
-  /** A read-only run about a task: a comment reply, or with `refine` a Refine whose one tool hands back a suggested document. */
-  | { task: null; thread: null; comment: { id: string; task: Task; resumeRunId?: string; refine?: true } };
+  /**
+   * A read-only run about a task: a comment reply, or with `refine` a Refine whose one tool hands back a suggested
+   * document. `readsIn` is the conversation whose folder it reads, when it reads one's.
+   */
+  | { task: null; thread: null; comment: { id: string; task: Task; resumeRunId?: string; refine?: true; readsIn?: Thread | null } };
 
 /**
  * One adapter per registry harness. Execution is injectable; model discovery still uses the installed provider catalogs.
- * An agent that can take a conversation back to an earlier message says where its session is cut (`cutPoint`).
+ * An agent that can take a conversation back to an earlier message says where its session is cut (`cutPoint`), and
+ * one that backs up the files its tools edit says how they were before a message (`filesBefore`), and what it was sent
+ * as that message (`sentText`).
  */
-export type RunAdapterRegistry = Record<HarnessId, { start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle; cutPoint?(input: RewindCutInput): Promise<RewindCut> }>;
+export type RunAdapterRegistry = Record<
+  HarnessId,
+  {
+    start(spec: RunSpec, launch: AgentLaunchEnvironment): RunHandle;
+    cutPoint?(input: RewindCutInput): Promise<RewindCut>;
+    filesBefore?(input: FilesBeforeInput): Promise<FileBefore[] | null>;
+    sentText?(input: SessionMessage): Promise<string | null>;
+  }
+>;
 
 export interface SendOptions {
   role?: "user" | "system";
@@ -294,6 +307,8 @@ export interface RunHooks {
   /** Paths a Claude run on this account keeps its file tools out of: other accounts' own, while accounts are kept separate. */
   claudeOffLimits?(accountId: string): string[];
   orclings?: OrclingRunHooks;
+  /** How a conversation's own agent picks up its session when its next turn needs a new process, as its next message does. */
+  ownSession?(thread: Thread): Promise<Pick<StartRunInput, "resume" | "resumeFrom" | "handoff">>;
   /** Folder-relative paths the editor saved under `root` since `since`, for crediting changes between turns to the user. */
   editorSaves?(root: string, since: number): string[];
 }

@@ -73,6 +73,11 @@ export class ModelCatalogCache {
     this.ttl = options.ttl ?? 5 * 60_000;
   }
 
+  /** The list kept as `keptAs` by an earlier run of the app. */
+  kept(keptAs: string): CatalogEntry | undefined {
+    return this.options.kept?.read(keptAs);
+  }
+
   read(agent: HarnessId, revision: number, discover: () => Promise<DiscoveredModels>, refresh = false, scope = "", last?: LastList): Promise<CatalogEntry> {
     const key = `${agent}:${scope}`;
     let cache = this.caches.get(key);

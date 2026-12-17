@@ -65,6 +65,15 @@ it("reports what the system allows, leaving out what the engine cannot tell", as
   });
 });
 
+it("shows no row for a permission the system does not ask for, as on Windows and Linux", async () => {
+  const windows: ComputerEngine = async () => ({
+    ok: true,
+    data: { permissions: { accessibility: { state: "granted" }, automation: { state: "not_required" }, screen_recording: { state: "not_required" } } },
+  });
+  const status = await new ComputerService({ db: Db.memory(), engine: windows, invalidate: () => undefined }).status();
+  expect(status.permissions).toEqual([{ name: "accessibility", state: "granted" }]);
+});
+
 it("is unsupported where the host has no engine, or says it carries none for this system", async () => {
   const none = new ComputerService({ db: Db.memory(), invalidate: () => undefined });
   expect(none.supported).toBe(false);

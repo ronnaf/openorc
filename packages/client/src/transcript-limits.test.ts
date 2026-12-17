@@ -14,7 +14,7 @@ it("tells a turn stopped at its usage limit once, by the server's line after it:
   expect(run.blocks.some((block) => block.kind === "activity")).toBe(false);
   const end = run.blocks.find((block) => block.kind === "status" && block.boundary === "turn");
   expect(end).toMatchObject({ outcome: "limited", tone: "muted" });
-  expect(turnStatus({ live: false, writing: false, outcome: "limited", startedAt: 1, durationMs: 400 }, 10).kind).toBe("done");
+  expect(turnStatus({ live: false, writing: false, outcome: "limited", startedAt: 1, durationMs: 400 }, 10).kind).toBe("paused");
 });
 
 it("keeps the failed step and its way to usage for a turn that failed at a limit on a server without the word", () => {

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { TextInputInstance } from "react-native";
 import { haptic } from "../ui/haptics";
 import type { DictationNoticeKind, DictationPhase, Spoken } from "./dictation";
 import { dictation, useDictation } from "./phone-dictation";
-import { withSpoken } from "./spoken";
+import { placeAt, placeIn, withSpoken } from "./spoken";
 
 export interface ComposerDictation {
   /** Where this composer's recording is; null while it has none. */
@@ -32,9 +32,9 @@ interface Draft {
 
 /**
  * Dictation for one composer. Spoken words are written into its draft where the caret was, in place of what was
- * selected, as they are heard; the draft takes no typing meanwhile. The keyboard comes back to the draft if it had it,
- * however the recording ends. A draft that becomes another conversation's ends the recording, since its words belong
- * to the first.
+ * selected, as they are heard; the draft takes no typing meanwhile, and words put in it from elsewhere, as a message
+ * that comes back, stay beside them. The keyboard comes back to the draft if it had it, however the recording ends. A
+ * draft that becomes another conversation's ends the recording, since its words belong to the first.
  */
 export function useComposerDictation({ owner, text, onText, onCaret }: Draft): ComposerDictation {
   const input = useRef<TextInputInstance>(null);
@@ -45,28 +45,33 @@ export function useComposerDictation({ owner, text, onText, onCaret }: Draft): C
   }, []);
   const take = useDictation((state) => (state.take?.owner === owner ? state.take : null));
   const notice = useDictation((state) => (state.notice?.owner === owner ? state.notice.kind : null));
+  // The draft as it reads now: what was last drawn, or what was spoken into it since. Taken as it is drawn, so no
+  // result is heard between a drawing and its text.
   const draft = useRef({ text, onText, onCaret });
-  useEffect(() => {
+  useLayoutEffect(() => {
     draft.current = { text, onText, onCaret };
   });
   const speak = useCallback((): Spoken => {
     const original = draft.current.text;
     const held = selection.current ?? { start: original.length, end: original.length };
     const edges = [held.start, held.end].map((edge) => Math.min(edge, original.length));
-    const place = { text: original, from: Math.min(...edges), to: Math.max(...edges) };
+    let place = placeAt(original, Math.min(...edges), Math.max(...edges));
     const keyboard = input.current?.isFocused() ?? false;
     let caret = place.from;
+    let said = "";
+    const write = (words: string) => {
+      const next = withSpoken(placeIn(place, draft.current.text), words);
+      place = next.place;
+      caret = next.caret;
+      said = words;
+      draft.current.text = place.text;
+      draft.current.onText(place.text);
+    };
     return {
-      say(words) {
-        const next = withSpoken(place, words);
-        caret = next.caret;
-        draft.current.onText(next.text);
-      },
+      say: write,
       end(keep) {
-        if (!keep) {
-          caret = place.from;
-          draft.current.onText(original);
-        }
+        // Written once more, so the caret is where the words are in the draft as it reads now.
+        write(keep ? said : "");
         selection.current = { start: caret, end: caret };
         draft.current.onCaret(caret);
         haptic.tap();

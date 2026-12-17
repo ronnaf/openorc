@@ -1,33 +1,14 @@
-import { activityIdOf, isImageView, liveVerb, stateLabel, toolCallPresentation, type Block, type ToolIconName } from "@openorc/client";
+import { activityIdOf, isImageView, liveVerb, noticeWords, stateLabel, toolCallPresentation, type Block, type ToolIconName } from "@openorc/client";
 import { router } from "expo-router";
 import { memo, type ComponentType } from "react";
 import { Keyboard, View } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  Globe,
-  Hammer,
-  Image as ImageIcon,
-  Lightbulb,
-  Search,
-  WorkAgent,
-  WorkCommand,
-  WorkDelegate,
-  WorkEdit,
-  WorkMessage,
-  WorkRead,
-  WorkSearch,
-} from "../generated/icons";
+import { Check, FileText, Globe, Hammer, Image as ImageIcon, Lightbulb, Search, WorkCommand, WorkDelegate, WorkEdit, WorkMessage, WorkRead, WorkSearch } from "../generated/icons";
 import { cn } from "../ui/cn";
 import type { IconProps } from "../ui/icon";
-import { confirm } from "../ui/motion";
 import { WorkingMark } from "../ui/StateMark";
 import { Text } from "../ui/Text";
 import { ImageTile } from "./images";
-import { useOpen } from "./disclosure";
+import { FoldBody, RowChevron, useFold } from "./fold";
 import { TranscriptPressable } from "./TranscriptPressable";
 
 export type ToolBlock = Extract<Block, { kind: "tool" }>;
@@ -100,28 +81,24 @@ function thoughtWords(block: Extract<Block, { kind: "thinking" }>): string {
 
 /** How long the agent reasoned, opened on demand under a thin rule. Claude often sends no text; then nothing unfolds. */
 export const ThinkingRow = memo(function ThinkingRow({ block }: { block: Extract<Block, { kind: "thinking" }> }) {
-  const [open, setOpen] = useOpen(`thinking:${block.id}`, false);
+  const fold = useFold(`thinking:${block.id}`, false);
   const live = block.endedAt === null;
   const text = block.text.trim();
   return (
     <View>
       <TranscriptPressable
         accessibilityRole="button"
-        accessibilityState={text ? { expanded: open } : undefined}
+        accessibilityState={text ? { expanded: fold.shown } : undefined}
         disabled={!text}
-        onPress={() => setOpen(!open)}
+        onPress={fold.toggle}
         className="min-h-touch flex-row items-center gap-2 active:opacity-60"
       >
         {live ? <WorkingMark kind="thinking" /> : <Lightbulb size={16} className="text-ink-4" />}
         <Text className="text-ink-4">{thoughtWords(block)}</Text>
-        {text ? (
-          <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
-            <ChevronDown size={14} className="text-ink-4" />
-          </View>
-        ) : null}
+        {text ? <RowChevron open={fold.shown} /> : null}
       </TranscriptPressable>
-      {text && open ? (
-        <View className="mb-1 ml-2 gap-2 border-line pl-3" style={{ borderLeftWidth: 1.5 }}>
+      {text && fold.open ? (
+        <FoldBody fold={fold} className="mb-1 ml-2 gap-2 border-line pl-3" style={{ borderLeftWidth: 1.5 }}>
           {text
             .split(/\n\s*\n/)
             .filter((paragraph) => paragraph.trim())
@@ -130,7 +107,7 @@ export const ThinkingRow = memo(function ThinkingRow({ block }: { block: Extract
                 {paragraph}
               </Text>
             ))}
-        </View>
+        </FoldBody>
       ) : null}
     </View>
   );
@@ -145,7 +122,7 @@ function viewWords(status: string): string {
 
 /** An image the agent looked at, open by default as on the desktop. Its file stays on the Mac and comes by the activity. */
 function ImageViewRow({ block, runId }: { block: Extract<Block, { kind: "activity" }>; runId: string }) {
-  const [open, setOpen] = useOpen(`activity:${block.id}`, true);
+  const fold = useFold(`activity:${block.id}`, true);
   const path = (block.detail as { path?: unknown } | undefined)?.path;
   const name = typeof path === "string" ? path.split(/[\\/]/).pop() : undefined;
   const failed = block.status === "error";
@@ -153,8 +130,9 @@ function ImageViewRow({ block, runId }: { block: Extract<Block, { kind: "activit
     <View>
       <TranscriptPressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
+        accessibilityState={{ expanded: fold.shown }}
+        onPress={fold.toggle}
+        hitSlop={4}
         className="min-h-control-row flex-row items-center gap-2 active:opacity-60"
       >
         <ImageIcon size={16} className={failed ? "text-bad" : "text-ink-4"} />
@@ -165,14 +143,12 @@ function ImageViewRow({ block, runId }: { block: Extract<Block, { kind: "activit
           </Text>
         ) : null}
         {block.status === "running" ? <WorkingMark size={14} /> : null}
-        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          <ChevronRight size={12} className="text-ink-4" />
-        </View>
+        <RowChevron open={fold.shown} />
       </TranscriptPressable>
-      {open && block.status === "success" && name ? (
-        <View className="ml-6 mt-1">
+      {fold.open && block.status === "success" && name ? (
+        <FoldBody fold={fold} className="ml-6 mt-1">
           <ImageTile asset={{ kind: "activity", runId: block.runId ?? runId, activityId: activityIdOf(block.id) }} label={name} />
-        </View>
+        </FoldBody>
       ) : null}
     </View>
   );
@@ -184,52 +160,36 @@ export const ActivityRow = memo(function ActivityRow({ block, runId }: { block: 
   return <Activity block={block} />;
 });
 
+/** An activity on a line of its own, in a step's quiet words: red when it failed, how it was cut short at its end, opening to what it said. */
 function Activity({ block }: { block: Extract<Block, { kind: "activity" }> }) {
-  const [open, setOpen] = useOpen(`activity:${block.id}`, false);
+  const fold = useFold(`activity:${block.id}`, false);
   const live = block.status === "running";
-  const showText = Boolean(block.text && (live || open || block.status === "error"));
-  const expandable = Boolean(block.text);
-  const finishedAgent = block.status === "success" && /agent|finished|completed/i.test(block.label);
+  const words = noticeWords(block);
+  // What it said shows while it runs and when it failed; otherwise the line opens to it.
+  const told = live || block.status === "error";
+  const expandable = Boolean(block.text) && !told;
+  const said = block.text ? (
+    <Text prose className="leading-5.5 text-ink-3">
+      {block.text}
+    </Text>
+  ) : null;
   return (
     <View>
       <TranscriptPressable
         accessibilityRole="button"
-        accessibilityState={expandable ? { expanded: open } : undefined}
+        accessibilityState={expandable ? { expanded: fold.shown } : undefined}
         disabled={!expandable}
-        onPress={() => setOpen(!open)}
+        onPress={fold.toggle}
+        hitSlop={4}
         className="min-h-control-row flex-row items-center gap-2 active:opacity-60"
       >
-        {finishedAgent ? <WorkAgent size={16} className="text-ink-4" /> : <WorkMessage size={16} className={block.status === "error" ? "text-bad" : "text-ink-4"} />}
-        <Text className={cn("text-ink-4", block.status === "error" && "text-bad")}>{block.label}</Text>
+        <Text className={cn("flex-shrink text-sm text-ink-4", words.failed && "text-bad")}>{words.text}</Text>
+        {words.end ? <Text className="text-xs text-ink-4">{words.end}</Text> : null}
         {live ? <WorkingMark size={14} /> : null}
-        {!live && block.status !== "success" ? <Text className="text-xs text-ink-4">{stateLabel(block.status)}</Text> : null}
-        {expandable ? (
-          <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-            <ChevronRight size={12} className="text-ink-4" />
-          </View>
-        ) : null}
+        {expandable ? <RowChevron open={fold.shown} /> : null}
       </TranscriptPressable>
-      {showText ? (
-        <Text prose className="ml-6 text-ink-3">
-          {block.text}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-/** The step mark the work rail draws: an empty ring, a turning loader, or an ink check that lands with an overshoot. */
-export function StepMark({ state, arrived }: { state: "pending" | "running" | "done"; arrived: boolean }) {
-  const still = useReducedMotion();
-  return (
-    <View className="h-control-md w-4 items-center justify-center">
-      {state === "running" ? <WorkingMark /> : null}
-      {state === "done" ? (
-        <Animated.View className="size-4 items-center justify-center rounded-full bg-ink" style={arrived && !still ? confirm : undefined}>
-          <Check size={11} className="text-surface" />
-        </Animated.View>
-      ) : null}
-      {state === "pending" ? <View className="size-3.5 rounded-full border-surface-3" style={{ borderWidth: 1.5 }} /> : null}
+      {told ? said : null}
+      {!told && expandable && fold.open ? <FoldBody fold={fold}>{said}</FoldBody> : null}
     </View>
   );
 }

@@ -7,7 +7,8 @@ import { toolCallPresentation } from "./tool-presentation.js";
 import { samePath } from "./search-results.js";
 import { joinPath } from "./tool-view.js";
 import type { Block } from "./transcript.js";
-import { callParts, changeKind, commandText, patchSections, type CallPart, type WorkChip } from "./work-chips.js";
+import { callParts, changeKind, commandText, imageChip, patchSections, type CallPart, type WorkChip } from "./work-chips.js";
+import { isImageView } from "./image-activity.js";
 
 /**
  * A phase's calls as the things they worked on, each in its own terms: the branch a commit and push published and
@@ -15,7 +16,7 @@ import { callParts, changeKind, commandText, patchSections, type CallPart, type 
  * in a row are one object; a phase's Git calls are one branch. The chips of `work-chips` say what each call touched
  * across every agent's shapes; this adds what came back, from the output or the digest the core kept of it.
  */
-export type WorkObject = ReadObject | SearchObject | EditObject | TestsObject | GitObject | CommandObject | WebObject | FetchObject | ToolObject;
+export type WorkObject = ReadObject | SearchObject | EditObject | TestsObject | GitObject | CommandObject | WebObject | FetchObject | ToolObject | ImageObject;
 
 export type ObjectState = "running" | "done" | "failed" | "stopped";
 
@@ -61,6 +62,24 @@ export interface EditObject extends Common {
   created: boolean;
   /** A few of the lines it removed and added, in that order. */
   lines: EditLine[];
+  /** What each call did to the file, in order, as its call carries it. */
+  changes: FileChange[];
+}
+
+/** What an edit call did to one file, in the shape the call carries it. */
+export type FileChange =
+  /** Text replaced in place, a pair for each replacement. */
+  | { kind: "replace"; pairs: { before: string; after: string }[] }
+  /** A patch's lines for the file: unified hunks, or an apply_patch section. */
+  | { kind: "patch"; lines: string[] }
+  /** The whole file, written or added. */
+  | { kind: "whole"; content: string };
+
+/** A line of an edit's diff, and its number in the file after the edit when the call says it. */
+export interface DiffRow {
+  sign: "+" | "-" | " ";
+  text: string;
+  line: number | null;
 }
 
 export interface TestsObject extends Common {
@@ -130,6 +149,12 @@ export interface FetchObject extends Common {
   excerpt: string | null;
 }
 
+export interface ImageObject extends Common {
+  kind: "image";
+  /** The pictures it looked at back to back, each by its file. */
+  rows: WorkChip[];
+}
+
 export interface ToolObject extends Common {
   kind: "tool";
   chip: WorkChip;
@@ -142,6 +167,7 @@ export interface ToolObject extends Common {
 }
 
 type ToolBlock = Extract<Block, { kind: "tool" }>;
+type ActivityBlock = Extract<Block, { kind: "activity" }>;
 
 type Input = Record<string, unknown>;
 const str = (value: unknown) => (typeof value === "string" ? value : "");
@@ -255,7 +281,9 @@ function searchObject(block: ToolBlock, part: CallPart, alone: boolean): SearchO
   // A call that did more than the one search printed it all together; whose lines are whose cannot be told apart.
   const read = digest && alone && !block.isError ? searchHits([...digest.head, ...digest.tail], searchedPath(block), searchFolder(block)) : { hits: [], notes: 0, plain: false };
   const matches = alone ? matchCount(block.isError ? null : digest, chip, read) : null;
-  return { kind: "search", id: `${block.id}:search`, state: objectState(block), blocks: [block], chip, hits: read.hits, matches, opened: [] };
+  // A search that found nothing exits as a failure, and is none: it ran and says "No matches".
+  const state = matches === 0 && objectState(block) === "failed" ? "done" : objectState(block);
+  return { kind: "search", id: `${block.id}:search`, state, blocks: [block], chip, hits: read.hits, matches, opened: [] };
 }
 
 const touched = new WeakMap<ToolBlock, string[]>();
@@ -303,15 +331,29 @@ function replaced(before: string, after: string): EditLine[] {
 const DIFF_HEADER = /^(?:(?:\+\+\+|---) (?:a\/|b\/|\/dev\/null|")|\*\*\* |@@|diff --git|index |new file mode|deleted file mode)/;
 
 /** A patch's changed lines for one file: unified hunks, or an apply_patch section. */
-function patchLines(patch: string): EditLine[] {
-  const body = patch.split("\n").filter((line) => !DIFF_HEADER.test(line));
+function patchLines(lines: string[]): EditLine[] {
+  const body = lines.filter((line) => !DIFF_HEADER.test(line));
   const removed = body.filter((line) => line.startsWith("-")).map((line) => line.slice(1));
   const added = body.filter((line) => line.startsWith("+")).map((line) => line.slice(1));
   return [...shown(removed).map((text) => ({ sign: "-" as const, text })), ...shown(added).map((text) => ({ sign: "+" as const, text }))];
 }
 
+/** A few of the lines a change took out and put in. */
+function previewLines(change: FileChange): EditLine[] {
+  switch (change.kind) {
+    case "whole":
+      return shown(change.content.split("\n")).map((text) => ({ sign: "+" as const, text }));
+    case "patch":
+      return patchLines(change.lines);
+    case "replace": {
+      const lines = change.pairs.flatMap(({ before, after }) => replaced(before, after));
+      return [...lines.filter((line) => line.sign === "-").slice(0, MAX_LINES), ...lines.filter((line) => line.sign === "+").slice(0, MAX_LINES)];
+    }
+  }
+}
+
 /** Each agent's edit shapes, tried in order: a list of file changes, a patch, edits, a replacement, whole content. */
-const editReaders: ((input: unknown, path: string, block: ToolBlock) => { lines: EditLine[]; created: boolean } | null)[] = [
+const changeReaders: ((input: unknown, path: string, block: ToolBlock) => { change: FileChange; created: boolean } | null)[] = [
   (input, path) => {
     if (!Array.isArray(input)) return null;
     const entry = (input as Input[]).find((candidate) => candidate?.["path"] === path);
@@ -320,38 +362,105 @@ const editReaders: ((input: unknown, path: string, block: ToolBlock) => { lines:
     const created = changeKind(entry) === "add" || /^(new file mode|--- \/dev\/null)/m.test(diff);
     // Codex carries an added file's whole text rather than a patch.
     const raw = created && !/^@@ |^diff --git |^--- /m.test(diff);
-    return { lines: raw ? shown(diff.split("\n")).map((text) => ({ sign: "+" as const, text })) : patchLines(diff), created };
+    return { change: raw ? { kind: "whole", content: diff } : { kind: "patch", lines: diff.split("\n") }, created };
   },
   (input, path) => {
     const patch = str((input as Input)["patch"]) || str((input as Input)["input"]);
     const section = patch ? patchSections(patch).find((candidate) => candidate.path === path) : undefined;
-    return section ? { lines: patchLines(section.body.join("\n")), created: section.created } : null;
+    return section ? { change: { kind: "patch", lines: section.body }, created: section.created } : null;
   },
   (input) => {
     const edits = (input as Input)["edits"];
     if (!Array.isArray(edits)) return null;
-    const lines = (edits as Input[]).flatMap((edit) => replaced(str(edit?.["old_string"] ?? edit?.["oldString"]), str(edit?.["new_string"] ?? edit?.["newString"])));
-    return { lines: [...lines.filter((line) => line.sign === "-").slice(0, MAX_LINES), ...lines.filter((line) => line.sign === "+").slice(0, MAX_LINES)], created: false };
+    const pairs = (edits as Input[]).map((edit) => ({ before: str(edit?.["old_string"] ?? edit?.["oldString"]), after: str(edit?.["new_string"] ?? edit?.["newString"]) }));
+    return { change: { kind: "replace", pairs }, created: false };
   },
   (input) => {
     const record = input as Input;
     const before = record["old_string"] ?? record["oldString"];
     const after = record["new_string"] ?? record["newString"];
-    return typeof before === "string" && typeof after === "string" ? { lines: replaced(before, after), created: before === "" } : null;
+    return typeof before === "string" && typeof after === "string" ? { change: { kind: "replace", pairs: [{ before, after }] }, created: before === "" } : null;
   },
   (input, _, block) => {
     const content = (input as Input)["content"];
     if (typeof content !== "string") return null;
     const said = blockDigest(block)?.head[0] ?? "";
-    return { lines: shown(content.split("\n")).map((text) => ({ sign: "+" as const, text })), created: /^(File created|Created|Wrote) /i.test(said) };
+    return { change: { kind: "whole", content }, created: /^(File created|Created|Wrote) /i.test(said) };
   },
 ];
 
 function editObject(block: ToolBlock, part: CallPart): EditObject {
   const chip = plainChip(block, part);
   const input = block.input ?? {};
-  const read = chip.path ? editReaders.reduce<ReturnType<(typeof editReaders)[number]>>((found, reader) => found ?? reader(input, chip.path!, block), null) : null;
-  return { kind: "edit", id: `${block.id}:${chip.key}`, state: objectState(block), blocks: [block], chip, created: read?.created ?? false, lines: read?.lines ?? [] };
+  const read = chip.path ? changeReaders.reduce<ReturnType<(typeof changeReaders)[number]>>((found, reader) => found ?? reader(input, chip.path!, block), null) : null;
+  return {
+    kind: "edit",
+    id: `${block.id}:${chip.key}`,
+    state: objectState(block),
+    blocks: [block],
+    chip,
+    created: read?.created ?? false,
+    lines: read ? previewLines(read.change) : [],
+    changes: read ? [read.change] : [],
+  };
+}
+
+/** Unchanged lines a replacement's diff keeps on either side of what it changed. */
+const KEPT_LINES = 3;
+
+/** A text's lines, without the empty one after its last line break. */
+const textLines = (text: string) => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
+
+/** A replacement as one hunk: the lines it changed, between a few of the lines it kept. Its line numbers are unknown. */
+function replacedHunk(before: string, after: string): DiffRow[] {
+  const a = textLines(before);
+  const b = textLines(after);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const row = (sign: DiffRow["sign"]) => (text: string) => ({ sign, text, line: null });
+  return [
+    ...a.slice(Math.max(0, start - KEPT_LINES), start).map(row(" ")),
+    ...a.slice(start, a.length - end).map(row("-")),
+    ...b.slice(start, b.length - end).map(row("+")),
+    ...b.slice(b.length - end, b.length - end + KEPT_LINES).map(row(" ")),
+  ];
+}
+
+/** A patch's hunks, numbered from each hunk's header when it gives the new file's line; an apply_patch hunk gives none. */
+function patchHunks(lines: string[]): DiffRow[][] {
+  const hunks: DiffRow[][] = [];
+  let hunk: DiffRow[] | null = null;
+  let line: number | null = null;
+  for (const text of lines) {
+    if (text.startsWith("@@")) {
+      const start = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(text)?.[1];
+      line = start === undefined ? null : Number(start);
+      hunk = null;
+      continue;
+    }
+    if (DIFF_HEADER.test(text) || text.startsWith("\\")) continue;
+    const sign = text[0] === "+" || text[0] === "-" ? text[0] : " ";
+    if (!hunk) hunks.push((hunk = []));
+    hunk.push({ sign, text: text.slice(1), line: sign === "-" || line === null ? null : line++ });
+  }
+  // A section's last line break leaves an empty line that is no context.
+  return hunks.map((rows) => (rows.at(-1)?.sign === " " && !rows.at(-1)!.text ? rows.slice(0, -1) : rows)).filter((rows) => rows.length);
+}
+
+/** An edit's changes as diff hunks, in the order they were made. A whole file written is its lines as they now read. */
+export function changeHunks(changes: FileChange[]): DiffRow[][] {
+  return changes.flatMap((change): DiffRow[][] => {
+    switch (change.kind) {
+      case "whole":
+        return [textLines(change.content).map((text, index) => ({ sign: " ", text, line: index + 1 }))];
+      case "patch":
+        return patchHunks(change.lines);
+      case "replace":
+        return change.pairs.map(({ before, after }) => replacedHunk(before, after));
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ Git */
@@ -551,38 +660,52 @@ function looksAtBranch(block: ToolBlock): boolean {
   return runs.length > 0 && actions.every((action) => action.type === "unknown") && runs.every((action) => action.type === "unknown" && action.run?.domain === "branch");
 }
 
-/** Consecutive reads are one object; the rows a later call repeats are not drawn twice. */
-function mergeReads(objects: WorkObject[]): WorkObject[] {
+/** A picture the agent looked at. One still loading when its turn ended stopped with it. */
+function imageObject(block: ActivityBlock, live: boolean): ImageObject {
+  const states: Record<ActivityBlock["status"], ObjectState> = { running: live ? "running" : "stopped", success: "done", error: "failed", cancelled: "stopped", disconnected: "stopped" };
+  return { kind: "image", id: block.id, state: states[block.status], blocks: [block], rows: [{ ...imageChip(block), blocks: [block] }] };
+}
+
+/** Takes `object` into `last`: its calls, and the rows an earlier call has not drawn already. */
+function absorb(last: ReadObject | ImageObject, object: ReadObject | ImageObject) {
+  last.blocks.push(...object.blocks.filter((block) => !last.blocks.includes(block)));
+  for (const row of object.rows) if (!last.rows.some((existing) => existing.key === row.key)) last.rows.push(row);
+  if (object.state === "running") last.state = "running";
+}
+
+/** Consecutive reads are one object, and so are pictures looked at back to back that all came through. */
+function mergeRuns(objects: WorkObject[]): WorkObject[] {
   const merged: WorkObject[] = [];
   for (const object of objects) {
     const last = merged[merged.length - 1];
-    if (object.kind !== "read" || last?.kind !== "read") {
-      merged.push(object);
-      continue;
-    }
-    last.blocks.push(...object.blocks.filter((block) => !last.blocks.includes(block)));
-    for (const row of object.rows) if (!last.rows.some((existing) => existing.key === row.key)) last.rows.push(row);
-    if (object.state === "running") last.state = "running";
+    if (object.kind === "read" && last?.kind === "read") absorb(last, object);
+    else if (object.kind === "image" && last?.kind === "image" && object.state !== "failed" && last.state !== "failed") absorb(last, object);
+    else merged.push(object);
   }
   return merged;
 }
 
 /**
  * A phase's calls as objects, in the order they first appeared. `turn` is the whole turn, so a test run can find the
- * run of the same command before it; `live`, whether the turn still runs. Subagents and the plan have their own rows
- * and are left out.
+ * run of the same command before it; `live`, whether the turn still runs. Pictures the agent looked at are things
+ * too. Subagents and the plan have their own rows and are left out.
  */
 export function workObjects(blocks: Block[], turn: Block[] = blocks, live = true): WorkObject[] {
   // A call still open when its turn ended will not finish: it stopped with the turn.
   const settled = live ? blocks : blocks.map((block) => (block.kind === "tool" && !block.done ? { ...block, done: true, status: "cancelled" as const } : block));
-  const tools = settled.filter((block): block is ToolBlock => block.kind === "tool" && !block.subagent && !/^todowrite$/i.test(block.name));
+  const calls = settled.filter((block): block is ToolBlock | ActivityBlock => isImageView(block) || (block.kind === "tool" && !block.subagent && !/^todowrite$/i.test(block.name)));
+  const tools = calls.filter((block): block is ToolBlock => block.kind === "tool");
   const earlier = turn.filter((block): block is ToolBlock => block.kind === "tool");
   const publishing = tools.some((block) => Boolean(commandText(block)) && isGitCall(block));
   const git = publishing ? tools.filter((block) => Boolean(commandText(block)) && (isGitCall(block) || looksAtBranch(block))) : [];
   // The branch draws where the phase first publishes, after the edits that led to it; looks before that ride along.
   const lead = git.find(isGitCall);
   const objects: WorkObject[] = [];
-  for (const block of tools) {
+  for (const block of calls) {
+    if (block.kind === "activity") {
+      objects.push(imageObject(block, live));
+      continue;
+    }
     if (git.includes(block)) {
       if (block === lead) objects.push(gitObject(git.map((call) => ({ block: call, domains: domainsOf(commandText(call)) }))));
       continue;
@@ -590,5 +713,5 @@ export function workObjects(blocks: Block[], turn: Block[] = blocks, live = true
     const at = earlier.findIndex((candidate) => candidate.id === block.id);
     objects.push(...callObjects(block, at < 0 ? [] : earlier.slice(0, at)));
   }
-  return mergeReads(objects).map((object) => (object.kind === "search" && object.hits.length ? { ...object, opened: openedAfter(object, earlier) } : object));
+  return mergeRuns(objects).map((object) => (object.kind === "search" && object.hits.length ? { ...object, opened: openedAfter(object, earlier) } : object));
 }

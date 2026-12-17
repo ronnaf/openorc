@@ -140,16 +140,15 @@ export const workSuggestions = {
 
   /**
    * Takes out of a project's set the suggestions whose brief `words` holds, as a thread's first message does when it
-   * starts from one. They were taken up, not turned down. False when the set holds none of them.
+   * starts from one. They were taken up, not turned down. Their titles; none when the set holds none of them.
    */
-  takeUp(db: Db, projectId: string, words: string): boolean {
+  takeUp(db: Db, projectId: string, words: string): string[] {
     return db.transaction(() => {
       const row = rowOf(db, projectId);
-      const items = row ? itemsOf(row) : null;
-      const left = items?.filter((item) => !words.includes(item.prompt));
-      if (!items || !left || left.length === items.length) return false;
-      db.stmt("UPDATE work_suggestions SET items = ? WHERE project_id = ?").run(JSON.stringify(left), projectId);
-      return true;
+      const items = (row && itemsOf(row)) ?? [];
+      const taken = items.filter((item) => words.includes(item.prompt));
+      if (taken.length > 0) db.stmt("UPDATE work_suggestions SET items = ? WHERE project_id = ?").run(JSON.stringify(items.filter((item) => !taken.includes(item))), projectId);
+      return taken.map((item) => item.title);
     });
   },
 

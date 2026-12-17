@@ -17,12 +17,11 @@ allowBuilds:
   # Its install script only downloads ~350 MB of CUDA providers on Linux x64. Embeddings run on the CPU binaries the
   # package already ships.
   onnxruntime-node: false
-  "@vgpu/adapter-node": false
-  webgpu: false
 
 patchedDependencies:
   "@legendapp/list@3.6.0": patches/@legendapp__list@3.6.0.patch
   "@pierre/diffs@1.4.2": patches/@pierre__diffs@1.4.2.patch
+  "@streamdown/code@1.1.1": patches/@streamdown__code@1.1.1.patch
   expo-speech-recognition@58.0.1: patches/expo-speech-recognition@58.0.1.patch
   fastembed@2.1.0: patches/fastembed@2.1.0.patch
   react-native-enriched-markdown@1.1.1: patches/react-native-enriched-markdown@1.1.1.patch

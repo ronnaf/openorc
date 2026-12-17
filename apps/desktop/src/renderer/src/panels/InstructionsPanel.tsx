@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import type { InstructionFile } from "@openorc/protocol";
+import type { InstructionFile, RpcParams } from "@openorc/protocol";
 import { Button, Segmented, Textarea } from "../components/ui";
 import { PanelNotice } from "../components/PanelBar";
 import { SavePill } from "../components/SavePill";
@@ -9,6 +9,8 @@ import "./instructions.css";
 
 /** Unsaved text, with the version of the file it started from. */
 type Draft = { content: string; version: string | null };
+/** A thread's, or before one starts, its chosen agent's. */
+type InstructionsOf = RpcParams<"instructions.list">;
 
 const draftKey = (path: string) => `instructions.${path}`;
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
@@ -17,8 +19,8 @@ const fileLabel = (file: InstructionFile) => (file.scope === "personal" ? "Perso
 const fileTitle = (file: InstructionFile) => (file.scope === "personal" ? `Personal ${fileName(file.path)}` : fileName(file.path));
 
 /** The instruction files the thread's agent reads, AGENTS.md first, edited as plain Markdown. */
-export function InstructionsPanel({ threadId }: { threadId: string }) {
-  const list = useRpc("instructions.list", { threadId });
+export function InstructionsPanel({ of }: { of: InstructionsOf }) {
+  const list = useRpc("instructions.list", of);
   const [selected, select] = useState<string | null>(null);
   const files = list.data ?? [];
   const file = files.find((candidate) => candidate.path === selected) ?? files[0];
@@ -39,7 +41,7 @@ export function InstructionsPanel({ threadId }: { threadId: string }) {
       </div>
     );
   }
-  return <InstructionEditor threadId={threadId} files={files} file={file} onSelect={select} onRefused={() => void list.refetch()} />;
+  return <InstructionEditor of={of} files={files} file={file} onSelect={select} onRefused={() => void list.refetch()} />;
 }
 
 /** Unsaved text per file. Local storage keeps it when the reader leaves the conversation before saving. */
@@ -54,19 +56,7 @@ function useDrafts() {
   return { draftFor, keep };
 }
 
-function InstructionEditor({
-  threadId,
-  files,
-  file,
-  onSelect,
-  onRefused,
-}: {
-  threadId: string;
-  files: InstructionFile[];
-  file: InstructionFile;
-  onSelect: (path: string) => void;
-  onRefused: () => void;
-}) {
+function InstructionEditor({ of, files, file, onSelect, onRefused }: { of: InstructionsOf; files: InstructionFile[]; file: InstructionFile; onSelect: (path: string) => void; onRefused: () => void }) {
   const save = useRpcMutation("instructions.save");
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const { draftFor, keep } = useDrafts();
@@ -84,10 +74,10 @@ function InstructionEditor({
     if (!draft || !dirty || stale || save.isPending) return;
     const path = file.path;
     save.mutate(
-      { threadId, path, content: draft.content, version: draft.version },
+      { ...of, path, content: draft.content, version: draft.version },
       {
         onSuccess: (saved) => {
-          queryClient.setQueryData<InstructionFile[]>(["instructions.list", { threadId }], (current) => current?.map((candidate) => (candidate.path === saved.path ? saved : candidate)));
+          queryClient.setQueryData<InstructionFile[]>(["instructions.list", of], (current) => current?.map((candidate) => (candidate.path === saved.path ? saved : candidate)));
           keep(path, null);
           setSavedAt(Date.now());
         },

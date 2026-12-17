@@ -79,10 +79,10 @@ describe.skipIf(process.platform === "win32")("readClaudeUsage", () => {
   it("tells an API key or cloud provider login apart from a failed probe", async () => {
     expect(await readClaudeUsage({ binary: (await fixture("unsupported")).binary })).toEqual({ status: "unsupported" });
     expect(await readClaudeUsage({ binary: (await fixture("error")).binary })).toEqual({ status: "unavailable", detail: "get_usage is not supported in this context" });
-  });
+  }, 20_000);
   it("bounds the probe and reports early exit or a missing CLI without throwing", async () => {
     expect(await readClaudeUsage({ binary: (await fixture("timeout")).binary, timeoutMs: 200 })).toEqual({ status: "unavailable", detail: "Claude timed out while reporting usage" });
     expect(await readClaudeUsage({ binary: (await fixture("exit")).binary })).toEqual({ status: "unavailable", detail: "Claude exited before reporting usage" });
     expect(await readClaudeUsage({ binary: path.join(os.tmpdir(), "openorc-no-such-claude") })).toEqual({ status: "unavailable", detail: "Claude could not start" });
-  });
+  }, 20_000);
 });

@@ -5,12 +5,12 @@ import { elapsedWords, memoryWords, oncePerRepository, pullReviewWord, pullStand
 import { DASHBOARD_KEPT, DASHBOARD_LIVE, dashboardScope } from "../../lib/dashboard-reads";
 import { useUsageAccounts } from "../../lib/account-usage-data";
 import { openPullRequest, openThread } from "../../lib/router";
-import { useInSpace, useSpaceProjects, useSpaceThread } from "../../lib/space-queries";
+import { useInSpace, useSpaceThread } from "../../lib/space-queries";
 import { useNow } from "../AccountUsage";
 import { HarnessLogo } from "../HarnessLogo";
 import { GitMerge, GitPullRequest } from "../icons";
 import { Button } from "../ui";
-import { Meter, SectionHead } from "./DashboardParts";
+import { Meter, SectionHead, useProjectNames } from "./DashboardParts";
 
 /** The most pull requests the dashboard lists; the rest are a count on the list's name. */
 const PULLS_SHOWN = 5;
@@ -26,12 +26,6 @@ const LOAD_EVERY_MS = 10_000;
  * as the screen opens and as the window comes back to the front.
  */
 const useComputerLoad = (projectId: string | null) => useRpc("computer.load", dashboardScope(projectId), { ...DASHBOARD_LIVE, refetchInterval: LOAD_EVERY_MS, refetchOnWindowFocus: true });
-
-/** A project's name by its id while the lists span several, and nothing while they are one project's: all of it is that project's. */
-function useProjectNames(projectId: string | null): (id: string) => string | null {
-  const projects = useSpaceProjects().data;
-  return (id) => (projectId ? null : (projects?.find((project) => project.id === id)?.name ?? null));
-}
 
 /** What a list of servers or threads adds up to: its memory, and its share of the computer's processor. */
 function costWords(costs: { memoryBytes: number; cpuPercent: number }[]): string {
@@ -181,7 +175,11 @@ export function usePullBrief(projectId: string | null) {
 /** A row's colour: its checks' when they say something, else amber when the next move is the person's. */
 const pullTone = ({ pull, standing }: BriefPull) => standing.tone ?? (pullWantsYou(pull) ? "attention" : undefined);
 
-function PullRowLine({ entry }: { entry: BriefPull }) {
+/**
+ * A pull request's row, which opens its page: its title over where its checks leave it, led by its project's name when
+ * the list spans several.
+ */
+function PullRowLine({ entry, project }: { entry: BriefPull; project: string | null }) {
   const { projectId, pull, standing } = entry;
   const Icon = standing.ready ? GitMerge : GitPullRequest;
   return (
@@ -190,14 +188,17 @@ function PullRowLine({ entry }: { entry: BriefPull }) {
       <span className="dash-row-text">
         <span className="dash-row-title">{pull.title}</span>
         <span className="dash-row-line">
-          {standing.dots.length > 0 ? (
-            <span className="dash-checks" aria-hidden="true">
-              {standing.dots.map((dot, index) => (
-                <i key={index} data-check={dot} />
-              ))}
-            </span>
-          ) : null}
-          <span className="dash-pull-state">{standing.word ?? pullReviewWord(pull)}</span>
+          {project ? <span className="dash-project">{project}</span> : null}
+          <span className="dash-pull-standing">
+            {standing.dots.length > 0 ? (
+              <span className="dash-checks" aria-hidden="true">
+                {standing.dots.map((dot, index) => (
+                  <i key={index} data-check={dot} />
+                ))}
+              </span>
+            ) : null}
+            <span className="dash-pull-state">{standing.word ?? pullReviewWord(pull)}</span>
+          </span>
         </span>
       </span>
       <span className="dash-port">#{pull.number}</span>
@@ -206,17 +207,18 @@ function PullRowLine({ entry }: { entry: BriefPull }) {
 }
 
 /**
- * The pull requests to know about, each opening its page. A read GitHub did not answer says why in one line, over what
- * was last listed. Nothing when none is open.
+ * The pull requests to know about, each opening its page and naming its project when the list spans several. A read
+ * GitHub did not answer says why in one line, over what was last listed. Nothing when none is open.
  */
-export function PullsSection({ listed, open, failure }: { listed: BriefPull[]; open: number; failure: string | null }) {
+export function PullsSection({ projectId, listed, open, failure }: { projectId: string | null; listed: BriefPull[]; open: number; failure: string | null }) {
+  const projectName = useProjectNames(projectId);
   if (listed.length === 0 && !failure) return null;
   return (
     <section>
       <SectionHead note={open > listed.length ? `${open} open` : undefined}>Pull requests</SectionHead>
       {failure ? <p className="dash-note">{failure}</p> : null}
       {listed.map((entry) => (
-        <PullRowLine key={`${entry.projectId}#${entry.pull.number}`} entry={entry} />
+        <PullRowLine key={`${entry.projectId}#${entry.pull.number}`} entry={entry} project={projectName(entry.projectId)} />
       ))}
     </section>
   );

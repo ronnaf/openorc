@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { noticeFrom, type NoticeFrom } from "@openorc/client";
 import { cn } from "../lib/cn";
 import { openThread } from "../lib/router";
+import { useVisited } from "../lib/use-visited";
 import { WorkMessage } from "./icons";
 import { ThreadRichText } from "./ThreadImages";
-import { TextButton } from "./ui";
+import { MoreLines } from "./MoreLines";
 
 /**
  * Words in the thread that are not the user's and not the agent's. Another thread's or an Orcling's read as a message:
@@ -22,6 +23,8 @@ export function SystemNotice({ text }: { text: string }) {
 
 function Told({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  // Drawn from its first opening on, so it folds away as it opened.
+  const seen = useVisited(open);
   const [head, ...rest] = text.split("\n");
   const details = rest.join("\n").trim();
   return (
@@ -29,18 +32,22 @@ function Told({ text }: { text: string }) {
       <div className="text-ink-2">{head}</div>
       {details ? (
         <>
-          {open ? <pre className="system-notice-details">{details}</pre> : null}
-          <TextButton tone="faint" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="mt-1 text-sm">
-            {open ? "Hide details" : "Show details"}
-          </TextButton>
+          {seen ? (
+            <pre hidden={!open} className="system-notice-details motion-collapse">
+              {details}
+            </pre>
+          ) : null}
+          <MoreLines under="words" expanded={open} opened="Hide details" className="mt-1" onPress={() => setOpen((v) => !v)}>
+            Show details
+          </MoreLines>
         </>
       ) : null}
     </>
   );
 }
 
-/** How much of a message shows before it folds, and the least a fold may hide: under that, the whole message shows. */
-const FOLD = { height: 132, least: 44 };
+/** How many lines of a message show before it folds, and the fewest a fold may hide: under that, the whole message shows. */
+const FOLD = { lines: 5, least: 2 };
 
 function Received({ from }: { from: NoticeFrom }) {
   const words = useRef<HTMLDivElement>(null);
@@ -49,7 +56,7 @@ function Received({ from }: { from: NoticeFrom }) {
   useLayoutEffect(() => {
     const el = words.current;
     if (!el) return;
-    const measure = () => setTall(el.scrollHeight > FOLD.height + FOLD.least);
+    const measure = () => setTall(el.scrollHeight > parseFloat(getComputedStyle(el).lineHeight) * (FOLD.lines + FOLD.least));
     measure();
     const resized = new ResizeObserver(measure);
     resized.observe(el);
@@ -64,9 +71,9 @@ function Received({ from }: { from: NoticeFrom }) {
         <ThreadRichText>{from.text}</ThreadRichText>
       </div>
       {tall ? (
-        <TextButton tone="faint" aria-expanded={all} onClick={() => setAll((v) => !v)} className="mt-1.5 text-sm">
-          {all ? "Show less" : "Show all"}
-        </TextButton>
+        <MoreLines under="words" expanded={all} opened="Show less" className="mt-1.5" onPress={() => setAll((v) => !v)}>
+          Show all
+        </MoreLines>
       ) : null}
     </>
   );

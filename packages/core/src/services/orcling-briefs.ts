@@ -1,4 +1,4 @@
-import { listEvents, runs as runRepo, summaries, type Db } from "@openorc/db";
+import { listEvents, rewinds, runs as runRepo, summaries, type Db } from "@openorc/db";
 import { ACCOUNTS_KEPT_SEPARATE } from "./claude-account-separation.js";
 import { STAY_QUIET } from "./orcling-quiet.js";
 import { reactionsSince } from "./orcling-reactions.js";
@@ -150,17 +150,27 @@ export function rolloverSeed(db: Db, thread: Thread, names: (orclingId: string) 
 
 /**
  * What others said in a conversation that this speaker has not heard: since
- * its last turn there, or everything when it joins late. The thread's agent
- * hears a guest Orcling's answer, and a guest hears the conversation it was
- * asked into. Empty when nobody else spoke.
+ * its last turn there that the conversation still shows, or everything when it
+ * joins late. The thread's agent hears a guest Orcling's answer, and a guest
+ * hears the conversation it was asked into. A speaker whose session there
+ * starts `afresh` hears all the conversation shows, its own words too. Empty
+ * when nobody else spoke.
  */
-export function catchUp(db: Db, thread: Thread, orclingId: string | null, names: (orclingId: string) => string | null): string {
-  const all = runRepo.listForThread(db, thread.id);
-  const last = all.filter((run) => (run.orclingId ?? null) === orclingId).at(-1);
-  const others = all.filter((run) => (run.orclingId ?? null) !== orclingId && (!last || run.startedAt > last.startedAt));
+export function catchUp(db: Db, thread: Thread, orclingId: string | null, names: (orclingId: string) => string | null, { afresh = false } = {}): string {
+  const rewound = rewinds.rewoundRuns(db, thread.id);
+  const all = runRepo.listForThread(db, thread.id).filter((run) => !rewound.has(run.id));
+  const own = (run: Run) => (run.orclingId ?? null) === orclingId;
+  const last = afresh ? undefined : all.filter(own).at(-1);
+  const others = all.filter((run) => (afresh || !own(run)) && (!last || run.startedAt > last.startedAt));
   const exchange = others.length ? recentExchange(db, others, names, last ? 10 : 12) : [];
   if (!exchange.length) return "";
-  const heading = last ? "Since your last turn in this conversation, others spoke here, most recent last:" : "This conversation began before you joined. What was said, most recent last:";
+  const heading = last ? "Since your last turn in this conversation, others spoke here, most recent last:" : joinedHeading(afresh);
   const reacted = reactionsSince(db, thread.id, last?.startedAt ?? 0, orclingId, names);
   return [heading, ...exchange, ...(reacted.length ? ["Reactions since:", ...reacted] : [])].join("\n");
+}
+
+function joinedHeading(afresh: boolean): string {
+  return afresh
+    ? "You start afresh in this conversation, without your session from before. What it shows, most recent last, your own words under your name:"
+    : "This conversation began before you joined. What was said, most recent last:";
 }

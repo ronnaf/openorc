@@ -1,11 +1,10 @@
 ---
 /**
  * A conversation pane's header on the window's top line (ThreadHeader.tsx, TopBar.tsx). The first pane holds the work
- * column's tabs and New thread; a pane split beside it names its thread instead. At its end: the person's Orcling on
- * the last pane, Close pane in a split, the thread's actions as dots, and its tools: the panel's side while the panel
- * is open, and the panel toggle. A new thread's header keeps only its tab, the Orcling and the panel toggle.
+ * column's tabs and New thread; a pane split beside it names its thread instead. At its end: Close pane in a split,
+ * the thread's actions as dots, and its tools: the panel's side while the panel is open, and the panel toggle. A new
+ * thread's header keeps only its tab and the panel toggle.
  */
-import OrclingFace from "./OrclingFace.astro";
 import ProductIcon from "./ProductIcon.astro";
 import WorkTab, { type Tab } from "./WorkTab.astro";
 import type { Journey } from "../../data/hero/timeline";
@@ -22,10 +21,8 @@ interface Props {
   fresh?: boolean;
   /** The thread's menu is open, so its dots show as pressed. */
   menu?: boolean;
-  /** Another pane stands after this one, so the Orcling's face waits at that one's end. */
-  more?: boolean;
 }
-const { journey, tabs, title, tablist, panel, fresh, menu, more } = Astro.props;
+const { journey, tabs, title, tablist, panel, fresh, menu } = Astro.props;
 ---
 
 <header class="hs-header" data-kind={tabs ? "tabs" : "title"}>
@@ -40,7 +37,6 @@ const { journey, tabs, title, tablist, panel, fresh, menu, more } = Astro.props;
     <span class="hs-title">{title}</span>
   )}
   <span class="hs-header-actions" aria-hidden="true">
-    {more ? null : <span class="hs-round hs-header-orcling"><OrclingFace /></span>}
     {fresh ? null : <span class="hs-round hs-close-pane"><ProductIcon name="x" /></span>}
     {fresh ? null : <span class="hs-round hs-more" data-on={menu ? "" : undefined}><ProductIcon name="moreHorizontal" /></span>}
     <span class="hs-tools">

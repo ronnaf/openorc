@@ -246,6 +246,27 @@ it("drops the draft and the undo history when the user doesn't save", async () =
   expect(await tab("cart.ts")).toBeTruthy();
 });
 
+it("closes one of two tabs on an unsaved file at once, since the other still shows the edits", async () => {
+  await openFile();
+  await type("mine\n");
+  const panel = `thread:${thread.id}`;
+  act(() => {
+    const store = usePanelSessions.getState();
+    store.add(panel);
+    const session = store.sessions[panel]!;
+    const added = sessionTabs(usePanelSessions.getState().sessions[panel]!).at(-1)!.id;
+    usePanelSessions.getState().navigate(panel, { kind: "file", selection: { path: "src/cart.ts", scope } }, added);
+    usePanelSessions.getState().moveTab(panel, added, { beside: session.groups[0].id, side: "below" });
+  });
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Close cart.ts" })).toHaveLength(2));
+  fireEvent.click(screen.getAllByRole("button", { name: "Close cart.ts" })[1]!);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Close cart.ts" })).toHaveLength(1));
+  expect((await editor()).value).toBe("mine\n");
+  fireEvent.click(screen.getByRole("button", { name: "Close cart.ts" }));
+  expect(await screen.findByRole("dialog", { name: "Save changes to cart.ts?" })).toBeTruthy();
+});
+
 it("saves and then closes when the user chooses Save", async () => {
   await openFile();
   await type("mine\n");

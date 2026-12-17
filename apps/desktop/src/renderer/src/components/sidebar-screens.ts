@@ -19,5 +19,5 @@ export const SCREENS: Screen[] = [
   { id: "dashboard", label: "Dashboard", Icon: LayoutGrid, route: { view: "dashboard" }, views: ["dashboard"], readAhead: (projectId) => readDashboardAhead(projectId, true) },
   { id: "tasks", label: "Tasks", Icon: ListTodo, route: { view: "tasks" }, views: ["tasks", "task", "newtask"] },
   { id: "pulls", label: "Pull requests", Icon: GitPullRequest, route: { view: "pulls" }, views: ["pulls", "pull"] },
-  { id: "scheduled", label: "Automations", Icon: Automation, route: { view: "scheduled" }, views: ["scheduled"] },
+  { id: "scheduled", label: "Automations", Icon: Automation, route: { view: "scheduled" }, views: ["scheduled", "automation", "newautomation"] },
 ];

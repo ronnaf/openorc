@@ -26,8 +26,9 @@ export function createTaskUpdateHandlers({ threadService, db, runService, worksp
       if (task.retiredTeam) throw new Error("This item is no longer available.");
       if (patch.workspaceMode !== undefined) threadService.assertTaskWorkspaceEditable(task);
       if (patch.choice) assertTaskChoice(db, task, patch.choice);
-      const columnId = patch.columnId ?? stageColumn(db, task, patch.status);
-      const status = columnId === undefined ? patch.status : columnStage(db, columnId, task.projectId);
+      // A move that names no column of the project's own board, null, is the status alone: no column's agent starts.
+      const columnId = patch.columnId === undefined ? stageColumn(db, task, patch.status) : patch.columnId;
+      const status = columnId ? columnStage(db, columnId, task.projectId) : patch.status;
       const update = () =>
         db.transaction(() => {
           if (patch.workspaceMode !== undefined && task.executionThreadId) threads.update(db, task.executionThreadId, { workspaceMode: patch.workspaceMode });
@@ -43,7 +44,7 @@ export function createTaskUpdateHandlers({ threadService, db, runService, worksp
           : update();
       invalidate(["tasks", `task:${id}`, "inbox"]);
       // A card put in a column starts its agent, whether the person named the column or the status it stands for.
-      if (columnId !== undefined && columnId !== task.columnId) boardJobs.arrived(id, columnId, { from: task.columnId ?? null, by: { kind: "user" } });
+      if (columnId && columnId !== task.columnId) boardJobs.arrived(id, columnId, { from: task.columnId ?? null, by: { kind: "user" } });
       return t;
     },
   };

@@ -96,13 +96,18 @@ describe("shared background CLI runner", () => {
     expect(await new TextGenerator({ ...options, env: { ...options.env, FAIL_OPEN_CODE: "1" } }).title({ request: "CSV", reply: null })).toBeNull();
   });
 
-  it("runs Claude with only the user's settings, in a private folder that is removed afterwards", async () => {
+  it("names a thread from Claude with only the user's settings, no tools and a brief think at low effort, in a private folder that is removed afterwards", async () => {
     const capture = join(dir, "claude-title-args.json");
+    const environment = join(dir, "claude-title-env.json");
     const where = join(dir, "claude-cwd.json");
-    const generator = new TextGenerator({ provider: "claude", binary, env: { CAPTURE_ARGS: capture, CAPTURE_CWD: where } });
+    const generator = new TextGenerator({ provider: "claude", effort: "low", binary, env: { CAPTURE_ARGS: capture, CAPTURE_ENV: environment, CAPTURE_CWD: where } });
     expect(await generator.title({ request: "Add CSV", reply: null })).toBe("CSV export filters");
     const args: string[] = JSON.parse(await readFile(capture, "utf8"));
     expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+    expect(args[args.indexOf("--tools") + 1]).toBe("");
+    expect(args).toContain("--system-prompt");
+    expect(args).not.toContain("--disallowed-tools");
+    expect(JSON.parse(await readFile(environment, "utf8"))).toMatchObject({ MAX_THINKING_TOKENS: "1024" });
     const { cwd, mode } = JSON.parse(await readFile(where, "utf8")) as { cwd: string; mode: number };
     expect(cwd).not.toBe(await realpath(tmpdir()));
     if (process.platform !== "win32") expect(mode).toBe(0o700);

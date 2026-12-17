@@ -77,6 +77,7 @@ export const Check = icon("Check", <Path d="m5 12 4.5 4.5L19 7" />);
 export const ChevronDown = icon("ChevronDown", <Path d="m6 9 6 6 6-6" />);
 export const ChevronLeft = icon("ChevronLeft", <Path d="m15 6-6 6 6 6" />);
 export const ChevronRight = icon("ChevronRight", <Path d="m9 6 6 6-6 6" />);
+export const ChevronUp = icon("ChevronUp", <Path d="m6 15 6-6 6 6" />);
 export const ChevronsUpDown = icon("ChevronsUpDown", <Path d="m7 8 5-5 5 5 M7 16l5 5 5-5" />);
 export const CircleCheck = icon(
   "CircleCheck",

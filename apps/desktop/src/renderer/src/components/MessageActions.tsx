@@ -3,7 +3,8 @@ import { Check, Copy, GitFork } from "./icons";
 import { IconButton } from "./ui";
 import { cn } from "../lib/cn";
 import { useCopy, type CopyState } from "../lib/use-copy";
-import { relativeTime, turnStatusWords, type TurnStatus } from "@openorc/client";
+import { relativeTime, threadMarkMotion, turnEndFace, type ThreadMarkKind, type TurnAsk, type TurnStatus } from "@openorc/client";
+import { StateMark } from "./StateMark";
 
 /** When the message landed. Hidden until hover, the way the chat apps do it. */
 export function MessageTime({ at, className }: { at: number | undefined; className?: string }) {
@@ -37,19 +38,38 @@ export function CopyMessage({ text }: { text: string }) {
 }
 
 /**
- * The end of a turn: where it stands, "Working 12s" while it runs and "Worked for 41s" once done, in one place, then
- * copy the reply, fork the conversation on the latest turn, and when. A failed or stopped turn keeps saying so there.
- * The last visible turn shows the row at rest; older turns show it on hover, all but a failed or stopped turn's words.
+ * The end of a turn: where it stands, as one pill with the turn's mark, "Working 12s" while it runs, "Needs your input"
+ * while it waits on the reader, "Done in 41s" once done, its mark still so an idle conversation does not move; then
+ * copy the reply, fork the conversation on the latest turn, and when. A failed or stopped turn keeps saying so there. The last visible turn shows the row at rest; older
+ * turns show it on hover, all but a failed or stopped turn's pill. `work` is what the turn is doing now and `asking`
+ * what it waits on the reader for.
  */
-export function TurnEnd({ status, text, at, onFork }: { status: TurnStatus; text: string | undefined; at: number | undefined; onFork?: (() => void) | undefined }) {
-  const first = useRef(status.kind);
-  const live = status.kind === "working" || status.kind === "writing";
-  const words = turnStatusWords(status);
+export function TurnEnd({
+  status,
+  work,
+  asking,
+  text,
+  at,
+  onFork,
+}: {
+  status: TurnStatus;
+  work: ThreadMarkKind;
+  asking: TurnAsk | null;
+  text: string | undefined;
+  at: number | undefined;
+  onFork?: (() => void) | undefined;
+}) {
+  const { state, mark, live, words, time } = turnEndFace(status, work, asking);
+  const first = useRef(state);
   return (
     <div className="group turn-actions" data-state={status.kind}>
       {words ? (
-        <span key={status.kind} className={cn("turn-status", status.kind !== first.current && "motion-arrive")} data-tone={status.kind === "failed" ? "bad" : undefined}>
-          {words}
+        <span key={state} className={cn("turn-state", state !== first.current && "motion-arrive")} data-state={state}>
+          <StateMark motion={threadMarkMotion(mark)} still={!live} size={16} />
+          <span>
+            {words}
+            {time ? <span className="turn-state-time"> {time}</span> : null}
+          </span>
         </span>
       ) : null}
       {!live && text ? <CopyMessage text={text} /> : null}

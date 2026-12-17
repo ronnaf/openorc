@@ -13,7 +13,7 @@ import { PullRequestsPanel } from "../panels/PullRequestsPanel";
 import { TaskDetailsPanel } from "../panels/TaskDetailsPanel";
 import { ThreadTasksPanel } from "../panels/ThreadTasksPanel";
 import { FileExplorer } from "../panels/FileExplorer";
-import { panelDirectory, panelFileScope, panelScope, terminalId, type PanelContext } from "./panel-tools";
+import { instructionsOf, panelDirectory, panelFileScope, panelScope, terminalId, type PanelContext } from "./panel-tools";
 import { hostedUnavailablePanel } from "./HostedUnavailablePanel";
 import { useHostedCapabilities } from "../hooks/useHostedCapabilities";
 
@@ -53,7 +53,7 @@ function ChangesContent({ context, page, onNavigate }: ContentProps & { page: Ex
   );
 }
 
-type ThreadTool = Exclude<Extract<PanelPage, { kind: "tool" }>["tool"], "terminal" | "commits" | "pulls" | "memory" | "task">;
+type ThreadTool = Exclude<Extract<PanelPage, { kind: "tool" }>["tool"], "terminal" | "commits" | "pulls" | "memory" | "task" | "instructions">;
 
 function ThreadContent({ context, tool }: { context: Extract<PanelContext, { kind: "thread" }>; tool: ThreadTool }) {
   switch (tool) {
@@ -65,8 +65,6 @@ function ThreadContent({ context, tool }: { context: Extract<PanelContext, { kin
       return <ThreadTasksPanel thread={context.thread} project={context.project} />;
     case "checkpoints":
       return <CheckpointsPanel key={context.thread.id} thread={context.thread} />;
-    case "instructions":
-      return <InstructionsPanel key={context.thread.id} threadId={context.thread.id} />;
     case "orcling":
       return context.thread.orclingId ? <OrclingPanel key={context.thread.orclingId} orclingId={context.thread.orclingId} /> : null;
     default: {
@@ -121,6 +119,10 @@ export function PanelContent({ context, page, onNavigate }: ContentProps) {
       return <MemoryPanel context={context} />;
     case "task":
       return context.kind === "task" ? <TaskDetailsPanel task={context.task} project={context.project} /> : null;
+    case "instructions": {
+      const of = instructionsOf(context);
+      return of ? <InstructionsPanel key={JSON.stringify(of)} of={of} /> : null;
+    }
     default:
       return context.kind === "thread" ? <ThreadContent context={context} tool={page.tool} /> : null;
   }

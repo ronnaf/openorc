@@ -22,6 +22,7 @@ export default [
     ignores: [
       "**/node_modules/**",
       "**/out/**",
+      "**/out-*/**",
       "**/dist/**",
       "**/build/**",
       "**/coverage/**",

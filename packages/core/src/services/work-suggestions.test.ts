@@ -187,6 +187,24 @@ it("keeps out what the person turned down while the model was thinking", async (
   expect(f.titles(demo)).toEqual(["Close the stale pull request"]);
 });
 
+it("keeps out what the person started while the model was thinking", async () => {
+  const f = fixture();
+  const demo = f.project("demo");
+  await f.service.refresh(demo);
+  f.state.now += 13 * HOUR;
+  f.state.signals = reading(9);
+  let answer!: (completion: Completion) => void;
+  f.complete.mockImplementationOnce(() => new Promise<Completion>((resolve) => (answer = resolve)));
+
+  const look = f.service.refresh(demo);
+  await vi.waitFor(() => expect(f.complete).toHaveBeenCalledTimes(2));
+  f.service.started(demo, work("Fix the send retry").prompt);
+  answer(answered(work("Fix the send retry", "[#9]"), work("Close the stale pull request", "[#9]")));
+  await look;
+
+  expect(f.titles(demo)).toEqual(["Close the stale pull request"]);
+});
+
 it("reads nothing of a project while background text is switched off, and looks once it is back on", async () => {
   const f = fixture();
   const demo = f.project("demo");

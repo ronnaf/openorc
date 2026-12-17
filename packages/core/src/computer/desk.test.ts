@@ -20,13 +20,14 @@ it("forgets the oldest looks, so a ref from long ago is answered with look again
   expect(desk.engineRef("ao1")).toBe("@s40:e1");
 });
 
-it("keeps the eight most recently read window outlines", () => {
+it("keeps the eight most recently read windows", () => {
   const desk = new Desk();
   const target = (window: number) => ({ app: "Notes", window: String(window) });
-  for (let window = 0; window < 8; window++) desk.keepOutline(target(window), []);
-  desk.keepOutline(target(0), []);
-  desk.keepOutline(target(8), []);
-  expect(desk.lastOutline(target(1))).toBeNull();
-  expect(desk.lastOutline(target(0))).toEqual([]);
-  expect(desk.lastOutline(target(8))).toEqual([]);
+  const read = { lines: [], complete: true };
+  for (let window = 0; window < 8; window++) desk.keepRead(target(window), read);
+  desk.keepRead(target(0), read);
+  desk.keepRead(target(8), read);
+  expect(desk.lastRead(target(1))).toBeNull();
+  expect(desk.lastRead(target(0))).toEqual(read);
+  expect(desk.lastRead(target(8))).toEqual(read);
 });

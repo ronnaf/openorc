@@ -207,6 +207,37 @@ export class RunCatalog {
     claudeAccountId?: string,
     shown = false,
   ): Promise<ModelCatalog> {
+    return this.catalog(agent, environment, admitted, claudeAccountId, (id, snapshot, account) => {
+      if (refresh && account) this.claudeFastBlocks.delete(account);
+      // A launch reads the list of the environment it was admitted in, which says nothing of the account.
+      const last = admitted ? undefined : { keptAs: `${id}:${account ?? ""}`, shown };
+      const read = this.modelCache.read(id, snapshot.revision, () => this.modelLists[id](snapshot, admitted), refresh, admitted?.scope ?? snapshot.scope, last);
+      return shown ? this.withoutBlockedFast(read, account) : read;
+    });
+  }
+
+  /**
+   * What a shown `modelCatalog` answers at once at a start, from the lists kept between starts, listing nothing; undefined
+   * while an agent has none kept, where it would wait for its list.
+   */
+  async keptCatalog(agent?: HarnessId, environment: EnvSnapshot = this.hooks.environment(), claudeAccountId?: string): Promise<ModelCatalog | undefined> {
+    let complete = true;
+    const catalog = await this.catalog(agent, environment, undefined, claudeAccountId, (id, _snapshot, account) => {
+      const kept = this.modelCache.kept(`${id}:${account ?? ""}`);
+      complete &&= kept !== undefined;
+      return this.withoutBlockedFast(Promise.resolve(kept ?? unavailable(id, null)), account);
+    });
+    return complete ? catalog : undefined;
+  }
+
+  /** Each enabled agent's entry, as `read` gives it for the environment that agent lists in. */
+  private async catalog(
+    agent: HarnessId | undefined,
+    environment: EnvSnapshot,
+    admitted: AgentLaunchEnvironment | undefined,
+    claudeAccountId: string | undefined,
+    read: (id: HarnessId, snapshot: EnvSnapshot, account: string | undefined) => Promise<CatalogEntry>,
+  ): Promise<ModelCatalog> {
     const entries = await Promise.all(
       (this.hooks.enabledHarnesses?.() ?? harnessIds)
         .filter((id) => !agent || id === agent)
@@ -215,12 +246,7 @@ export class RunCatalog {
             // Listing models starts the agent, which is being replaced. The list returns when its update ends.
             if (this.updating(id)) throw new Error(`${harnessCatalog[id].name} is updating.`);
             const snapshot = id === "claude" && !admitted ? (this.hooks.claudeEnvironment?.(environment, claudeAccountId) ?? environment) : environment;
-            const account = id === "claude" ? snapshot.claudeAccountId : undefined;
-            if (refresh && account) this.claudeFastBlocks.delete(account);
-            // A launch reads the list of the environment it was admitted in, which says nothing of the account.
-            const last = admitted ? undefined : { keptAs: `${id}:${account ?? ""}`, shown };
-            const read = this.modelCache.read(id, snapshot.revision, () => this.modelLists[id](snapshot, admitted), refresh, admitted?.scope ?? snapshot.scope, last);
-            return shown ? this.withoutBlockedFast(read, account) : read;
+            return read(id, snapshot, id === "claude" ? snapshot.claudeAccountId : undefined);
           } catch (error) {
             return Promise.resolve(unavailable(id, error));
           }

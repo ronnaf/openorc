@@ -23,6 +23,8 @@ export interface ThreadPullRequest {
   checks: PullRequestChecks;
   /** GitHub merges it by itself once its requirements are met. */
   autoMerge: boolean;
+  /** The commit its branch is at, which a merge from this read merges and nothing newer. */
+  headSha: string;
 }
 
 /** A file the thread's agent created, by its absolute path, and when. */
@@ -50,8 +52,8 @@ export const threadOverviewRpcParams = {
   "threads.pullRequest": thread,
   /** Takes the thread's draft pull request out of draft. */
   "threads.pullRequestReady": thread,
-  /** Merges the thread's pull request, now when it can be, else once its requirements are met. */
-  "threads.pullRequestMerge": thread,
+  /** Merges the thread's pull request at the head its Overview showed, now when it can be, else once its requirements are met. */
+  "threads.pullRequestMerge": z.object({ id: z.string(), headSha: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict(),
   /** The files the thread's agent created that are still there, newest first. */
   "threads.outputs": thread,
   /** What listens on a port from inside the thread's folder on this computer. */

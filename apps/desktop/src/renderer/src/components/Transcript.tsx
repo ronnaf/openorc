@@ -1,8 +1,9 @@
 import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps, type RefObject } from "react";
 import { useVisited } from "../lib/use-visited";
+import { useUnfolding } from "../lib/use-unfolding";
 import { useReaderHold, useTail } from "./transcript-tail";
 import { harnessCatalog, type ActivityRecovery } from "@openorc/protocol";
-import { WorkMessage, WorkAgent, ChevronDown, ChevronRight, Lightbulb } from "./icons";
+import { ChevronRight, Lightbulb } from "./icons";
 import { WorkingMark } from "./StateMark";
 import {
   lastRecordedTurn,
@@ -19,10 +20,12 @@ import {
   taskIdFromTool,
   uniqueTaskCards,
   isImageGeneration,
+  noticeWords,
   isImageView,
   isUnifiedDiff,
   useTurnModel,
   subagentGroups,
+  turnAsking,
   workMarkKind,
 } from "@openorc/client";
 import { cn } from "../lib/cn";
@@ -33,14 +36,13 @@ import { CarriedWork, WorkNow, WorkSteps } from "./WorkSteps";
 import { TurnHead } from "./TurnHead";
 import { TurnProof, useReplyProof } from "./ReplyProof";
 import { NoteList, useNotesAfter, useTopNotes } from "./ThreadNotes";
-import { TurnReceipt } from "./TurnReceipt";
+import { TurnReceipt, ViewSwap } from "./TurnReceipt";
 import { useTurnSize } from "./TurnFooter";
 import { ConversationVoice, useVoicedTurns } from "../lib/turn-authors";
 import { ToolRow } from "./ToolRow";
 import { SubagentCards } from "./SubagentCards";
 import { ApprovalCard, pretty } from "./ApprovalCard";
 import { useDockedAsks } from "./ask-answer";
-export { AgentPresence } from "./AgentPresence";
 import { StartedThreadCard } from "./StartedThreadCard";
 import { TaskToolCard } from "./task-online/TaskToolCard";
 import { UsageRecovery } from "./UsageRecovery";
@@ -99,6 +101,7 @@ export function Transcript({
   reveal?: Reveal | undefined;
 }) {
   const parentRef = useRef<HTMLDivElement>(null);
+  useEdgeFade(parentRef);
   const contentRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
@@ -186,6 +189,30 @@ export function Transcript({
       </div>
     </ThreadMedia>
   );
+}
+
+/**
+ * Marks the ends of the conversation with more past them, for its 16px fade there. It marks the element itself, so
+ * following a streaming reply redraws nothing else.
+ */
+function useEdgeFade(parentRef: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const measure = () => {
+      el.toggleAttribute("data-more-start", el.scrollTop > 0);
+      el.toggleAttribute("data-more-end", el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+    };
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    resized?.observe(el);
+    if (el.firstElementChild) resized?.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      resized?.disconnect();
+    };
+  }, [parentRef]);
 }
 
 type Anchor = { id: string; offset: number; scrollTop: number };
@@ -399,7 +426,7 @@ export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props 
             id={turn.id}
             {...props}
             onFork={index === forkTurn ? onFork : undefined}
-            reveal={reveal && turn.blocks.some((block) => block.id === reveal.messageId) ? reveal : undefined}
+            reveal={revealIn(reveal, turn.blocks)}
             blocks={turn.blocks}
             voiced={voiced[index]}
             live={turn.id === liveId}
@@ -411,6 +438,9 @@ export function WorkTranscript({ blocks, live = false, onFork, reveal, ...props 
     </>
   );
 }
+
+/** The message to bring into view, where it is one of these blocks. */
+const revealIn = (reveal: Reveal | undefined, blocks: Block[]) => (reveal && blocks.some((block) => block.id === reveal.messageId) ? reveal : undefined);
 
 /**
  * A turn's blocks keep their array while none of them changed, so only the turn being streamed re-renders. A
@@ -458,8 +488,10 @@ const WorkTurn = memo(function WorkTurn({ id, blocks, live = false, ambient = fa
   const turn = useTurnModel(visible, live, props.taskCards, ambient, props.replyAction?.blockId, size);
   const { before, work, after } = turn.parts;
   const notes = useTurnNotes(blocks, turn.parts);
-  const revealWork = reveal && work.some((block) => block.id === reveal.messageId) ? reveal : undefined;
-  const { open, visited, choose } = useWorkOpen(showActivity, turn.live, revealWork);
+  const { open, visited, choose } = useWorkOpen(showActivity, turn.live, revealIn(reveal, work));
+  const unfolding = useUnfolding(open);
+  // The same work drawn in time, for a closer look at a turn that changed files.
+  const [timeline, setTimeline] = useState(false);
   const contentId = useId();
   const ended = turn.status.kind === "failed" || turn.status.kind === "stopped";
   const footer = trailing?.(blocks);
@@ -481,17 +513,25 @@ const WorkTurn = memo(function WorkTurn({ id, blocks, live = false, ambient = fa
       {showActivity && work.length ? (
         <section className="work-section" aria-label={named ? `${named}’s work` : "Agent work"}>
           {/* A turn that has only begun has nothing to fold yet: its row arrives with the first thing it can say. */}
-          {turn.receipt.length || !turn.live ? <TurnReceipt items={turn.receipt} open={open} controls={contentId} onToggle={() => choose(!open)} /> : null}
+          {turn.receipt.length || !turn.live ? (
+            <div className="turn-receipt-row">
+              <TurnReceipt items={turn.receipt} open={open} controls={contentId} onToggle={() => choose(!open)} />
+              {turn.changed ? <ViewSwap timeline={timeline} hidden={!open} onSwap={() => setTimeline(!timeline)} /> : null}
+            </div>
+          ) : null}
           {!open && turn.live ? <WorkNow blocks={work} turn={blocks} taskCards={props.taskCards} /> : null}
           <div
             id={contentId}
             hidden={!open}
+            data-unfolding={unfolding || undefined}
             className="work-content motion-collapse"
             onClickCapture={(event) => {
               if ((event.target as HTMLElement).closest("button, summary")) choose(true);
             }}
           >
-            {open || visited ? <WorkSteps blocks={work} turn={blocks} live={turn.live} taskCards={props.taskCards} pinned={props.replyAction?.blockId} renderBlocks={renderBlocks} /> : null}
+            {open || visited ? (
+              <WorkSteps blocks={work} turn={blocks} live={turn.live} timeline={timeline && turn.changed} taskCards={props.taskCards} pinned={props.replyAction?.blockId} renderBlocks={renderBlocks} />
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -501,7 +541,7 @@ const WorkTurn = memo(function WorkTurn({ id, blocks, live = false, ambient = fa
         <TranscriptContents {...props} blocks={after} replyActions={false} />
       </TurnProof>
       {footer}
-      {end ? <TurnEnd status={turn.status} text={turn.reply?.text} at={turn.reply?.at} onFork={onFork} /> : null}
+      {end ? <TurnEnd status={turn.status} work={workMarkKind(blocks.findLast(isLive))} asking={turnAsking(blocks)} text={turn.reply?.text} at={turn.reply?.at} onFork={onFork} /> : null}
       <NoteList notes={notes.after} />
     </div>
   );
@@ -697,56 +737,50 @@ function ToolBlock({ block, cards, details = false }: { block: Extract<Block, { 
   return started ? <StartedThreadCard threadId={started.threadId} /> : <ToolRow block={block} details={details} />;
 }
 
-function activityStatus(block: Extract<Block, { kind: "activity" }>, live: boolean): ReactNode {
-  if (live) return <WorkingMark size={14} />;
-  if (block.status !== "success") return <span className="text-xs">{stateLabel(block.status)}</span>;
-  return null;
-}
-
-/** The hue an activity's icon takes from what it is. */
-function activityTone(label: string): Tone {
-  if (/compact/i.test(label)) return "context";
-  if (/plan/i.test(label)) return "plan";
-  if (/starting|waiting/i.test(label)) return "neutral";
-  return "task";
-}
-
+/**
+ * An activity on a line of its own, in a step's quiet words: red when it failed, and how it was cut short at its end.
+ * What it said shows while it runs and when it failed; otherwise the line opens to it. One with no words of its own
+ * opens to what it carries, as it arrived, so an item the app does not read yet can still be read.
+ */
 function ActivityRow({ block }: { block: Extract<Block, { kind: "activity" }> }) {
   const [open, setOpen] = useState(false);
   const live = block.status === "running";
-  const showText = Boolean(block.text && (live || open || block.status === "error"));
-  const patch = showText && ((block.label === "Changes" && block.id.startsWith("activity-diff-")) || isUnifiedDiff(block.text));
-  const expandable = Boolean(block.text || block.detail);
+  const words = noticeWords(block);
+  const told = live || block.status === "error";
+  const raw = !block.text && block.detail !== undefined;
+  const expandable = raw || (Boolean(block.text) && !told);
   return (
     <div>
       <button
+        type="button"
         data-state={block.status}
+        data-tone={words.failed ? "bad" : undefined}
         aria-expanded={expandable ? open : undefined}
         disabled={!expandable}
         onClick={() => setOpen((v) => !v)}
-        className={cn("tool-row", block.status === "error" && "text-bad")}
+        className="work-notice"
       >
-        {block.status === "success" && /agent|finished|completed/i.test(block.label) ? (
-          <WorkAgent size={16} className="tool-icon shrink-0" data-tone="agent" />
-        ) : (
-          <WorkMessage size={16} className="tool-icon shrink-0" data-tone={block.status === "error" ? "error" : activityTone(block.label)} />
-        )}
-        <span>{block.label}</span>
-        {activityStatus(block, live)}
-        {expandable ? <ChevronRight size={12} className={cn("tool-row-chevron", open && "rotate-90")} /> : null}
+        <span className="min-w-0">{words.text}</span>
+        {words.end ? <span className="work-notice-end">{words.end}</span> : null}
+        {live ? <WorkingMark size={14} /> : null}
+        {expandable ? <ChevronRight size={12} className={cn("work-chevron", open && "rotate-90")} /> : null}
       </button>
-      {showText &&
-        (patch ? (
-          <div className="tool-row-detail">
-            <Suspense fallback={diffLoading}>
-              <InlineDiff patch={block.text} />
-            </Suspense>
-          </div>
-        ) : (
-          <div className="tool-row-text">{block.text}</div>
-        ))}
-      {block.recovery ? <Recovery recovery={block.recovery} className="tool-row-detail" /> : null}
-      {open && block.detail !== undefined ? <pre className="tool-row-detail tool-row-raw">{pretty(block.detail, Infinity)}</pre> : null}
+      {block.text && (told || open) ? <ActivityText block={block} /> : null}
+      {block.recovery ? <Recovery recovery={block.recovery} className="work-notice-detail" /> : null}
+      {raw && open ? <pre className="work-notice-raw">{pretty(block.detail, Infinity)}</pre> : null}
+    </div>
+  );
+}
+
+/** What an activity said, under its line: a set of changes as a diff, anything else as it was written. */
+function ActivityText({ block }: { block: Extract<Block, { kind: "activity" }> }) {
+  const patch = (block.label === "Changes" && block.id.startsWith("activity-diff-")) || isUnifiedDiff(block.text);
+  if (!patch) return <div className="work-notice-text">{block.text}</div>;
+  return (
+    <div className="work-notice-detail">
+      <Suspense fallback={diffLoading}>
+        <InlineDiff patch={block.text} />
+      </Suspense>
     </div>
   );
 }
@@ -789,7 +823,7 @@ function ThinkingRow({ block }: { block: Extract<Block, { kind: "thinking" }> })
       >
         {live ? <WorkingMark kind="thinking" /> : <Lightbulb size={16} />}
         <span>{thoughtWords(block)}</span>
-        {text ? <ChevronDown size={14} className={cn("thinking-chevron", open && "rotate-180")} /> : null}
+        {text ? <ChevronRight size={12} className={cn("thinking-chevron", open && "rotate-90")} /> : null}
       </button>
       {text && open ? <ThinkingBody id={bodyId} text={text} /> : null}
     </div>

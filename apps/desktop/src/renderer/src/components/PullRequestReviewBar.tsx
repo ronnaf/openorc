@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { reviewCommentPlace, type PullRequestDetail, type PullRequestDraftComment, type PullRequestReview, type PullRequestReviewAuthor, type PullRequestReviewEvent } from "@openorc/protocol";
+import {
+  reviewCommentPlace,
+  verdictBlocked,
+  type PullRequestDetail,
+  type PullRequestDraftComment,
+  type PullRequestReview,
+  type PullRequestReviewAuthor,
+  type PullRequestReviewEvent,
+} from "@openorc/protocol";
 import { ChevronDown, ChevronRight, ExternalLink, Pencil, X } from "./icons";
 import { Button, Dialog, Field, IconButton, Segmented, Textarea, TextButton, Tooltip } from "./ui";
 import { draftAuthor, offeredSummary, readReviewAuthor, withModelSummary, writeReviewAuthor } from "../lib/pull-requests";
@@ -73,25 +81,27 @@ function DraftCommentRow({ comment, reviewKey, author }: { comment: PullRequestD
   );
 }
 
-/** Why GitHub, or the user's own setting, rules out approving as this author; null when it is allowed. */
-function approveBlocked(author: PullRequestReviewAuthor, own: boolean, allowApprove: boolean): string | null {
-  if (author === "you" && own) return "You can’t approve your own pull request.";
-  if (author === "app" && !allowApprove) return "Turn on approvals for the reviewer app in Settings.";
-  return null;
-}
-
 /** One choice in a segmented control; a ruled-out one says why. */
 type Choice<T extends string> = { value: T; label: string; disabled?: boolean; reason?: string };
 
+const VERDICTS: readonly { value: PullRequestReviewEvent; label: string }[] = [
+  { value: "comment", label: "Comment" },
+  { value: "approve", label: "Approve" },
+  { value: "request_changes", label: "Request changes" },
+];
+
 /** The verdicts this author can give. */
 function verdicts(author: PullRequestReviewAuthor, own: boolean, allowApprove: boolean): Choice<PullRequestReviewEvent>[] {
-  const approve = approveBlocked(author, own, allowApprove);
-  const changes = author === "you" && own ? "You can’t request changes on your own pull request." : null;
-  return [
-    { value: "comment", label: "Comment" },
-    { value: "approve", label: "Approve", ...(approve ? { disabled: true, reason: approve } : {}) },
-    { value: "request_changes", label: "Request changes", ...(changes ? { disabled: true, reason: changes } : {}) },
-  ];
+  return VERDICTS.map((verdict) => {
+    const reason = verdictBlocked(verdict.value, author, own, allowApprove);
+    return reason ? { ...verdict, disabled: true, reason } : verdict;
+  });
+}
+
+/** The verdict a review posts with: the user's pick, else the reviewing model's, as a comment when the author can't give it. */
+function postedVerdict(chosen: PullRequestReviewEvent | null, review: PullRequestReview | null, options: readonly Choice<PullRequestReviewEvent>[]): PullRequestReviewEvent {
+  const wanted = chosen ?? review?.modelVerdict ?? "comment";
+  return options.find((option) => option.value === wanted)?.disabled ? "comment" : wanted;
 }
 
 /** Who the review posts as: the last choice, while a reviewer app is set up to post as. */
@@ -143,14 +153,14 @@ function SubmitReviewDialog({
   const saveSummary = useRpcMutation("pulls.review.summary");
   const { app, author, choose } = useReviewAuthor();
   const [edited, setEdited] = useState<string | null>(null);
-  const [chosenEvent, setEvent] = useState<PullRequestReviewEvent>("comment");
+  // The verdict the reviewing model gave stands until the user picks one.
+  const [chosenEvent, setEvent] = useState<PullRequestReviewEvent | null>(null);
   const saved = review?.summary ?? "";
   const summary = edited ?? saved;
   const offered = offeredSummary(summary, review?.modelSummary);
   const count = review?.comments.length ?? 0;
   const options = verdicts(author, pull.viewer !== null && pull.viewer === pull.author, app?.allowApprove ?? false);
-  // A verdict the chosen author can't give falls back to a comment.
-  const event = options.find((option) => option.value === chosenEvent)?.disabled ? "comment" : chosenEvent;
+  const event = postedVerdict(chosenEvent, review, options);
   const ready = event === "approve" || summary.trim().length > 0 || count > 0;
   const close = () => {
     if (submit.isPending) return;
@@ -284,6 +294,7 @@ export function PullRequestReviewBar({ projectId, pull, review }: { projectId: s
           <span className="text-sm text-ink-3">No draft comments</span>
         )}
         {earlier ? <span className="text-sm text-warn">Written on an earlier version ({review.commitId.slice(0, 7)}). They post there.</span> : null}
+        {review?.postsItself ? <span className="text-sm text-ink-3">Posts by itself as your reviewer app when its model finishes.</span> : null}
         {posted ? (
           <span role="status" className="inline-flex items-center gap-1 text-sm text-ink-3">
             Review posted.

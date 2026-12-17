@@ -12,9 +12,9 @@ export function TranscriptErrorCard({ text }: { text: string }) {
   const message = text.replace(/^API Error:\s*(\d+\s*)?/, "");
   const command = updateCommand(message);
   return (
-    <div className="error-card rounded-xl bg-bad-soft px-4 py-3 text-base">
-      <div className="flex items-start gap-2.5">
-        <AlertCircle size={16} className="text-bad mt-0.5 shrink-0" />
+    <div className="error-card rounded-xl text-base">
+      <div className="error-card-row">
+        <AlertCircle size={16} className="text-bad mt-1 shrink-0" />
         <div className="min-w-0 flex-1 grid gap-2">
           <div className="text-ink">{message}</div>
           {command ? (

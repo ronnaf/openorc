@@ -145,6 +145,12 @@ const api: OpenOrcApi = {
     write(id, data) {
       ipcRenderer.send("terminal:write", id, data);
     },
+    type(id, data) {
+      return ipcRenderer.invoke("terminal:type", id, data) as Promise<boolean>;
+    },
+    shell() {
+      return ipcRenderer.invoke("terminal:shell") as Promise<string | null>;
+    },
     resize(id, cols, rows) {
       ipcRenderer.send("terminal:resize", id, cols, rows);
     },

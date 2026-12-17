@@ -18,9 +18,11 @@ import { withFileScope } from "./file-scope";
 import { navigationScope } from "./navigation-scope";
 
 /** The shared panel tools, and the desktop's own Overview, Pull requests and Device panels. */
-export type PanelTab = PanelTool | "overview" | "pulls" | "device";
+export type PanelTab = PanelTool | "overview" | "pulls" | "device" | "canvas";
 /** One turn's saved diff, opened from its change card. */
 export type ChangeSelection = { kind: "thread" } & Omit<RpcParams<"threads.turnChanges">, "includePatch">;
+/** A tool the panel is asked to show, with the one commit or canvas to open in it. */
+export type PanelRequest = { tab: PanelTab; commit?: string; canvasId?: string };
 export type FileSelection = FileReference & { scope: RpcParams<"files.read">["scope"]; column?: number; endColumn?: number };
 export type WorkspaceChangesTarget = { kind: "thread" | "project"; id: string };
 export type WorkspaceChangesRequest = WorkspaceChangesTarget & { comparison: "base" | "head"; commit: boolean; requestId: number };
@@ -47,8 +49,8 @@ interface LayoutState {
   agentsOpenPanel: boolean;
   linksInPreview: boolean;
   panelTab: PanelTab;
-  /** The tab asked for, and with Commits the one commit to open there. */
-  panelRequest: { tab: PanelTab; commit?: string } | null;
+  /** The tab asked for, and with Commits the one commit to open there, or with Canvas the one canvas. */
+  panelRequest: PanelRequest | null;
   selectedChanges: ChangeSelection | null;
   openChanges: (selection: ChangeSelection) => void;
   clearChanges: () => void;
@@ -73,6 +75,8 @@ interface LayoutState {
   showForAgent: (thread?: { id: string; tab: PanelTab }) => void;
   /** One of a thread's commits, in its Commits tab. */
   openCommit: (threadId: string, sha: string) => void;
+  /** A canvas, beside this thread when given, else beside the conversation on screen. */
+  openCanvas: (canvasId: string, threadId?: string) => void;
   /** Only the pinned threads. Never persisted: a relaunch lists them all again. */
   pinnedOnly: boolean;
   /** Workspaces the person unticked in the sidebar's filter, kept on this device. What is hidden is stored, so a new one shows. */
@@ -293,6 +297,7 @@ export const useLayout = create<LayoutState>((set, get) => {
     },
     openThreadPanel: (id, tab) => commit({ panelThreadId: id, panelOpen: true, panelTab: tab, panelRequest: { tab } }),
     openCommit: (threadId, sha) => commit({ panelThreadId: threadId, panelOpen: true, panelTab: "commits", panelRequest: { tab: "commits", commit: sha } }),
+    openCanvas: (canvasId, threadId) => commit({ ...(threadId ? { panelThreadId: threadId } : {}), panelOpen: true, panelTab: "canvas", panelRequest: { tab: "canvas", canvasId } }),
     toggleThreadPanel: (id) => {
       const open = get().panelThreadId !== id || !get().panelOpen;
       commit({ panelThreadId: id, panelOpen: open, ...(open ? {} : { panelExpanded: false }) });

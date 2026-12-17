@@ -8,6 +8,8 @@ import { TOOL_IMAGE_URL } from "@openorc/protocol";
  */
 
 const ATTACHMENT_URL = /^openorc-asset:\/\/attachments\/([a-f0-9-]+\.(?:png|jpg|gif|webp))$/;
+/** A canvas's kept image, named by the SHA-256 of its bytes. */
+const CANVAS_IMAGE_URL = /^openorc-asset:\/\/canvas-assets\/([a-f0-9]{64}\.(?:png|jpg|gif|webp))$/;
 
 export const MAX_IMAGE_FILE_BYTES = 32 * 1024 * 1024;
 
@@ -19,10 +21,12 @@ export const RASTER_IMAGE_TYPES: Readonly<Record<string, string>> = {
   ".webp": "image/webp",
 };
 
-/** The file an `openorc-asset://attachments/...` or `openorc-asset://tool-images/...` URL names, or null. */
+/** The file an `openorc-asset://attachments/...`, `.../canvas-assets/...` or `.../tool-images/...` URL names, or null. */
 export function profileAssetPath(url: string, dataDir: string): string | null {
   const attachment = ATTACHMENT_URL.exec(url);
   if (attachment) return path.join(dataDir, "attachments", attachment[1]!);
+  const canvasImage = CANVAS_IMAGE_URL.exec(url);
+  if (canvasImage) return path.join(dataDir, "canvas-assets", canvasImage[1]!);
   const toolImage = TOOL_IMAGE_URL.exec(url);
   return toolImage ? path.join(dataDir, "tool-images", toolImage[1]!, toolImage[2]!) : null;
 }

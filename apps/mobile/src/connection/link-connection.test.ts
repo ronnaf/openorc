@@ -2,7 +2,7 @@ import type { ClientPush } from "@openorc/client";
 import { LinkCloseCode, type PhoneMessage } from "@openorc/link";
 import { defaultOrclingLook } from "@openorc/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DROPPED, OLDER_MAC_IMAGE, OLDER_MAC_ORCLING_EDITS, OLDER_MAC_ORCLINGS, OLDER_MAC_SKILLS, OLDER_MAC_SUBTHREADS } from "./link-connection";
+import { DROPPED, OLDER_MAC_IMAGE, OLDER_MAC_ORCLING_EDITS, OLDER_MAC_ORCLINGS, OLDER_MAC_SKILLS, OLDER_MAC_SUBTHREADS, unconfirmable } from "./link-connection";
 import { ConnectionManager } from "./manager";
 import { effectsFor, FakeMac, lan, pairedWith } from "./test-fixtures/fake-mac";
 
@@ -137,6 +137,33 @@ describe("calls over the link", () => {
     const listed = second.connection.call("skills.list", params);
     await advance(10);
     expect((await listed).map((skill) => skill.name)).toEqual(["deploy"]);
+  });
+
+  it("asks whether a message arrived only of a Mac that answers it, and reads an older one as unable to say", async () => {
+    const params = { threadId: "t1", messageId: "user-1" };
+    const negotiate = (mac: FakeMac) => {
+      const declaration = mac.heard.find((message) => message.t === "rpc" && message.method === "session.negotiate");
+      if (declaration?.t !== "rpc") throw new Error("no capability declaration");
+      return declaration.id;
+    };
+    const older = new FakeMac();
+    older.behave(lan, { kind: "answer" });
+    const first = connect(older);
+    await advance(10);
+    older.send({ t: "rpc.result", id: negotiate(older), result: { capabilities: ["subagent-threads", "board-columns"] } });
+    await expect(first.connection.call("runs.delivery", params).catch(unconfirmable)).resolves.toBeNull();
+    expect(wire(older)).not.toContain("rpc runs.delivery");
+
+    const current = new FakeMac();
+    current.behave(lan, { kind: "answer" });
+    current.answer = (method) => (method === "runs.delivery" ? true : undefined);
+    const second = connect(current);
+    await advance(10);
+    current.send({ t: "rpc.result", id: negotiate(current), result: { capabilities: ["subagent-threads", "start-ids"] } });
+    const asked = second.connection.call("runs.delivery", params).catch(unconfirmable);
+    await advance(10);
+    await expect(asked).resolves.toBe(true);
+    await expect(Promise.reject(new Error(DROPPED)).catch(unconfirmable), "a dropped link has not answered").rejects.toThrow(DROPPED);
   });
 
   it("asks for Orclings and tapbacks only from a Mac that said it lists them, so an older Mac's session is never refused", async () => {

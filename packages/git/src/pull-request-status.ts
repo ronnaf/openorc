@@ -63,7 +63,7 @@ async function gh(cwd: string, args: string[], what: string): Promise<string> {
 
 /** A pull request as GitHub has it now, with its checks and whether it merges by itself. */
 export async function pullRequestStatus(cwd: string, url: string): Promise<ThreadPullRequest> {
-  const printed = await gh(cwd, ["pr", "view", url, "--json", "number,title,url,state,isDraft,reviewDecision,statusCheckRollup,autoMergeRequest"], "The pull request could not be read");
+  const printed = await gh(cwd, ["pr", "view", url, "--json", "number,title,url,state,isDraft,reviewDecision,statusCheckRollup,autoMergeRequest,headRefOid"], "The pull request could not be read");
   const raw = JSON.parse(printed) as Record<string, unknown>;
   return {
     number: Number(raw.number),
@@ -74,6 +74,7 @@ export async function pullRequestStatus(cwd: string, url: string): Promise<Threa
     reviewDecision: DECISIONS[text(raw.reviewDecision)] ?? null,
     checks: pullRequestChecks(raw.statusCheckRollup),
     autoMerge: raw.autoMergeRequest !== null && raw.autoMergeRequest !== undefined,
+    headSha: text(raw.headRefOid),
   };
 }
 
@@ -82,14 +83,20 @@ export async function markPullRequestReady(cwd: string, url: string): Promise<vo
   await gh(cwd, ["pr", "ready", url], "The pull request could not be marked ready");
 }
 
+/** The pull request's head is no longer the commit the person looked at. */
+export const HEAD_MOVED = "New commits were pushed to this pull request since you looked. Look at them, then merge again.";
+
 /**
- * Merges a pull request the way its repository merges by default. GitHub merges at once whatever it does not block,
- * and one it blocks, as for a review still owed, it merges by itself once that is met, where the repository allows it.
- * A repository that keeps a merge queue chooses the way itself.
+ * Merges a pull request the way its repository merges by default, only while its head is still `headSha`. GitHub
+ * merges at once whatever it does not block, and one it blocks, as for a review still owed, it merges by itself once
+ * that is met, where the repository allows it. A repository that keeps a merge queue chooses the way itself.
  */
-export async function mergePullRequest(cwd: string, url: string): Promise<void> {
+export async function mergePullRequest(cwd: string, url: string, headSha: string): Promise<void> {
   const repository = url.replace(/\/pull\/\d+.*$/, "");
   const settings = JSON.parse(await gh(cwd, ["repo", "view", repository, "--json", "viewerDefaultMergeMethod"], "The repository could not be read")) as { viewerDefaultMergeMethod?: string };
   const method = METHODS[settings.viewerDefaultMergeMethod ?? ""];
-  await gh(cwd, ["pr", "merge", url, "--auto", ...(method ? [method] : [])], "The pull request could not be merged");
+  await run("gh", cwd, ["pr", "merge", url, "--auto", ...(method ? [method] : []), "--match-head-commit", headSha], { timeoutMs: 30_000 }).catch((error: unknown) => {
+    if (error instanceof GitError && /head branch was modified|expected head/i.test(error.stderr)) throw new Error(HEAD_MOVED);
+    throw refusal("The pull request could not be merged", error);
+  });
 }

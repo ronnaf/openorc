@@ -1,6 +1,7 @@
-import { createOutbox, createThreadStarts, type Outgoing } from "@openorc/client";
+import { createOutbox, createThreadStarts, type Outgoing, type StartStore, type TakenBack } from "@openorc/client";
 import { createContext, useContext } from "react";
 import { cloud, link, queryClient, shownMacId, storage } from "../client";
+import { DROPPED, neverSent } from "../connection/link-connection";
 import type { Draft } from "./drafts";
 
 import type { SpacesStatus, ThreadSummary } from "@openorc/protocol";
@@ -79,22 +80,52 @@ function save(scope: string, messages: Outgoing<Draft>[]) {
   else composerStorage(scope).remove("unsent." + scope);
 }
 
-/** MMKV has one synchronous writer on the phone. Each operation updates one ID in the current stored value. */
-export const outbox = createOutbox<Draft>({
-  read: kept,
-  put: (scope, message) => save(scope, [...kept(scope).filter((each) => each.id !== message.id), message]),
-  remove: (scope, id) =>
-    save(
-      scope,
-      kept(scope).filter((each) => each.id !== id),
-    ),
-});
+/**
+ * MMKV has one synchronous writer on the phone. Each operation updates one ID in the current stored value. A call the
+ * link lost or never sent got no answer from the Mac.
+ */
+export const outbox = createOutbox<Draft>(
+  {
+    read: kept,
+    put: (scope, message) => save(scope, [...kept(scope).filter((each) => each.id !== message.id), message]),
+    remove: (scope, id) =>
+      save(
+        scope,
+        kept(scope).filter((each) => each.id !== id),
+      ),
+  },
+  (error) => error instanceof Error && (error.message === DROPPED || neverSent(error)),
+);
+
+const startsKey = () => `starts.${shownMacId() ?? "none"}`;
+
+function savedStarts(): TakenBack<Draft>[] {
+  try {
+    const saved: unknown = JSON.parse(storage.getString(startsKey()) ?? "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStarts(saved: TakenBack<Draft>[]) {
+  if (saved.length) storage.set(startsKey(), JSON.stringify(saved));
+  else storage.remove(startsKey());
+}
+
+/** The starts this phone has on their way to its Mac, kept until the Mac answers each. */
+const startStore: StartStore<Draft> = {
+  read: savedStarts,
+  put: (start) => saveStarts([...savedStarts().filter((each) => each.threadId !== start.threadId), start]),
+  remove: (threadId) => saveStarts(savedStarts().filter((each) => each.threadId !== threadId)),
+};
 
 /** The threads this phone is starting on its Mac, each shown from what it sent until the Mac holds it. */
 export const starts = createThreadStarts(
   outbox,
   () => crypto.randomUUID(),
   (threadId) => localPhoneKey(shownMacId(), threadId),
+  startStore,
 );
 
 export const OutboxKey = createContext<string | null>(null);

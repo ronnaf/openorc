@@ -92,6 +92,20 @@ export function subagentGroups(blocks: readonly Block[]): Map<string, ToolBlock[
 
 export const subagentStatusLabel: Record<SubagentStatus, string> = { running: "Working", completed: "Done", stopped: "Stopped", failed: "Failed", no_updates: "No updates" };
 
+/**
+ * The line under an agent's lane: what it is doing while it works, then the first sentence of what it found, as plain
+ * words. A first line that leads into a list ends without its colon.
+ */
+export function subagentLine(card: SubagentCard): string | undefined {
+  if (card.status === "running") return card.progress;
+  const first = card.result
+    ?.trim()
+    .split(/\n|(?<=[.!?])\s/)[0]
+    ?.replace(/[*_`#>]/g, "")
+    .replace(/:$/, "");
+  return first || undefined;
+}
+
 /** Some Claude children return their answer only on the task's completion, including in already saved runs. */
 export function subagentCompletionReply(run: RunTranscript, event: Extract<AgentEvent, { type: "turn.completed" }>): Block | null {
   if (!event.turnId.startsWith("subagent:")) return null;

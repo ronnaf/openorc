@@ -1,0 +1,301 @@
+/* A canvas (components/canvas): the person's design on a dotted ground, the editor's chrome over it. */
+.canvas-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.canvas-viewport {
+  /* The canvas's own selection blue: it draws over the person's design, whatever its colors, never over the app's. */
+  --canvas-select: #0d99ff;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: none;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+  /* A dot on every point of the grid, and the dots between them faded in as the grid spreads (CanvasEditor's dotGrid). */
+  --canvas-dot: radial-gradient(circle, var(--line-strong) 0.5px, transparent 0.9px);
+  --canvas-dot-between: radial-gradient(circle, color-mix(in srgb, var(--line-strong) var(--canvas-between, 0%), transparent) 0.5px, transparent 0.9px);
+  --canvas-half: calc(var(--canvas-grid, 24px) / 2);
+  background-color: var(--surface-2);
+  background-image: var(--canvas-dot), var(--canvas-dot-between), var(--canvas-dot-between), var(--canvas-dot-between);
+  background-size: var(--canvas-grid, 24px) var(--canvas-grid, 24px);
+  background-position:
+    calc(var(--canvas-x, 0px) - var(--canvas-half)) calc(var(--canvas-y, 0px) - var(--canvas-half)),
+    var(--canvas-x, 0px) calc(var(--canvas-y, 0px) - var(--canvas-half)),
+    calc(var(--canvas-x, 0px) - var(--canvas-half)) var(--canvas-y, 0px),
+    var(--canvas-x, 0px) var(--canvas-y, 0px);
+}
+.canvas-drawing {
+  cursor: crosshair;
+}
+.canvas-panning,
+.canvas-panning * {
+  cursor: grab !important;
+}
+
+/* The world the design draws in, moved by the camera. Its reset is the canvas package's worldCss, which pictures share. */
+.canvas-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.canvas-world [data-svg] > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Connectors draw from the canvas's origin, as wide as their line, and are picked by an invisible wider stroke. */
+.canvas-connector {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.canvas-connector-pick {
+  pointer-events: stroke;
+}
+.canvas-connector-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* The editor's chrome, in screen space over the design. */
+.canvas-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.canvas-overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.canvas-selection,
+.canvas-picked,
+.canvas-hover,
+.canvas-marquee,
+.canvas-draft-shape,
+.canvas-target {
+  position: absolute;
+  box-sizing: border-box;
+}
+.canvas-selection {
+  border: 1.5px solid var(--canvas-select);
+}
+.canvas-picked,
+.canvas-hover {
+  border: 1px solid var(--canvas-select);
+}
+.canvas-marquee {
+  border: 1px solid var(--canvas-select);
+  background: color-mix(in srgb, var(--canvas-select) 8%, transparent);
+}
+.canvas-draft-shape {
+  border: 1px dashed var(--canvas-select);
+}
+.canvas-target {
+  border: 2px solid var(--canvas-select);
+  border-radius: 4px;
+}
+.canvas-draft-line {
+  stroke: var(--canvas-select);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.canvas-handle,
+.canvas-end {
+  position: absolute;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 1.5px solid var(--canvas-select);
+  pointer-events: auto;
+}
+.canvas-handle {
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 2px;
+}
+.canvas-handle:is([data-handle="n"], [data-handle="s"]) {
+  cursor: ns-resize;
+}
+.canvas-handle:is([data-handle="e"], [data-handle="w"]) {
+  cursor: ew-resize;
+}
+.canvas-handle:is([data-handle="ne"], [data-handle="sw"]) {
+  cursor: nesw-resize;
+}
+.canvas-handle:is([data-handle="nw"], [data-handle="se"]) {
+  cursor: nwse-resize;
+}
+.canvas-end {
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  cursor: move;
+}
+.canvas-size {
+  position: absolute;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--canvas-select);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.canvas-label-field {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 160px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1.5px solid var(--canvas-select);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #111827;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+}
+
+/* The tools at the foot of the canvas, and what can be done with the selection at its head. */
+.canvas-rail,
+.canvas-selection-bar {
+  position: absolute;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--float-fill);
+  box-shadow:
+    var(--raised-shadow),
+    0 0 0 var(--hairline) var(--line);
+}
+.canvas-rail {
+  bottom: 12px;
+  gap: 2px;
+  padding: 4px;
+}
+.canvas-selection-bar {
+  top: 12px;
+  gap: 6px;
+  padding: 4px 6px;
+}
+.canvas-tones {
+  display: flex;
+  gap: 6px;
+  padding: 0 4px;
+}
+.canvas-tone {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 1px solid;
+  border-radius: 50%;
+}
+.canvas-tone:hover {
+  box-shadow: 0 0 0 2px var(--surface-3);
+}
+
+/* The selection's typeface: a pill that opens every font in its place, each named in its own typeface. */
+.canvas-font-trigger {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  height: 28px;
+  padding: 0 8px 0 12px;
+  border-radius: var(--radius-pill);
+  background-color: var(--control-fill);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.canvas-font-popup {
+  width: 248px;
+}
+.canvas-font-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.canvas-font-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+}
+
+/* The project's canvases. */
+.canvas-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-md);
+  padding-right: 4px;
+}
+.canvas-row:hover,
+.canvas-row:focus-within {
+  background: var(--surface-2);
+}
+.canvas-row-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  text-align: left;
+}
+.canvas-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.canvas-row-time {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-4);
+}
+.canvas-row-more {
+  opacity: 0;
+}
+.canvas-row:hover .canvas-row-more,
+.canvas-row:focus-within .canvas-row-more,
+.canvas-row-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.canvas-row-rename {
+  padding: 4px;
+}

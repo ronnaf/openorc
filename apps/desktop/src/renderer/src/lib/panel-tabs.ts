@@ -9,11 +9,15 @@ export type PanelPage =
   | { kind: "file"; selection: FileSelection | null }
   | { kind: "changes"; selection: ChangeSelection | null }
   | DevicePage
+  | CanvasPage
   /** `commit` is the one commit Commits shows in place of its list, by id; `pull` the one pull request Pull requests shows in place of its list, by number. */
-  | { kind: "tool"; tool: Exclude<PanelTab, "newtab" | "browser" | "file" | "changes" | "device">; shell?: TerminalShell; commit?: string; pull?: number };
+  | { kind: "tool"; tool: Exclude<PanelTab, "newtab" | "browser" | "file" | "changes" | "device" | "canvas">; shell?: TerminalShell; commit?: string; pull?: number };
 
 /** A simulator or emulator's screen. With no device it is the picker; `name` labels the tab before the list loads. */
 export type DevicePage = { kind: "device"; deviceId: string | null; name: string };
+
+/** One of the project's canvases, by id, named for its tab. With no canvas it is the project's list of them. */
+export type CanvasPage = { kind: "canvas"; canvasId: string | null; name: string };
 
 /** A Terminal tab's own shell. The conversation's first Terminal has none and keeps the conversation's shell. */
 export type TerminalShell = { id: string; number: number };
@@ -98,6 +102,7 @@ function reordered(session: PanelSession, id: string, beforeId: string | null): 
 function samePage(left: PanelPage, right: PanelPage): boolean {
   if (left.kind === "file" && right.kind === "file") return left.selection?.path === right.selection?.path;
   if (left.kind === "device" && right.kind === "device") return left.deviceId === right.deviceId;
+  if (left.kind === "canvas" && right.kind === "canvas") return left.canvasId === right.canvasId;
   if (left.kind === "tool" && right.kind === "tool" && left.tool === "terminal") return right.tool === "terminal" && left.shell?.id === right.shell?.id;
   return pageType(left) === pageType(right);
 }
@@ -157,18 +162,23 @@ function dropped(session: PanelSession, scope: string, id: string, drop: TabDrop
   return split(withoutTab(session, id, scope), scope, tab, drop.beside, drop.side);
 }
 
+/** Whether the page shown still waits for the choice another page makes: a new tab takes anything, the canvas list a canvas. */
+function waitsFor(shown: PanelPage, page: PanelPage): boolean {
+  return shown.kind === "newtab" || (shown.kind === "canvas" && shown.canvasId === null && page.kind === "canvas");
+}
+
 function opened(session: PanelSession, scope: string, page: PanelPage, id?: string): PanelSession {
   const tabs = sessionTabs(session);
   const existing = id ? tabs.find((tab) => tab.id === id) : tabs.find((tab) => samePage(currentPage(tab), page));
   const shown = activeTab(session);
-  const blank = currentPage(shown).kind === "newtab" ? shown : null;
-  const target = existing ?? (id ? null : blank);
+  const waiting = waitsFor(currentPage(shown), page) ? shown : null;
+  const target = existing ?? (id ? null : waiting);
   if (target) {
     const next = selected(
       updateTab(session, target.id, (tab) => (samePage(currentPage(tab), page) ? replacePage(tab, page) : navigateTab(tab, page))),
       target.id,
     );
-    return target === blank && page.kind === "changes" ? toFront(next, target.id) : next;
+    return target === waiting && page.kind === "changes" ? toFront(next, target.id) : next;
   }
   const tab = navigateTab(newTab(id ?? `${scope}:tab:${crypto.randomUUID()}`), page);
   // Changes is the panel's first tab: it opens at the front of its group's track, and closes like any other.
@@ -195,6 +205,12 @@ const showsDevice = (tab: WorkTab, deviceId: string) => {
   const page = currentPage(tab);
   return page.kind === "device" && page.deviceId === deviceId;
 };
+
+/** Every page of a tab that shows the canvas, under its new name. */
+function renamedCanvas(tab: WorkTab, canvasId: string, name: string): WorkTab {
+  const rename = (page: PanelPage): PanelPage => (page.kind === "canvas" && page.canvasId === canvasId ? { ...page, name } : page);
+  return tab.entries.some((page) => page.kind === "canvas" && page.canvasId === canvasId) ? { ...tab, entries: [rename(tab.entries[0]), ...tab.entries.slice(1).map(rename)] } : tab;
+}
 
 const terminalShells = (tab: WorkTab) => tab.entries.flatMap((page) => (page.kind === "tool" && page.tool === "terminal" ? [page.shell ?? null] : []));
 
@@ -264,6 +280,8 @@ interface PanelSessions {
   pickDevice: (scope: string, tabId: string, page: DevicePage) => void;
   /** Every tab showing this device leaves the conversation's panel. */
   dropDevice: (scope: string, deviceId: string) => void;
+  /** A canvas's new name, on every tab of every conversation that shows it. */
+  renameCanvas: (canvasId: string, name: string) => void;
 }
 
 /** Tabs belong to their conversation. Hiding the panel or visiting another thread preserves them. */
@@ -299,6 +317,18 @@ export const usePanelSessions = create<PanelSessions>()(
         dropDevice: (scope, deviceId) => {
           const showing = sessionTabs(session(scope)).filter((tab) => showsDevice(tab, deviceId));
           if (showing.length > 0) change(scope, (now) => showing.reduce((next, tab) => withoutTab(next, tab.id, scope), now));
+        },
+        renameCanvas: (canvasId, name) => {
+          const each = (saved: PanelSession): PanelSession => {
+            const [first, ...rest] = saved.groups;
+            const group = (one: TabGroup): TabGroup =>
+              withTabs(
+                one,
+                one.tabs.map((tab) => renamedCanvas(tab, canvasId, name)),
+              );
+            return { ...saved, groups: [group(first), ...rest.map(group)] };
+          };
+          set({ sessions: Object.fromEntries(Object.entries(get().sessions).map(([scope, saved]) => [scope, each(saved)])) });
         },
       };
     },

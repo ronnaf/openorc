@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { newSkillText, withSkillIcon } from "./skill-interface.js";
+import { SHARED_CLAUDE_CONFIG_DIR } from "./claude/config-dir.js";
 import { setSkillEnabled } from "./skill-switches.js";
 import { listSkills, skillHeader } from "./skills.js";
 
@@ -96,6 +97,20 @@ describe("turning a skill on and off", () => {
     expect(await setSkillEnabled({ agent: "claude", skill: { name: "notes", path: notes }, enabled: true, projectRoot, home, env: { CLAUDE_CONFIG_DIR: configDir } })).toBe(false);
     await setSkillEnabled({ agent: "claude", skill: { name: "notes", path: notes }, enabled: false, projectRoot, home, env: { CLAUDE_CONFIG_DIR: configDir } });
     expect(JSON.parse(await readFile(path.join(dotfiles, "settings.json"), "utf8"))).toEqual({ skillOverrides: { notes: "off" } });
+  });
+
+  it("writes an added Claude account's choice in the CLI login's settings, which the account's own copy is made from", async () => {
+    const shared = path.join(root, "cli-login");
+    const notes = await skill(path.join(configDir, "skills"), "notes");
+    await mkdir(shared, { recursive: true });
+    await writeFile(path.join(shared, "settings.json"), "{}\n");
+    await writeFile(path.join(configDir, "settings.json"), "{}\n");
+
+    expect(
+      await setSkillEnabled({ agent: "claude", skill: { name: "notes", path: notes }, enabled: false, projectRoot, home, env: { CLAUDE_CONFIG_DIR: configDir, [SHARED_CLAUDE_CONFIG_DIR]: shared } }),
+    ).toBe(false);
+    expect(JSON.parse(await readFile(path.join(shared, "settings.json"), "utf8"))).toEqual({ skillOverrides: { notes: "off" } });
+    expect(await readFile(path.join(configDir, "settings.json"), "utf8")).toBe("{}\n");
   });
 
   it("writes an OpenCode policy that denies the skill, keeping the user's comments, and lists it off", async () => {

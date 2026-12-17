@@ -96,7 +96,7 @@ const failing = [
 
 it("draws a test run as its files, a failed case with what went wrong and where, the whole output a press away", () => {
   line("Bash", { command: "npx vitest run", description: "Run the tests" }, failing, true);
-  expect(shown.getByText("Run the tests")).toBeTruthy();
+  expect(shown.getByText("the tests").textContent).toBe("Ran the tests");
   expect(shown.getByText("auth.test.ts")).toBeTruthy();
   expect(shown.getByText("cart.test.ts")).toBeTruthy();
   expect(shown.getByText("locks the account after five attempts")).toBeTruthy();
@@ -105,7 +105,7 @@ it("draws a test run as its files, a failed case with what went wrong and where,
   // Code the project did not write is a count, not lines.
   expect(shown.getByText("2 library frames")).toBeTruthy();
   expect(document.body.textContent).not.toContain("chunk.js");
-  fireEvent.click(shown.getByRole("button", { name: "Whole output" }));
+  fireEvent.click(shown.getByRole("button", { name: /lines of output$/ }));
   expect(document.body.textContent).toContain("chunk.js");
 });
 

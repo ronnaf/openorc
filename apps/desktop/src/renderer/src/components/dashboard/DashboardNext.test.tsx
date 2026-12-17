@@ -9,6 +9,7 @@ const dismiss = vi.fn();
 const openExternal = vi.fn();
 vi.mock("../../lib/client", () => ({ useRpc: () => ({ data: undefined }), useRpcMutation: () => ({ mutate: dismiss }) }));
 vi.mock("../../lib/rpc", () => ({ core: { call: vi.fn() } }));
+vi.mock("../../lib/space-queries", () => ({ useInSpace: () => () => true, useSpaceProjects: () => ({ data: [{ id: "project-1", name: "studio" }] }) }));
 
 const evidence: WorkEvidence[] = [
   { kind: "session", label: null, title: "Phone send retry", detail: "Ended with sends still dropped after a reconnect.", opens: { what: "thread", threadId: "thread-1" } },
@@ -34,7 +35,7 @@ const pill = (name: string) => screen.getByRole("button", { name });
 beforeEach(() => {
   Object.assign(window, { openorc: { openExternal } });
   useRouter.getState().navigate({ view: "dashboard" });
-  render(<NextSection suggestions={[suggestion]} />);
+  render(<NextSection projectId={null} suggestions={[suggestion]} />);
 });
 afterEach(() => {
   cleanup();
@@ -77,7 +78,7 @@ test("Start puts its brief in place of another listed suggestion's brief waiting
   cleanup();
   const guide: WorkSuggestion = { ...suggestion, id: "s2", title: "Write the export format guide", prompt: "Write the export format guide." };
   writeNewThreadDraft({ ...readNewThreadDraft(suggestion.projectId), prompt: guide.prompt });
-  render(<NextSection suggestions={[suggestion, guide]} />);
+  render(<NextSection projectId={null} suggestions={[suggestion, guide]} />);
   fireEvent.click(screen.getAllByRole("button", { name: "Start" })[0]!);
   expect(readNewThreadDraft(suggestion.projectId).prompt).toBe(suggestion.prompt);
 });

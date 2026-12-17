@@ -17,7 +17,10 @@ export interface GitHubRequest {
 /** Answers with what GitHub sent. An error from GitHub rejects with a GhError; no answer at all, with GitHubUnreachable. */
 export type GitHubApi = (request: GitHubRequest) => Promise<string>;
 
-/** Nothing came back over the direct connection. gh, which knows this computer's proxies and certificates, may still get through. */
+/**
+ * GitHub's API gave no answer over the direct connection: nothing came back, or something other than the API did. gh,
+ * which knows this computer's proxies and certificates and where each host keeps its API, may still get through.
+ */
 export class GitHubUnreachable extends Error {
   constructor(cause: unknown) {
     super("GitHub could not be reached.", { cause });
@@ -28,6 +31,8 @@ export class GitHubUnreachable extends Error {
 export interface HttpAnswer {
   status: number;
   body: string;
+  /** Where a redirect sends the request. */
+  location?: string;
 }
 
 /** One HTTPS request, answered whatever its status. Rejects only when no answer came. */
@@ -39,6 +44,10 @@ const SILENCE_MS = 20_000;
 const TOKEN_MS = 10_000;
 /** How long a host only gh could reach is asked through gh alone, before the direct connection is tried again. */
 const AVOID_MS = 5 * 60_000;
+/** The answers by which GitHub sends a request elsewhere, as it does for a renamed repository. */
+const REDIRECTS = new Set([301, 302, 307, 308]);
+/** How many redirects one request follows. */
+const MAX_REDIRECTS = 3;
 
 /**
  * Connections to GitHub are kept between requests: opening one costs as much as the request it carries, and a pull
@@ -52,7 +61,8 @@ const httpsSend: HttpSend = (url, { method, headers, body }) =>
       const stream = response.headers["content-encoding"] === "gzip" ? response.pipe(zlib.createGunzip()) : response;
       const parts: Buffer[] = [];
       stream.on("data", (part: Buffer) => parts.push(part));
-      stream.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString("utf8") }));
+      const { location } = response.headers;
+      stream.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString("utf8"), ...(location ? { location } : {}) }));
       stream.on("error", reject);
       response.on("error", reject);
     });
@@ -61,14 +71,27 @@ const httpsSend: HttpSend = (url, { method, headers, body }) =>
     request.end(body);
   });
 
-/** github.com serves its API from a host of its own; a GitHub Enterprise Server serves it under /api. */
+/**
+ * github.com and a GitHub Enterprise Cloud tenant on ghe.com serve their API from a host of its own; a GitHub
+ * Enterprise Server serves it under /api.
+ */
 function apiUrl(host: string, path: string): string {
-  if (host === "github.com") return `https://api.github.com/${path}`;
+  if (host === "github.com" || host.endsWith(".ghe.com")) return `https://api.${host}/${path}`;
   return `https://${host}/api/${path === "graphql" ? path : `v3/${path}`}`;
 }
 
 /** GitHub closed a kept connection just as it was used again. Nothing was read, so asking again is safe. */
 const dropped = (error: unknown): boolean => ["ECONNRESET", "EPIPE"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** Whether a body is JSON, as every answer of GitHub's API is but a diff. */
+function isJson(body: string): boolean {
+  try {
+    JSON.parse(body);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * GitHub's API asked directly, signed with the token gh holds for the host. The token goes to that host's API and
@@ -95,12 +118,23 @@ export function directApi(gh: GhRunner, send: HttpSend = httpsSend, now: () => n
   const ask = async ({ host, path, accept, body }: GitHubRequest): Promise<HttpAnswer> => {
     const headers = { authorization: `Bearer ${await token(host)}`, accept: accept ?? "application/vnd.github+json", "user-agent": "OpenOrc" };
     const request = body === undefined ? ({ method: "GET", headers } as const) : ({ method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) } as const);
-    const url = apiUrl(host, path);
-    return send(url, request)
-      .catch((error: unknown) => (dropped(error) ? send(url, request) : Promise.reject(error)))
-      .catch((error: unknown) => {
-        throw new GitHubUnreachable(error);
-      });
+    const reach = (url: string) =>
+      send(url, request)
+        .catch((error: unknown) => (dropped(error) ? send(url, request) : Promise.reject(error)))
+        .catch((error: unknown) => {
+          throw new GitHubUnreachable(error);
+        });
+    let url = apiUrl(host, path);
+    let answer = await reach(url);
+    // GitHub answers for a renamed repository where it is now, and asks for the same request again there. It is followed
+    // only on the API's own host, where the token may go.
+    for (let followed = 0; followed < MAX_REDIRECTS && REDIRECTS.has(answer.status) && answer.location; followed += 1) {
+      const next = new URL(answer.location, url);
+      if (next.origin !== new URL(url).origin) break;
+      url = next.href;
+      answer = await reach(url);
+    }
+    return answer;
   };
   return async (request) => {
     let answer = await ask(request);
@@ -109,6 +143,8 @@ export function directApi(gh: GhRunner, send: HttpSend = httpsSend, now: () => n
       answer = await ask(request);
     }
     if (answer.status >= 200 && answer.status < 300) return answer.body;
+    // Something other than GitHub's API answered at the address asked: gh knows where the host keeps it.
+    if (!isJson(answer.body)) throw new GitHubUnreachable(new Error(`HTTP ${answer.status} from ${request.host} was not GitHub's API`));
     throw new GhError(`${githubErrorReason(answer.body) ?? "GitHub refused the request"} (HTTP ${answer.status})`, answer.body);
   };
 }

@@ -1,6 +1,6 @@
 import type { Quote } from "@openorc/client";
 import { useCallback, useId, useMemo, useSyncExternalStore } from "react";
-import { readDraft, removeDraft, writeDraft } from "./drafts";
+import { conversationDraftKey, readDraft, removeDraft, writeDraft } from "./drafts";
 
 const NONE: readonly Quote[] = [];
 const held = new Map<string, readonly Quote[]>();
@@ -54,4 +54,13 @@ export function useComposerQuotes(draftKey?: string) {
     };
   }, [key, draftKey]);
   return { quotes, ...actions };
+}
+
+/** A thread's quotes are kept with its composer's attachments. */
+export const threadQuotesKey = (threadId: string) => `${conversationDraftKey(threadId)}.attachments`;
+
+/** Adds a passage to a draft from outside its composer, such as layers sent from a canvas beside the thread. */
+export function addComposerQuote(draftKey: string, text: string, note = ""): void {
+  const key = `draft:${draftKey}`;
+  write(key, draftKey, [...read(key, draftKey), { id: crypto.randomUUID(), text, note }]);
 }

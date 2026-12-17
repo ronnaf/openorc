@@ -42,39 +42,6 @@
   background: var(--bad);
 }
 
-/* Edits: the lines themselves, each on its own soft fill, under the file. */
-.work-edit-lines {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  padding: 2px 0 6px 22px;
-}
-.work-edit-line {
-  justify-self: start;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 1px 8px 1px 6px;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-21);
-  color: var(--ink-2);
-  text-overflow: ellipsis;
-  white-space: pre;
-}
-.work-edit-line[data-sign="+"] {
-  background: var(--ok-soft);
-}
-.work-edit-line[data-sign="-"] {
-  background: var(--bad-soft);
-}
-.work-edit-sign {
-  display: inline-block;
-  width: 14px;
-  color: var(--ink-4);
-  user-select: none;
-}
-
 /* Search: the first hits as file:line, the term marked; web results as host and title. */
 .work-results {
   display: grid;
@@ -107,7 +74,7 @@
 .work-found {
   display: grid;
   min-width: 0;
-  padding: 0 0 6px 22px;
+  font-size: var(--text-sm);
 }
 .work-found-file {
   display: grid;
@@ -148,14 +115,14 @@
   min-width: 0;
 }
 .work-found-line a {
-  gap: 10px;
   height: 22px;
-  padding-left: 28px;
   font-size: var(--text-xs);
 }
+/* A match's line number ends where the file's mark does, so the line's words start where the file's name does. */
 .work-found-number {
   flex-shrink: 0;
   min-width: 3ch;
+  margin-left: calc(14px - 3ch);
   font-family: var(--font-mono);
   color: var(--ink-4);
   font-variant-numeric: tabular-nums;
@@ -176,7 +143,8 @@
   background: none;
   color: var(--ink);
 }
-.work-found-rest {
+/* A match line's own height, between the lines it continues. */
+.more-lines.work-found-rest {
   height: 22px;
 }
 .work-found-unseen {
@@ -187,7 +155,7 @@
 }
 .work-results > a {
   height: 24px;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .work-result-host {
@@ -229,7 +197,8 @@
   width: 4px;
   height: 12px;
   border-radius: 1.5px;
-  background: var(--surface-3);
+  /* A case not yet run is a line's tone, so it shows on the window's ground as well as on a piece. */
+  background: var(--line-strong);
   transition:
     background-color var(--duration-confirm) var(--ease-out),
     scale var(--duration-confirm) var(--ease-overshoot);
@@ -284,7 +253,7 @@
   min-width: 0;
 }
 .work-failure-name {
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-23);
   color: var(--ink);
 }
@@ -310,7 +279,7 @@
   gap: 8px;
   min-width: 0;
   min-height: 24px;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-18);
   color: var(--ink-2);
 }
@@ -365,7 +334,11 @@
   text-decoration: underline;
 }
 .work-test-file > .work-failure {
-  padding: 0 0 8px 21px;
+  padding: 0 0 8px 22px;
+}
+/* The run's last case ends on the call's own room, as a command's output does. */
+.work-test-files > ul > .work-test-file:last-child > .work-failure:last-child {
+  padding-bottom: 0;
 }
 .work-test-detail {
   margin: 2px 0 0;
@@ -445,7 +418,7 @@
   gap: 8px;
   min-width: 0;
   height: 28px;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-18);
   color: var(--ink-2);
 }
@@ -662,7 +635,7 @@
   margin-left: -8px;
   padding: 0 8px;
   border-radius: var(--radius-md);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   text-align: left;
   text-decoration: none;

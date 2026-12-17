@@ -9,7 +9,6 @@ import { useRouter } from "../lib/router";
 
 vi.mock("../lib/rpc", () => ({ core: { call: vi.fn(), onReady: vi.fn(), onPush: () => () => {} } }));
 vi.mock("../lib/window", () => ({ useTrafficLights: () => true, useWindowsControls: () => false, useWindowMaximized: () => false }));
-vi.mock("./HeaderOrcling", () => ({ HeaderOrcling: () => null }));
 const organization = { id: "team-a", name: "Example team", logo: null };
 const frozen: Extract<OrganizationAccess, { state: "frozen" }> = {
   state: "frozen",

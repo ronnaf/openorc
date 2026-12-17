@@ -140,6 +140,16 @@ export const AgentEvent = z.discriminatedUnion("type", [
     /** Files the user attached, as absolute paths under the app's attachments folder. */
     attachments: z.array(z.string()).optional(),
   }),
+  /**
+   * The agent took in a message sent while it worked, by OpenOrc's id for it. Such a message waits for a tool to finish
+   * or the reply to end, so what came between the message and this came before it in the agent's conversation. A
+   * message that starts a turn has none. Nothing shows for it.
+   */
+  z.object({
+    type: z.literal("message.received"),
+    ...base,
+    messageId: z.string(),
+  }),
   z.object({
     type: z.literal("thinking.started"),
     ...base,

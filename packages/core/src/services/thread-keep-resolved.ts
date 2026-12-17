@@ -27,8 +27,12 @@ export function staysResolved(db: Db, threadId: string, { pending, invalidate, n
   const before = resolvedBefore(now);
   if (!prefs.autoResolve || thread.lastActivityAt >= before || owner.lastActivityAt >= before) return false;
   const root = listedRoot(db, owner);
-  if (!root || !quietByAge(db, root, before, now, pending)) return false;
-  threads.resolve(db, root.id, now);
+  const tree = root && quietTree(db, root, before, now, pending);
+  if (!root || !tree) return false;
+  // Only the tree the sidebar files there: one started under a thread resolved on its own stands apart in the list, by its own age.
+  db.transaction(() => {
+    for (const id of threads.resolvingWith(db, root.id, now)) if (tree.has(id)) threads.update(db, id, { archivedAt: now });
+  });
   audit.record(db, { actor: "openorc", action: "thread.archive", resourceType: "thread", resourceId: root.id, metadata: { archived: true, byAge: true } });
   invalidate(["threads", `thread:${root.id}`]);
   // A pinned or snoozed thread under the root keeps out of Resolved, and now stands on its own.
@@ -70,11 +74,14 @@ function orclingChat(db: Db, threadId: string): boolean {
   return Boolean(orclings.forThread(db, threadId) ?? orclingGroups.get(db, threadId));
 }
 
-/** The sidebar's rule: quiet everywhere in its tree since before yesterday, and not pinned, snoozed or waiting on the person. */
-function quietByAge(db: Db, root: Thread, before: number, now: number, pending: KeepResolvedContext["pending"]): boolean {
-  if (root.pinnedAt !== null || (root.snoozedUntil !== null && root.snoozedUntil > now) || root.lastActivityAt >= before) return false;
+/**
+ * The root's tree, when it meets the sidebar's rule: quiet everywhere since before yesterday, and not pinned, snoozed or
+ * waiting on the person. Null when it does not.
+ */
+function quietTree(db: Db, root: Thread, before: number, now: number, pending: KeepResolvedContext["pending"]): Set<string> | null {
+  if (root.pinnedAt !== null || (root.snoozedUntil !== null && root.snoozedUntil > now) || root.lastActivityAt >= before) return null;
   const tree = threads.tree(db, root.id);
-  if (tree.latest >= before) return false;
+  if (tree.latest >= before) return null;
   const ids = new Set(tree.ids);
-  return !pending().some((approval) => approval.threadId !== null && ids.has(approval.threadId));
+  return pending().some((approval) => approval.threadId !== null && ids.has(approval.threadId)) ? null : ids;
 }

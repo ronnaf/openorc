@@ -101,7 +101,8 @@ export class CloudPullReviews {
   }
 
   #reviewOf(projectId: string, wire: WirePullReview): PullRequestReview {
-    return { ...wire, projectId, comments: wire.comments.map(commentOf), updatedAt: Date.parse(wire.updatedAt) };
+    // A cloud review's model gives no verdict of its own, and only the person posts it.
+    return { ...wire, projectId, modelVerdict: null, postsItself: false, comments: wire.comments.map(commentOf), updatedAt: Date.parse(wire.updatedAt) };
   }
 
   #changed(): void {

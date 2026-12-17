@@ -79,6 +79,18 @@ it("says why a program stopped, in its own last words", async () => {
   expect((await programs.state(id)).state).toBe("stopped");
 });
 
+it("starts again a program that met a problem as it restarted, once the problem is gone", async () => {
+  const id = written("exit 3");
+  programs.sync(watching(id));
+  await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith("automation", "It stopped. It exited with code 3."), WAIT);
+  rmSync(path.join(programs.folder(id), "trigger.json"));
+  // Its restart comes five seconds on, and finds no program to start.
+  await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith("automation", "Its program isn't written yet."), WAIT);
+  writeFileSync(path.join(programs.folder(id), "trigger.json"), JSON.stringify({ run: `echo '{"id":"1","title":"Back"}'; sleep 30` }));
+  programs.sync(watching(id));
+  await vi.waitFor(() => expect(fire).toHaveBeenCalledWith("automation", expect.objectContaining({ key: "program:1" })), WAIT);
+});
+
 it("tries a program, showing what it prints and acting on none of it, until it is stopped", async () => {
   const id = written(`echo '{"id":"1","title":"A new file"}'; sleep 30`);
   await programs.try(id, true);

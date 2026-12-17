@@ -1,6 +1,6 @@
 import os from "node:os";
 import type { AgentSkill, HarnessId } from "@openorc/protocol";
-import { claudeConfigDir } from "./claude/config-dir.js";
+import { SHARED_CLAUDE_CONFIG_DIR, claudeConfigDir } from "./claude/config-dir.js";
 import { claudeSkillsOff, setClaudeSkillOff } from "./claude/skill-overrides.js";
 import { setCodexSkillEnabled } from "./codex/skills.js";
 import { openCodeConfigFile } from "./opencode/connectors.js";
@@ -9,8 +9,8 @@ import { openCodeSkillRulesFor } from "./skills.js";
 
 /**
  * Turns a listed skill on or off where its agent keeps that choice for the user: Codex in its own config, Claude Code in
- * the settings.json of the account's config folder, OpenCode in its user configuration's policies. Answers whether the
- * agent now uses the skill in `projectRoot`, where a project's own settings may still decide otherwise.
+ * the CLI login's settings.json, which added accounts run with, OpenCode in its user configuration's policies. Answers
+ * whether the agent now uses the skill in `projectRoot`, where a project's own settings may still decide otherwise.
  */
 export async function setSkillEnabled({
   agent,
@@ -29,7 +29,7 @@ export async function setSkillEnabled({
 }): Promise<boolean> {
   if (agent === "codex") return setCodexSkillEnabled(skill.path, enabled);
   if (agent === "claude") {
-    const configDir = claudeConfigDir(home, env);
+    const configDir = env[SHARED_CLAUDE_CONFIG_DIR] || claudeConfigDir(home, env);
     await setClaudeSkillOff(configDir, skill.name, !enabled);
     return !(await claudeSkillsOff(configDir, projectRoot)).has(skill.name);
   }

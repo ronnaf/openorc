@@ -18,7 +18,7 @@ function WorkCard({ icon, title, line, waiting, onPress }: { icon: ReactNode; ti
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${line}`}
       onPress={onPress}
-      className="min-h-touch-row flex-row items-center gap-3 rounded-3xl bg-surface px-4 py-3 active:bg-surface-2"
+      className="min-h-touch-row flex-row items-center gap-3 rounded-xl bg-plane-fill px-4 py-3 active:bg-key"
     >
       {icon}
       <View className="min-w-0 flex-1 gap-0.5">
@@ -37,7 +37,7 @@ function WorkCard({ icon, title, line, waiting, onPress }: { icon: ReactNode; ti
 /** A task the agent saved or started: its title and status, opening the task. A Mac that cannot open tasks keeps the call's row. */
 function TaskCard({ taskId, block, runId }: { taskId: string; block: ToolBlock; runId: string }) {
   const task = useRpc("tasks.get", { id: taskId });
-  if (!task.data) return task.isLoading ? <View className="h-16 rounded-3xl bg-surface" /> : <ToolRow block={block} runId={runId} />;
+  if (!task.data) return task.isLoading ? <View className="h-16 rounded-xl bg-plane-fill" /> : <ToolRow block={block} runId={runId} />;
   const { title, status } = task.data;
   return (
     <WorkCard
@@ -53,7 +53,7 @@ function TaskCard({ taskId, block, runId }: { taskId: string; block: ToolBlock; 
 /** A thread the agent started, as a subthread of this one: its title and what it is doing, opening it. */
 function StartedThreadCard({ threadId, block, runId }: { threadId: string; block: ToolBlock; runId: string }) {
   const thread = useRpc("threads.get", { id: threadId });
-  if (!thread.data) return thread.isLoading ? <View className="h-16 rounded-3xl bg-surface" /> : <ToolRow block={block} runId={runId} />;
+  if (!thread.data) return thread.isLoading ? <View className="h-16 rounded-xl bg-plane-fill" /> : <ToolRow block={block} runId={runId} />;
   const { title } = thread.data;
   const activity = threadActivity(thread.data);
   return (

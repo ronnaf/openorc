@@ -1,5 +1,20 @@
 import type { ReactNode } from "react";
+import { WORKSPACE_ID } from "@openorc/protocol";
 import { meterDots } from "../../lib/dashboard";
+import { useSpaceProjects } from "../../lib/space-queries";
+
+/**
+ * A project's name by its id while the lists span several, and nothing while they are one project's: all of it is that
+ * project's. The Workspace is named as the sidebar names it, since no project list holds it.
+ */
+export function useProjectNames(projectId: string | null): (id: string) => string | null {
+  const projects = useSpaceProjects().data;
+  return (id) => {
+    if (projectId) return null;
+    if (id === WORKSPACE_ID) return "No project";
+    return projects?.find((project) => project.id === id)?.name ?? null;
+  };
+}
 
 /** A list's quiet name, a hairline to the column's end, and what the list adds up to when that is worth a word. */
 export function SectionHead({ children, note }: { children: ReactNode; note?: ReactNode }) {

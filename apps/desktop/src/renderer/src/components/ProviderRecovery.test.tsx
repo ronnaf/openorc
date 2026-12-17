@@ -8,7 +8,7 @@ import { UsageRecovery } from "./UsageRecovery";
 
 vi.mock("./ThreadImages", () => ({ useThreadMedia: () => ({ fileScope: { kind: "thread", id: "thread" } }) }));
 vi.mock("../lib/claude-account", () => ({ useClaudeAccountId: () => null }));
-vi.mock("../lib/terminal-requests", () => ({ runInTerminal: vi.fn() }));
+vi.mock("../lib/terminal-requests", () => ({ runInTerminal: vi.fn(), useTerminalRefusal: () => null }));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();

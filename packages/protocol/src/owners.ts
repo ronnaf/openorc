@@ -155,6 +155,8 @@ export const OWNER_ROUTES: { [M in RoutedMethod]: OwnerRoute<M> } & { [M in Excl
   "tasks.answerUpdate": byTask,
   // A project's automations are kept and run by the core that holds its folder, also one kept to a task.
   "automations.save": here,
+  // A described automation waits on the list of the core that started its thread.
+  "automations.forget": here,
   "tasks.newThread": byTask,
   "tasks.runButton": byTask,
   "runs.listForTask": byTask,

@@ -32,13 +32,16 @@ function openCode(threadId: string): void {
   useLayout.getState().openFile({ scope: { kind: "thread", id: threadId }, path: "trigger.json" });
 }
 
-/** How it runs, in a few words: being written, waiting for a value, listening, tried, stopped and why, or off. */
-function statusOf(trigger: TriggerState, enabled: boolean): { text: string; bad: boolean } {
+/**
+ * How it runs, in a few words: being written, waiting for a value, tried, stopped and why, or off. Listening says
+ * nothing here: its automation's page says since when, over its runs.
+ */
+function statusOf(trigger: TriggerState, enabled: boolean): { text: string; bad: boolean } | null {
   if (!trigger.run) return { text: trigger.threadId ? "An agent is writing it." : "Its program isn't written yet.", bad: false };
   const missing = trigger.env.filter((value) => !value.added).map((value) => value.name);
   if (missing.length > 0) return { text: `Add ${missing.join(", ")} to start it.`, bad: false };
   if (trigger.state === "stopped") return { text: trigger.problem ?? "It stopped.", bad: true };
-  if (trigger.state === "listening") return { text: "Listening.", bad: false };
+  if (trigger.state === "listening") return null;
   if (trigger.state === "trying") return { text: "Trying it. Nothing it finds is acted on.", bad: false };
   return { text: enabled ? "Starting." : "Off.", bad: false };
 }
@@ -85,8 +88,8 @@ function ProgramPanel({ id, enabled }: { id: string; enabled: boolean }) {
   return (
     <div className="automation-program">
       <div className="automation-program-head">
-        <p className={cn("automation-program-status", status.bad && "text-bad")} role="status">
-          {status.text}
+        <p className={cn("automation-program-status", status?.bad && "text-bad")} role="status">
+          {status?.text}
         </p>
         {!enabled && trigger.run ? (
           <Button size="sm" disabled={tryIt.isPending} onClick={() => tryIt.mutate({ id, on: !trying })}>

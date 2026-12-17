@@ -1,4 +1,14 @@
-import { automationProblem, type Automation, type AutomationAction, type AutomationTrigger, type BoardColumn, type BoardStage, type ReadyMadeAutomation } from "@openorc/protocol";
+import {
+  REVIEWER_APP_NEEDED,
+  automationProblem,
+  triggerHasOpenPull,
+  type Automation,
+  type AutomationAction,
+  type AutomationTrigger,
+  type BoardColumn,
+  type BoardStage,
+  type ReadyMadeAutomation,
+} from "@openorc/protocol";
 import { statusLabel } from "../components/status";
 
 /** An automation as its form holds it: what it waits for and its steps, before it is saved. */
@@ -19,9 +29,13 @@ export type TriggerKey = (typeof triggerOptions)[number]["value"];
 
 export const stepOptions = [
   { value: "agent", label: "Start an agent" },
+  { value: "review", label: "Review the pull request" },
   { value: "move", label: "Move the task" },
   { value: "task", label: "Create a task" },
 ] as const;
+
+/** A step the form offers for this trigger: a review needs a pull request that is still open. */
+export const stepOffered = (kind: AutomationAction["kind"], trigger: AutomationTrigger): boolean => kind !== "review" || triggerHasOpenPull(trigger);
 
 /** How often a check runs, as the form offers it. */
 export const checkMinutes = [1, 5, 15, 30, 60, 360, 1440] as const;
@@ -37,9 +51,12 @@ export function triggerFor(key: TriggerKey, last: AutomationTrigger, taskId: str
   return { kind: "pull_request", on: key, scope: taskId || last.kind !== "pull_request" ? "ours" : last.scope };
 }
 
+/** The step for a choice, keeping the model or the place the last one had. */
 export function stepFor(kind: AutomationAction["kind"], last: AutomationAction): AutomationAction {
-  if (kind === "agent") return last.kind === "agent" ? last : { kind, prompt: "", choice: null };
-  return last.kind === "agent" ? { kind, stage: kind === "move" ? "done" : "backlog", columnId: null } : { kind, stage: last.stage, columnId: last.columnId };
+  const choice = last.kind === "agent" || last.kind === "review" ? last.choice : null;
+  if (kind === "agent") return last.kind === "agent" ? last : { kind, prompt: "", choice };
+  if (kind === "review") return last.kind === "review" ? last : { kind, choice };
+  return last.kind === "move" || last.kind === "task" ? { kind, stage: last.stage, columnId: last.columnId } : { kind, stage: kind === "move" ? "done" : "backlog", columnId: null };
 }
 
 export function newDraft(projectId: string, preset: RulePreset | undefined): RuleDraft {
@@ -59,8 +76,15 @@ export function draftComplete(draft: RuleDraft): boolean {
   return draft.actions.every((action) => action.kind !== "agent" || action.prompt.trim());
 }
 
-/** Why the draft cannot be saved as it stands, once it is complete. */
-export const draftProblem = (draft: RuleDraft): string | null => (draftComplete(draft) ? automationProblem(draft) : null);
+/**
+ * Why the draft cannot be saved as it stands, once it is complete. `appReady` says whether a reviewer app is set up,
+ * which its reviews post as, unknown while it is read.
+ */
+export function draftProblem(draft: RuleDraft, appReady: boolean | undefined): string | null {
+  if (!draftComplete(draft)) return null;
+  if (appReady === false && draft.actions.some((action) => action.kind === "review")) return REVIEWER_APP_NEEDED;
+  return automationProblem(draft);
+}
 
 const stages: readonly BoardStage[] = ["backlog", "in_progress", "review", "done"];
 export type PlaceOption = { value: string; label: string; place: { stage: BoardStage; columnId: string | null } };

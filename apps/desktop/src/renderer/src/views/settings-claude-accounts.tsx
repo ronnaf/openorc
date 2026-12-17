@@ -1,11 +1,11 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { useState, type CSSProperties } from "react";
-import { CLAUDE_ACCOUNT_COLORS, type ClaudeAccountConnection } from "@openorc/protocol";
+import { accountAfterRemoval, CLAUDE_ACCOUNT_COLORS, type ClaudeAccountConnection, type ClaudeAccounts } from "@openorc/protocol";
 import { HarnessLogo } from "../components/HarnessLogo";
 import { ChevronDown, MoreHorizontal, Plus } from "../components/icons";
 import { menuItem, menuPopup, menuSeparator } from "../components/menu";
-import { Button, IconButton, Input } from "../components/ui";
+import { Button, Dialog, IconButton, Input } from "../components/ui";
 import { CoversPreview } from "../lib/browser-preview";
 import { useRpc, useRpcMutation } from "../lib/client";
 import { floatingGround } from "../lib/use-anchor-ground";
@@ -33,7 +33,7 @@ export function ClaudeAccountSettings({ active }: { active: boolean }) {
       </div>
       <div className="settings-account-list" data-plane aria-description="Each account keeps its own Claude login, settings, plugins, and usage. Existing threads keep their account.">
         {accounts.data?.accounts.map((account) => (
-          <AccountRow key={account.id} account={account} isDefault={accounts.data.defaultId === account.id} />
+          <AccountRow key={account.id} account={account} list={accounts.data} />
         ))}
         <details className="settings-account-add">
           <summary aria-label="Add account">
@@ -103,8 +103,10 @@ function AccountPreferences({ several }: { several: boolean }) {
   );
 }
 
-function AccountRow({ account, isDefault }: { account: ClaudeAccountConnection; isDefault: boolean }) {
+function AccountRow({ account, list }: { account: ClaudeAccountConnection; list: ClaudeAccounts }) {
+  const isDefault = list.defaultId === account.id;
   const update = useRpcMutation("claude.accounts.update");
+  const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(account.name);
   const [editing, setEditing] = useState(false);
   return (
@@ -126,7 +128,9 @@ function AccountRow({ account, isDefault }: { account: ClaudeAccountConnection; 
           setName(account.name);
           setEditing(true);
         }}
+        onRemove={() => setRemoving(true)}
       />
+      {removing ? <RemoveAccountDialog account={account} list={list} onClose={() => setRemoving(false)} /> : null}
       {account.message ? (
         <p className="settings-account-feedback" role="status">
           {account.message}
@@ -220,7 +224,69 @@ export const connectionLabels: Record<ClaudeAccountConnection["status"], string>
   unavailable: "CLI unavailable",
 };
 
-function AccountActions({ account, isDefault, onRename }: { account: ClaudeAccountConnection; isDefault: boolean; onRename: () => void }) {
+type AccountMutation<M extends "claude.accounts.update" | "claude.accounts.login"> = ReturnType<typeof useRpcMutation<M>>;
+
+/**
+ * More for an account: make it the default, rename it, sign in again, switch it off or on, remove it. The changes are
+ * the row's own, which says when one fails.
+ */
+function AccountMenu({
+  account,
+  isDefault,
+  update,
+  login,
+  onRename,
+  onRemove,
+}: {
+  account: ClaudeAccountConnection;
+  isDefault: boolean;
+  update: AccountMutation<"claude.accounts.update">;
+  login: AccountMutation<"claude.accounts.login">;
+  onRename: () => void;
+  onRemove: () => void;
+}) {
+  const signingIn = account.status === "signing_in";
+  return (
+    <Menu.Root>
+      <Menu.Trigger render={<IconButton aria-label={`More for ${account.name}`} size="sm" />}>
+        <MoreHorizontal size={16} />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <CoversPreview />
+        <Menu.Positioner sideOffset={6} align="end" className="z-40" collisionPadding={8}>
+          <Menu.Popup ref={floatingGround} className={menuPopup}>
+            {!isDefault && account.enabled ? (
+              <Menu.Item className={menuItem} disabled={update.isPending} onClick={() => update.mutate({ id: account.id, makeDefault: true })}>
+                Make default
+              </Menu.Item>
+            ) : null}
+            <Menu.Item className={menuItem} disabled={update.isPending} onClick={onRename}>
+              Rename
+            </Menu.Item>
+            {account.enabled && account.status === "ready" ? (
+              <Menu.Item className={menuItem} disabled={login.isPending} onClick={() => login.mutate({ id: account.id })}>
+                Sign in again
+              </Menu.Item>
+            ) : null}
+            {!isDefault || account.kind === "managed" ? <Menu.Separator className={menuSeparator} /> : null}
+            {!isDefault ? (
+              <Menu.Item className={menuItem} disabled={update.isPending || signingIn} onClick={() => update.mutate({ id: account.id, enabled: !account.enabled })}>
+                {account.enabled ? "Disable" : "Enable"}
+              </Menu.Item>
+            ) : null}
+            {account.kind === "managed" ? (
+              <Menu.Item className={menuItem} disabled={signingIn} onClick={onRemove}>
+                Remove…
+              </Menu.Item>
+            ) : null}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function AccountActions({ account, isDefault, onRename, onRemove }: { account: ClaudeAccountConnection; isDefault: boolean; onRename: () => void; onRemove: () => void }) {
   const update = useRpcMutation("claude.accounts.update");
   const login = useRpcMutation("claude.accounts.login");
   const cancel = useRpcMutation("claude.accounts.cancelLogin");
@@ -241,39 +307,7 @@ function AccountActions({ account, isDefault, onRename }: { account: ClaudeAccou
             Sign in
           </Button>
         ) : null}
-        <Menu.Root>
-          <Menu.Trigger render={<IconButton aria-label={`More for ${account.name}`} size="sm" />}>
-            <MoreHorizontal size={16} />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <CoversPreview />
-            <Menu.Positioner sideOffset={6} align="end" className="z-40" collisionPadding={8}>
-              <Menu.Popup ref={floatingGround} className={menuPopup}>
-                {!isDefault && account.enabled ? (
-                  <Menu.Item className={menuItem} disabled={update.isPending} onClick={() => update.mutate({ id: account.id, makeDefault: true })}>
-                    Make default
-                  </Menu.Item>
-                ) : null}
-                <Menu.Item className={menuItem} disabled={update.isPending} onClick={onRename}>
-                  Rename
-                </Menu.Item>
-                {account.enabled && account.status === "ready" ? (
-                  <Menu.Item className={menuItem} disabled={login.isPending} onClick={() => login.mutate({ id: account.id })}>
-                    Sign in again
-                  </Menu.Item>
-                ) : null}
-                {!isDefault ? (
-                  <>
-                    <Menu.Separator className={menuSeparator} />
-                    <Menu.Item className={menuItem} disabled={update.isPending || signingIn} onClick={() => update.mutate({ id: account.id, enabled: !account.enabled })}>
-                      {account.enabled ? "Disable" : "Enable"}
-                    </Menu.Item>
-                  </>
-                ) : null}
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
+        <AccountMenu account={account} isDefault={isDefault} update={update} login={login} onRename={onRename} onRemove={onRemove} />
       </div>
       {error ? (
         <p className="settings-account-feedback text-bad" role="alert">
@@ -281,5 +315,42 @@ function AccountActions({ account, isDefault, onRename }: { account: ClaudeAccou
         </p>
       ) : null}
     </>
+  );
+}
+
+/** Where a removed account's work goes on. Kept separate, its conversations stay, since a moved one takes its history along. */
+function removalOutcome(next: ClaudeAccountConnection | undefined, separate: boolean): string {
+  if (!next) return `Enable another account first, so its ${separate ? "schedules" : "conversations"} have one to move to.`;
+  const where = `“${next.name}”, or to their project’s default when the project uses its own accounts`;
+  if (separate) return `Accounts are kept separate, so its conversations and Orclings stay with it and can’t continue. Its schedules move to ${where}.`;
+  return `Its conversations, Orclings and schedules move to ${where}.`;
+}
+
+/** Confirms removing an added account: what is deleted, and which account its work goes on with. */
+function RemoveAccountDialog({ account, list, onClose }: { account: ClaudeAccountConnection; list: ClaudeAccounts; onClose: () => void }) {
+  const remove = useRpcMutation("claude.accounts.remove");
+  const separate = usePreference("app.settings.set").value.claudeAccountsSeparate ?? false;
+  const next = list.accounts.find((entry) => entry.id === accountAfterRemoval(list.accounts, list.defaultId, account.id));
+  const close = () => {
+    if (!remove.isPending) onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : close())} title={`Remove “${account.name}”?`}>
+      <p className="text-base text-ink-2 mb-3">Claude signs it out, and its folder on this Mac is deleted with its {separate ? "settings, sessions and memories" : "settings"}.</p>
+      <p className="text-base text-ink-2 mb-3">{removalOutcome(next, separate)}</p>
+      {remove.error ? (
+        <p role="alert" className="text-sm text-bad mb-3 break-words">
+          {remove.error.message}
+        </p>
+      ) : null}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button disabled={remove.isPending} onClick={close}>
+          Cancel
+        </Button>
+        <Button variant="danger" disabled={!next || remove.isPending} onClick={() => remove.mutate({ id: account.id }, { onSuccess: onClose })}>
+          {remove.isPending ? "Removing…" : "Remove"}
+        </Button>
+      </div>
+    </Dialog>
   );
 }

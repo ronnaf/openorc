@@ -5,6 +5,7 @@ import type { OpenOrcOptions } from "../options.js";
 import { guardContext } from "../remote/policy.js";
 import { OnlineTaskTools } from "../services/online-task-tools.js";
 import { createBrowserHost } from "./browser.js";
+import { createCanvasHost } from "./canvas.js";
 import { createComputerHost } from "./computer.js";
 import { createContextHost } from "./context.js";
 import { createDeviceHost } from "./device.js";
@@ -19,7 +20,7 @@ import { createThreadsHost } from "./threads.js";
 /** The services the core's tools for its agents are made from. */
 export type CoreServices = Pick<
   OpenOrc,
-  "db" | "threads" | "runs" | "comments" | "refines" | "devices" | "computer" | "memory" | "slack" | "orclings" | "settings" | "pullRequests" | "taskAutomation"
+  "db" | "threads" | "runs" | "comments" | "refines" | "devices" | "computer" | "canvasAgent" | "memory" | "slack" | "orclings" | "settings" | "pullRequests" | "taskAutomation"
 >;
 
 /** The few things the tools need that only the core itself holds. */
@@ -57,6 +58,7 @@ export function startCoreMcp(core: CoreServices, own: CoreOwn): Promise<OpenOrcM
     ...createRunHost({ runService: core.runs, db: core.db, comments: core.comments, refines: core.refines, assertRunAvailable }),
     ...createBrowserHost({ db: core.db, runService: core.runs, browser: own.browser, assertRunAvailable }),
     ...createDeviceHost({ db: core.db, runService: core.runs, devices: core.devices, assertRunAvailable }),
+    ...createCanvasHost({ db: core.db, runService: core.runs, agent: core.canvasAgent, assertRunAvailable, projectFor }),
     ...createComputerHost({ db: core.db, runService: core.runs, computer: core.computer, assertRunAvailable }),
     ...createMemoryHost({ memoryService: core.memory, runService: core.runs, db: core.db, assertRunAvailable, taskFor, projectFor, online }),
     onlineTaskScopes: (runId) => online.scopes(runId),
@@ -89,8 +91,9 @@ export function startCoreMcp(core: CoreServices, own: CoreOwn): Promise<OpenOrcM
     automations: {
       create: async (runId, proposal) => {
         assertRunAvailable(runId);
-        const saved = core.taskAutomation.rules.propose(runId, proposal);
-        return { id: saved.id, message: `Saved "${saved.name}", switched off. It starts once the person turns it on under Automations, and acts on what happens from then.` };
+        const saved = await core.taskAutomation.rules.propose(runId, proposal);
+        const program = saved.trigger.kind === "program" ? " Another agent is writing its program in a thread of its own; the person adds any values it needs before turning it on." : "";
+        return { id: saved.id, message: `Saved "${saved.name}", switched off.${program} It starts once the person turns it on under Automations, and acts on what happens from then.` };
       },
     },
   });

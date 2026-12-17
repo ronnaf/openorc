@@ -92,6 +92,17 @@ describe("transcript golden replay", () => {
     expect(twice?.eventCount).toBe(events.length * 2);
   });
 
+  it("shows nothing for where the agent took a message in, wherever it falls", () => {
+    for (const events of Object.values(goldenStreams)) {
+      runs.reset();
+      const plain = state(replay(events, frameCuts.single!(events)));
+      runs.reset();
+      const received = events.flatMap((ev): AgentEvent[] => [ev, { type: "message.received", runId: ev.runId, ts: ev.ts, messageId: "taken-in" }]);
+      const marked = state(replay(received, frameCuts.single!(received)));
+      expect({ ...marked, eventCount: plain?.eventCount }).toEqual(plain);
+    }
+  });
+
   it("joins a ledger page with the frames that arrived while it loaded", async () => {
     const events = goldenStreams.codex!;
     const runId = events[0]!.runId;

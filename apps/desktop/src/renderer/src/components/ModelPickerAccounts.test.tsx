@@ -179,3 +179,12 @@ it("offers only the accounts a project uses, keeps the thread's own apart, and o
   fireEvent.click(within(group).getByRole("button", { name: "Manage accounts" }));
   expect(useRouter.getState().route).toEqual({ view: "settings", section: "connections" });
 });
+
+it("offers a conversation whose account was removed the accounts left as rows over the models, none checked, and moves it to the one chosen", async () => {
+  show({ claudeAccountId: "gone" });
+  const group = await screen.findByRole("group", { name: "Claude account" });
+  expect(within(group).queryAllByRole("button", { pressed: true })).toEqual([]);
+  expect(screen.queryByRole("button", { name: "Claude · Work" })).toBeNull();
+  await act(async () => void fireEvent.click(row("Personal")));
+  expect(switches()).toEqual([["threads.switchClaudeAccount", { id: "thread", claudeAccountId: "personal" }]]);
+});

@@ -1,7 +1,8 @@
+import { testRun, type TestRun } from "@openorc/protocol";
 import { isUnifiedDiff, opensAsDiff, toolDiff } from "./chat-diff.js";
 import { ownToolName } from "./tool-presentation.js";
 import { commandLine, shellSteps, shellTokens, unwrapShell, type CommandLine, type ShellStep } from "./shell.js";
-import { fileList, gitStatus, languageFor, matchGroups, numberedCode, prettyJson, stripAnsi, testTally, type ChangedFile, type MatchGroup, type MatchShape, type TestTally } from "./tool-text.js";
+import { fileList, gitStatus, languageFor, matchGroups, numberedCode, prettyJson, stripAnsi, type ChangedFile, type MatchGroup, type MatchShape } from "./tool-text.js";
 import type { Block } from "./transcript.js";
 
 /**
@@ -45,7 +46,7 @@ export type OutputView =
   | { kind: "files"; paths: string[] }
   | { kind: "changes"; files: ChangedFile[] }
   | { kind: "diff"; patch: string }
-  | { kind: "tests"; tally: TestTally; text: string }
+  | { kind: "tests"; run: TestRun; text: string }
   | { kind: "json"; json: string }
   /** `fetched` when the text is what a fetch brought back, whose paths are another project's, not an agent's own words. */
   | { kind: "markdown"; text: string; fetched: boolean }
@@ -161,6 +162,11 @@ function editView(name: string, input: Input): InputView | null {
     return { kind: "edit", path, before: edits.map((edit) => str(edit, "old_string")).join("\n\n"), after: edits.map((edit) => str(edit, "new_string")).join("\n\n") };
   if (/^(write|write_file|create_file)$/i.test(name) && typeof input["content"] === "string") return { kind: "write", path, content: input["content"] };
   return null;
+}
+
+/** A command call as it was written, a step each with any script it fed in, its leading `cd` kept. */
+export function commandScript(block: ToolBlock): CommandStep[] {
+  return shellSteps(commandOf(record(block.input))).map(commandStep);
 }
 
 /** What a call was asked to do, in the shape that reads best for that kind of call. */
@@ -394,11 +400,11 @@ function commandOutput(block: ToolBlock, command: string, text: string): OutputV
     .filter((step) => !silent(step))
     .map((step) => commandLine(step.text));
   const action = commandAction(record(block.input));
-  const tally = testTally(text);
+  const run = testRun(text);
   return (
     printedCode(block, lines, action, text) ??
     (isUnifiedDiff(text) ? { kind: "diff", patch: text } : null) ??
-    (tally ? { kind: "tests", tally, text } : null) ??
+    (run ? { kind: "tests", run, text } : null) ??
     listing(block, lines, action, text) ??
     changes(lines, text) ??
     json(text) ?? { kind: "text", text }

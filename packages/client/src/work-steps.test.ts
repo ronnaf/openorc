@@ -3,6 +3,9 @@ import type { Block } from "./transcript.js";
 import { liveHeadline, narrationTitle, reasoningSections, workEntries, type WorkEntry } from "./work-steps.js";
 import { callParts, chipCalls } from "./work-chips.js";
 import { turnReceipt } from "./work-receipt.js";
+import { workObjects, type ReadObject } from "./work-objects.js";
+import { actLines, failedRows, lineEnd, lineOpens, lineWords, rolledLines, stepRows, stepSentence } from "./work-lines.js";
+import { noticeWords } from "./work-notices.js";
 
 const tool = (id: string, name: string, input: unknown, done = true, extra: Partial<Extract<Block, { kind: "tool" }>> = {}): Block => ({ id, kind: "tool", name, input, done, at: 1000, ...extra });
 const thinking = (id: string, text: string, live = false): Block => ({ id, kind: "thinking", text, startedAt: 500, endedAt: live ? null : 900 });
@@ -213,4 +216,214 @@ it("sums up a finished turn by the files it changed and the last check it ran", 
   expect(turnReceipt([tests("t1", "npx tsc --noEmit -p .", true)])).toEqual(["typecheck failed"]);
   expect(turnReceipt([tests("t1", "npx vitest run 2>&1 | tail -5")])).toEqual(["tests ran"]);
   expect(turnReceipt([tests("t1", "test -d .codegraph || echo none"), tool("r", "Read", { file_path: "a.ts" })])).toEqual([]);
+});
+
+it("folds the pictures a step looked at into its lines, and lets a finished pause go", () => {
+  const view = (id: string, path: string, status: "running" | "success" | "error" = "success"): Block => ({
+    id,
+    kind: "activity",
+    label: "Viewing image",
+    status,
+    text: "",
+    detail: { type: "imageView", path },
+    at: 1000,
+  });
+  const pause: Block = { id: "sleep", kind: "activity", label: "Waiting", status: "success", text: "", detail: { type: "sleep", durationMs: 30000 }, at: 1000 };
+  const blocks = [narration("n1", "Checking the captures."), shell("c1", "pnpm build", []), view("v1", "/shots/light.png"), view("v2", "/shots/dark.png"), pause];
+  // The pictures are the step's own things, under Viewed; the pause is filed with the calls and leaves no row.
+  expect(outline(workEntries(blocks))).toEqual(["# Checking the captures", "  Ran: [Run the build]", "  Viewed: [light.png] [dark.png]", "  Waiting:"]);
+  const phase = workEntries(blocks).find((entry) => entry.kind === "phase")!;
+  if (phase.kind !== "phase") throw new Error("no phase");
+  const objects = workObjects(phase.phase.blocks, phase.phase.blocks, false);
+  // Pictures looked at back to back are one line, which the sentence counts with the rest.
+  expect(actLines(objects).map((line) => `${lineWords(line).verb ?? ""} ${lineWords(line).name}`.trim())).toEqual(["Ran the build", "Viewed light.png, dark.png"]);
+  expect(stepSentence(objects)?.text).toBe("Ran the build, viewed 2\u00a0images");
+  expect(stepRows(phase.phase, objects)).toEqual({ rows: [], alone: [] });
+  // One that failed stays a line of its own and says so.
+  const failed = workObjects([view("v3", "/shots/gone.png", "error")], [], false);
+  expect(failed.map((object) => [object.kind, object.state])).toEqual([["image", "failed"]]);
+});
+
+it("says a notice on a line of its own in a step's words, and what failed", () => {
+  const notice = (
+    label: string,
+    status: "running" | "success" | "error" | "cancelled" | "disconnected",
+    extra: Partial<Extract<Block, { kind: "activity" }>> = {},
+  ): Extract<Block, { kind: "activity" }> => ({
+    id: label,
+    kind: "activity",
+    label,
+    status,
+    text: "",
+    at: 1000,
+    ...extra,
+  });
+  expect(noticeWords(notice("Compacting context", "running"))).toEqual({ text: "Compacting context", failed: false, end: null });
+  expect(noticeWords(notice("Compacting context", "success"))).toEqual({ text: "Compacted context", failed: false, end: null });
+  expect(noticeWords(notice("Hook: sessionStart", "error"))).toEqual({ text: "The sessionStart hook failed", failed: true, end: null });
+  // One with a way back names its own problem.
+  expect(noticeWords(notice("Rate limit reached", "error", { recovery: { kind: "usage", provider: "claude" } }))).toEqual({ text: "Rate limit reached", failed: true, end: null });
+  expect(noticeWords(notice("Compacting context", "error"))).toEqual({ text: "Compacting context failed", failed: true, end: null });
+  // One the turn's end cut short did not run: it is named, and its end says how it was cut.
+  expect(noticeWords(notice("Hook: preToolUse", "success")).text).toBe("Ran the preToolUse hook");
+  expect(noticeWords(notice("Hook: preToolUse", "cancelled"))).toEqual({ text: "The preToolUse hook", failed: false, end: "Interrupted" });
+  expect(noticeWords(notice("Compacting context", "disconnected"))).toEqual({ text: "Compacting context", failed: false, end: "Disconnected" });
+});
+
+it("leaves what the turn's end stopped out of what a step did, and says it apart", () => {
+  const blocks = [
+    tool("r", "Read", { file_path: "src/index.ts" }, true, { output: "export {};" }),
+    tool("e", "Edit", { file_path: "src/index.ts", old_string: "a", new_string: "b" }, false),
+    tool("t", "Bash", { command: "npx vitest run" }, false),
+  ];
+  // The turn ended with the edit and the test run still open.
+  const objects = workObjects(blocks, blocks, false);
+  expect(stepSentence(objects)).toEqual({ text: "Read index.ts, 2\u00a0stopped", failed: null });
+  expect(actLines(objects).map((line) => lineEnd(line).result)).toEqual([null, { kind: "words", text: "Stopped", bad: false }, { kind: "words", text: "Stopped", bad: false }]);
+  // Failures a run printed before it was stopped are still news.
+  const failing = [tool("t", "Bash", { command: "npx vitest run" }, true, { output: " ❯ src/a.test.ts (3 tests | 2 failed)", status: "cancelled" })];
+  expect(lineEnd(actLines(workObjects(failing, failing, false))[0]!).result).toEqual({ kind: "words", text: "2 failed", bad: true });
+});
+
+it("rolls up only the lines that are over while a step runs, and counts only those", () => {
+  const command = (id: string, done: boolean) => tool(id, "Bash", { command: `./step-${id}.sh` }, done, done ? { output: "ok" } : {});
+  // Five commands started together: none is over, so none is said to have run.
+  const together = ["a", "b", "c", "d", "e"].map((id) => command(id, false));
+  const running = workObjects(together, together, true);
+  expect(stepSentence(running)).toBeNull();
+  expect(rolledLines(actLines(running), running, 3)).toBeNull();
+  // Two are over and one before the newest three still runs: it stays in view with them.
+  const mixed = [command("a", true), command("b", false), command("c", true), command("d", true), command("e", false), command("f", false)];
+  const objects = workObjects(mixed, mixed, true);
+  const rolled = rolledLines(actLines(objects), objects, 3);
+  expect(rolled?.sentence.text).toBe("Ran 2\u00a0commands");
+  expect(rolled?.lines.map((line) => line.object.id)).toEqual(["a:0", "c:0"]);
+  expect(rolled?.kept.map((line) => line.object.id)).toEqual(["b:0", "d:0", "e:0", "f:0"]);
+  // A line the reader holds open stays where it is.
+  const all = ["a", "b", "c", "d", "e", "f"].map((id) => command(id, true));
+  const done = workObjects(all, all, true);
+  expect(rolledLines(actLines(done), done, 3, new Set(["b:0"]))?.kept.map((line) => line.object.id)).toEqual(["b:0", "d:0", "e:0", "f:0"]);
+  expect(rolledLines(actLines(done), done, 3, new Set(["b:0"]))?.sentence.text).toBe("Ran 2\u00a0commands");
+});
+
+it("marks a failure inside a folded line on that line", () => {
+  const call = (id: string, failed: boolean) => tool(id, "mcp__acme__deploy_preview", { app: "web" }, true, failed ? { output: "boom", isError: true, status: "error" } : { output: "ok" });
+  const ends = (blocks: Block[]) => actLines(workObjects(blocks, blocks, false)).map((line) => lineEnd(line).result);
+  expect(ends([call("a", false), call("b", true)])).toEqual([{ kind: "words", text: "1 of 2 failed", bad: true }]);
+  expect(ends([call("a", true), call("b", true)])).toEqual([{ kind: "words", text: "2 failed", bad: true }]);
+  expect(ends([call("a", false), call("b", false)])).toEqual([{ kind: "words", text: "2 times", bad: false }]);
+  const search = (id: string, pattern: string, extra: Partial<Extract<Block, { kind: "tool" }>>) => tool(id, "Grep", { pattern }, true, extra);
+  const broken = search("s1", "checkout_v2(", { output: "regex parse error: unclosed group", isError: true, status: "error" });
+  const found = search("s2", "checkout_v2", { output: "src/a.ts:3:checkout_v2()" });
+  expect(ends([broken, found])).toEqual([{ kind: "words", text: "1 of 2 failed", bad: true }]);
+  // On a line of its own a failed search says so.
+  expect(ends([broken])).toEqual([{ kind: "words", text: "Failed", bad: true }]);
+});
+
+it("says a file written and then edited in one step was written, as its line does", () => {
+  const blocks = [
+    tool("w", "Write", { file_path: "src/new.ts", content: "export const a = 1;\n" }, true, { output: "File created successfully at: src/new.ts" }),
+    tool("e", "Edit", { file_path: "src/new.ts", old_string: "1", new_string: "2" }, true, { output: "ok" }),
+    tool("r", "Read", { file_path: "src/other.ts" }, true, { output: "x" }),
+  ];
+  const objects = workObjects(blocks, blocks, false);
+  expect(stepSentence(objects)?.text).toBe("Wrote new.ts, read other.ts");
+  expect(lineWords(actLines(objects)[0]!)).toMatchObject({ verb: "Wrote", name: "new.ts" });
+});
+
+it("quotes what was looked for once, and gives loading a tool nothing to open", () => {
+  const named = (blocks: Block[]) => actLines(workObjects(blocks, blocks, false)).map((line) => `${lineWords(line).verb ?? ""} ${lineWords(line).name}`.trim());
+  // Quotes inside a term turn single, so the term reads as one quote.
+  expect(named([tool("s", "Grep", { pattern: 'view: "people"' }, true, { output: 'src/a.ts:3:  view: "people",' })])).toEqual(["Searched “view: ‘people’”"]);
+  const lookup = [tool("t", "ToolSearch", { query: "select:mcp__openorc_1__browser" }, true, { output: "<functions></functions>" })];
+  expect(named(lookup)).toEqual(["Loaded browser"]);
+  // Its line says what it did; what it fetched is only the tool's definition.
+  expect(workObjects(lookup, lookup, false).map(lineOpens)).toEqual([false]);
+});
+
+it("marks the files a failed read names, or all of its files when it names none", () => {
+  const actions = [
+    { type: "read", command: "cat src/a.ts", name: "a.ts", path: "/repo/src/a.ts" },
+    { type: "read", command: "cat src/b.ts", name: "b.ts", path: "/repo/src/b.ts" },
+  ];
+  const marked = (output: string) => {
+    const blocks = [tool("r", "shell", { command: "cat src/a.ts src/b.ts", commandActions: actions }, true, { output, isError: true, status: "error" })];
+    const [read] = workObjects(blocks, blocks, false) as [ReadObject];
+    const failed = failedRows(read);
+    return read.rows.filter((row) => failed.has(row.key)).map((row) => row.label);
+  };
+  expect(marked("export const a = 1;\ncat: src/b.ts: No such file or directory")).toEqual(["b.ts"]);
+  expect(marked("zsh: permission denied")).toEqual(["a.ts", "b.ts"]);
+});
+
+it("says what a tool whose verb needs its object did, without leaving the verb hanging", () => {
+  const sentence = (blocks: Block[]) => stepSentence(workObjects(blocks, blocks, false))?.text;
+  const diff = (id: string, path: string) => tool(id, "mcp__openorc_1__pull_request_diff", { path }, true, { output: "@@ -1 +1 @@" });
+  expect(sentence([diff("d1", "src/a.ts")])).toBe("Read the pull request's changes");
+  expect(sentence([diff("d1", "src/a.ts"), diff("d2", "src/b.ts")])).toBe("Read the changes to 2\u00a0files");
+  expect(sentence([tool("t", "mcp__openorc_1__task_get", { id: "1234567890" }, true, { output: "{}" })])).toBe("Checked a task");
+});
+
+it("words every line as a verb and its thing in the line's tense, says a failure once, and counts failed tests as tests", () => {
+  const blocks = [
+    tool("t", "Bash", { command: "pnpm vitest run", description: "Run the queue tests" }, true, {
+      output: " Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)",
+      isError: true,
+      status: "error",
+    }),
+    tool("c", "Bash", { command: "python3 build.py" }, true, { output: "Traceback (most recent call last):\nboom", isError: true, status: "error" }),
+    tool("l", "Bash", { command: "ls .." }, true, { output: "a\nb" }),
+  ];
+  const objects = workObjects(blocks, blocks, false);
+  const lines = actLines(objects).map((line) => [lineWords(line).verb, lineWords(line).name, lineEnd(line).result]);
+  expect(lines).toEqual([
+    // The agent's "Run the queue tests" says it ran.
+    ["Ran", "the queue tests", { kind: "words", text: "2 failed", bad: true }],
+    // The line names what failed, so its end needs only the word.
+    ["Ran", "build.py", { kind: "words", text: "Failed", bad: true }],
+    ["Listed", "the parent folder", null],
+  ]);
+  expect(stepSentence(objects.slice(0, 1))).toEqual({ text: "Ran the tests", failed: "2\u00a0tests failed" });
+  // A run whose output was piped away exits clean, yet the failures it printed still count.
+  const piped = [tool("p", "Bash", { command: "npx vitest run 2>&1 | tail -5" }, true, { output: " Test Files  1 failed (1)\n      Tests  11 failed | 2 passed (13)" })];
+  expect(stepSentence(workObjects(piped, piped, false))).toEqual({ text: "Ran the tests", failed: "11\u00a0tests failed" });
+  // A check run again counts its latest run, so one that failed twice counts once.
+  const twice = [
+    tool("a", "Bash", { command: "npx vitest run" }, true, { output: " Test Files  1 failed (1)\n      Tests  3 failed | 9 passed (12)", isError: true, status: "error" }),
+    tool("b", "Bash", { command: "npx vitest run" }, true, { output: " Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)", isError: true, status: "error" }),
+  ];
+  expect(stepSentence(workObjects(twice, twice, false))?.failed).toBe("2\u00a0tests failed");
+  expect(stepSentence(objects)?.text).toBe("Ran the tests, ran build.py, listed the parent folder");
+  // While it runs, it is running; a description that leads with no verb it knows keeps its words.
+  // A verb of two words it knows leads whole.
+  const running = [
+    tool("t", "Bash", { command: "pnpm vitest run", description: "Run the queue tests" }, false),
+    tool("q", "Bash", { command: "pnpm build", description: "Queue build for later" }, true, { output: "ok" }),
+    tool("k", "Bash", { command: "pnpm tsc --noEmit", description: "Type check the sync script" }, true, { output: "" }),
+    tool("m", "Bash", { command: "mkdir -p out && ls steps", description: "Create the report folder and list existing steps" }, false),
+    tool("n", "Bash", { command: "./build.sh --list", description: "Build the app, then list the output" }, true, { output: "" }),
+    tool("o", "Bash", { command: "npx prettier --write src test", description: "Format the source and test files" }, true, { output: "" }),
+    tool("p", "Bash", { command: "./sections.sh", description: "Write README and plan sections and scan for long dashes" }, true, { output: "" }),
+  ];
+  expect(actLines(workObjects(running, running, true)).map((line) => [lineWords(line).verb, lineWords(line).name])).toEqual([
+    ["Running", "the queue tests"],
+    ["Queue", "build for later"],
+    ["Type checked", "the sync script"],
+    // A verb joined on takes the same tense as the first.
+    ["Creating", "the report folder and listing existing steps"],
+    ["Built", "the app, then listed the output"],
+    // A joined thing is not a verb.
+    ["Formatted", "the source and test files"],
+    // Known by the word that says where: "plan sections" names a thing, "scan for" a second thing done.
+    ["Wrote", "README and plan sections and scanned for long dashes"],
+  ]);
+  const said = (description: string) => {
+    const blocks = [tool("d", "Bash", { command: "./run.sh", description }, true, { output: "" })];
+    const { verb, name } = lineWords(actLines(workObjects(blocks, blocks, false))[0]!);
+    return `${verb} ${name}`;
+  };
+  // A verb joined straight onto the first is a verb, whatever follows it.
+  expect(said("Rename and delete files")).toBe("Renamed and deleted files");
+  // The word that closes a list of single words is one more of its things.
+  expect(said("Run size, format, lint and typecheck on the panel branch")).toBe("Ran size, format, lint and typecheck on the panel branch");
 });

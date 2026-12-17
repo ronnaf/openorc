@@ -6,6 +6,7 @@ import { useRunVoice } from "../lib/turn-authors";
 import { Button } from "./ui";
 import { cn } from "../lib/cn";
 import { Check } from "./icons";
+import { CodeWords } from "./CodeWords";
 import { HarnessLogo } from "./HarnessLogo";
 import { askKeyDown, AskBack, AskError, AskFoot, AskLine, AskRing, AskTop, AskWay } from "./AskParts";
 
@@ -36,8 +37,12 @@ function OptionRow({ option, index, chosen }: { option: { label: string; descrip
   return (
     <div className="question-option" data-state={chosen ? "chosen" : "dropped"} style={{ "--option-index": index } as CSSProperties}>
       <span className="question-option-label">
-        {option.label}
-        {option.description ? <span className="question-option-description">{option.description}</span> : null}
+        <CodeWords text={option.label} />
+        {option.description ? (
+          <span className="question-option-description">
+            <CodeWords text={option.description} />
+          </span>
+        ) : null}
       </span>
       <Check size={16} className="question-option-check" />
     </div>
@@ -75,11 +80,10 @@ export function QuestionCard({
   const chosen = (q: Question): string[] => (decided === "deny" ? [] : (answers?.[q.key] ?? []));
   return (
     <div data-plane className={cn("question-card", asked && "motion-arrive")}>
-      {questions.map((q, i) => (
+      {questions.map((q) => (
         <fieldset key={q.key} className="question-set">
           <legend className="question-ask">
-            {i === 0 && voice && isHarnessId(voice.agent) ? <HarnessLogo id={voice.agent} size={14} /> : null}
-            <span>{q.question || q.header}</span>
+            <CodeWords text={q.question || q.header} />
           </legend>
           <div className="question-options">
             {q.options?.map((o, index) => (
@@ -89,7 +93,9 @@ export function QuestionCard({
           </div>
         </fieldset>
       ))}
+      {/* Who asked is said once, where the answer went, so every question and option keeps the card's one left edge. */}
       <p className="question-foot" role="status">
+        {decided === "deny" ? null : <AgentMark voice={voice} size={12} />}
         {decided === "deny" ? "Declined" : `Sent to ${voice ? harnessShortName(voice.agent) : "the agent"}`}
       </p>
     </div>
@@ -124,7 +130,7 @@ export function QuestionAsk({ ask, more, fieldHasWords, onStep }: { ask: Waiting
   const many = questions.length > 1;
   return (
     <>
-      <AskTop mark={<AgentMark voice={voice} />}>{q ? q.question || q.header : "Your answers"}</AskTop>
+      <AskTop mark={<AgentMark voice={voice} />}>{q ? <CodeWords text={q.question || q.header} /> : "Your answers"}</AskTop>
       <div className="composer-ask-body">
         {q ? (
           <QuestionStep q={q} draft={draft} keepWords={many || q.multi || continues ? "Keep" : "Answer"} ink={!fieldHasWords} hold={hold} act={act} />
@@ -149,8 +155,8 @@ export function QuestionAsk({ ask, more, fieldHasWords, onStep }: { ask: Waiting
 }
 
 /** The asking agent's mark, when its run says who it is. */
-function AgentMark({ voice }: { voice: ReturnType<typeof useRunVoice> }) {
-  return voice && isHarnessId(voice.agent) ? <HarnessLogo id={voice.agent} size={14} /> : null;
+function AgentMark({ voice, size = 14 }: { voice: ReturnType<typeof useRunVoice>; size?: number }) {
+  return voice && isHarnessId(voice.agent) ? <HarnessLogo id={voice.agent} size={size} /> : null;
 }
 
 /**
@@ -247,8 +253,14 @@ function QuestionStep({ q, draft, keepWords, ink, hold, act }: { q: Question; dr
           <span className="composer-ask-mark">
             <AskRing />
           </span>
-          <span>{option.label}</span>
-          {option.description ? <span className="composer-ask-choice-description">{option.description}</span> : null}
+          <span>
+            <CodeWords text={option.label} />
+          </span>
+          {option.description ? (
+            <span className="composer-ask-choice-description">
+              <CodeWords text={option.description} />
+            </span>
+          ) : null}
         </button>
       ))}
       {q.allowOther ? (

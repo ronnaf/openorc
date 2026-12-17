@@ -53,6 +53,7 @@ const outcomes: { [K in WorkObject["kind"]]: (object: Extract<WorkObject, { kind
   command: (command) => (command.state === "failed" ? { text: failedWords(command.chip), failed: true } : null),
   read: () => null,
   fetch: () => null,
+  image: () => null,
   // A line says that a tool failed, or what one of OpenOrc's own came to; any other answer is the tool's own to read.
   tool: (tool) => {
     if (tool.state === "failed") return { text: "Failed", failed: true };
@@ -70,11 +71,14 @@ function failedWords(chip: CommandObject["chip"]): string {
   return ran ? `${ran.charAt(0).toUpperCase()}${ran.slice(1)} failed` : "Command failed";
 }
 
-/** A failed run of a check that passed later in the same phase is history, not news. */
-function superseded(object: WorkObject, objects: WorkObject[]): boolean {
+/**
+ * A run of a check that ran again later in the same phase is history, not news: the latest finished run says how it
+ * stands, so a failure fixed since goes quiet and one that failed again counts once.
+ */
+export function superseded(object: WorkObject, objects: WorkObject[]): boolean {
   if (object.kind !== "tests" && object.kind !== "command") return false;
   const later = objects.slice(objects.indexOf(object) + 1);
-  return later.some((other) => (other.kind === "tests" || other.kind === "command") && other.chip.title === object.chip.title && other.state === "done");
+  return later.some((other) => (other.kind === "tests" || other.kind === "command") && other.chip.title === object.chip.title && (other.state === "done" || other.state === "failed"));
 }
 
 /** A folded phase's line of what it came to: its last two outcomes, red when something is still broken. */

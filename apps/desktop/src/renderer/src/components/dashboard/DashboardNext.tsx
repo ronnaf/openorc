@@ -11,7 +11,7 @@ import { useInSpace } from "../../lib/space-queries";
 import { AlertCircle, Brain, ChevronRight, GitCommitHorizontal, GitPullRequest, ListTodo, MessageSquare, X } from "../icons";
 import { WorkingMark } from "../StateMark";
 import { Button, IconButton } from "../ui";
-import { SectionHead } from "./DashboardParts";
+import { SectionHead, useProjectNames } from "./DashboardParts";
 
 /**
  * What is worth doing next in the scoped projects, as the core last worked it out: a few, taken in turn from the
@@ -97,11 +97,11 @@ function EvidenceLine({ item, projectId }: { item: WorkEvidence; projectId: stri
 }
 
 /**
- * Work worth starting: what to do, why in a sentence, and a pill for each kind of thing it stands on. The row opens in
- * place to the fuller case and each piece of evidence. A pill opens what it names; one that counts several things, or
- * names a note, opens the row, where they are listed.
+ * Work worth starting: what to do, why in a sentence led by its project's name when the list spans several, and a pill
+ * for each kind of thing it stands on. The row opens in place to the fuller case and each piece of evidence. A pill
+ * opens what it names; one that counts several things, or names a note, opens the row, where they are listed.
  */
-function NextRow({ suggestion, onStart, onDismiss }: { suggestion: WorkSuggestion; onStart: () => void; onDismiss: () => void }) {
+function NextRow({ suggestion, project, onStart, onDismiss }: { suggestion: WorkSuggestion; project: string | null; onStart: () => void; onDismiss: () => void }) {
   const [open, setOpen] = useState(false);
   const detail = useId();
   return (
@@ -113,7 +113,10 @@ function NextRow({ suggestion, onStart, onDismiss }: { suggestion: WorkSuggestio
             <span className="dash-row-title">{suggestion.title}</span>
             <ChevronRight size={12} className={cn("dash-next-chevron", open && "rotate-90")} />
           </button>
-          <span className="dash-row-line">{suggestion.reason}</span>
+          <span className="dash-row-line">
+            {project ? <span className="dash-project">{project}</span> : null}
+            {suggestion.reason}
+          </span>
           <span className="dash-proofs">
             {proofPills(suggestion.evidence).map((pill) => {
               const only = pill.items.length === 1 ? pill.items[0]?.opens : null;
@@ -148,15 +151,22 @@ function NextRow({ suggestion, onStart, onDismiss }: { suggestion: WorkSuggestio
  * Work worth starting, each with why and the evidence it stands on: Start opens New thread with its brief written, and
  * a suggestion can be dismissed. Nothing when there is none.
  */
-export function NextSection({ suggestions }: { suggestions: WorkSuggestion[] }) {
+export function NextSection({ projectId, suggestions }: { projectId: string | null; suggestions: WorkSuggestion[] }) {
   const dismiss = useRpcMutation("suggestions.dismiss");
+  const projectName = useProjectNames(projectId);
   if (suggestions.length === 0) return null;
   const briefs = suggestions.map((suggestion) => suggestion.prompt);
   return (
     <section>
       <SectionHead>Worth doing next</SectionHead>
       {suggestions.map((suggestion) => (
-        <NextRow key={suggestion.id} suggestion={suggestion} onStart={() => start(suggestion, briefs)} onDismiss={() => dismiss.mutate({ id: suggestion.id })} />
+        <NextRow
+          key={suggestion.id}
+          suggestion={suggestion}
+          project={projectName(suggestion.projectId)}
+          onStart={() => start(suggestion, briefs)}
+          onDismiss={() => dismiss.mutate({ id: suggestion.id })}
+        />
       ))}
     </section>
   );

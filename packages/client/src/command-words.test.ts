@@ -32,4 +32,10 @@ it("reads output lines as passes and failures, without colour codes", () => {
     { text: " Tests  0 failed | 3 passed", tone: "ok" },
     { text: "plain", tone: null },
   ]);
+  // A file a tool could not find is a failure in its own words.
+  expect(outputLines("File not found: /tmp/s3.png", 1).lines).toEqual([{ text: "File not found: /tmp/s3.png", tone: "bad" }]);
+  // A runner's capitals count; the same words in a file the command printed, or in a sentence, do not.
+  const tones = (text: string) => outputLines(text, Infinity).lines.map((line) => line.tone);
+  expect(tones("PASS src/a.test.ts\nFAIL src/b.test.ts\nnpm ERR! code 1\nfatal: not a git repository")).toEqual(["ok", "bad", "bad", "bad"]);
+  expect(tones('<p>All six export tests pass.</p>\n} catch (error) {\nif (status === "failed") return;\nThis may fail on a slow machine.')).toEqual([null, null, null, null]);
 });

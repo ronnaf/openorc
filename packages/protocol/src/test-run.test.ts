@@ -100,6 +100,32 @@ describe("vitest", () => {
     const tty = await fixture("vitest-tty");
     expect(testRun(tty.slice(0, tty.indexOf("404ms") + "404ms\r\n".length))).toMatchObject({ passed: 6, failed: 2, skipped: 1, finished: false, durationMs: 404 });
   });
+
+  it("adds up every run one command printed, counting a terminal's redrawn summaries once", async () => {
+    const pass = await fixture("vitest-pass");
+    expect(testRun(`${await fixture("vitest-fail")}\n${pass}`)).toMatchObject({ passed: 12, failed: 2, skipped: 2 });
+    expect(testRun(`${await fixture("vitest-tty")}\n${pass}`)).toMatchObject({ passed: 12, failed: 2, skipped: 2 });
+  });
+
+  it("counts a run printed twice once, and two runs that happen to count the same twice", async () => {
+    const pass = await fixture("vitest-pass");
+    const tail = pass.slice(pass.indexOf(" Test Files"));
+    // `pnpm test | tee log; tail -5 log` prints the summary and its times again.
+    expect(testRun(`${pass}\n${tail}`)).toMatchObject({ passed: 5, failed: 0, skipped: 1 });
+    expect(testRun(`${pass}\n${tail.replace(/Duration +\d+/, "Duration  1")}`)).toMatchObject({ passed: 10, failed: 0, skipped: 2 });
+  });
+
+  it("fails a run whose files all failed to load, down to its summary alone", () => {
+    const broken = [" Test Files  1 failed (1)", "      Tests  no tests"];
+    expect(testRun(broken.join("\n"))).toMatchObject({ passed: 0, failed: 1 });
+    // A second run in the same command, broken, fails the whole.
+    expect(testRun([" Test Files  2 passed (2)", "      Tests  9 passed (9)", ...broken].join("\n"))).toMatchObject({ passed: 9, failed: 1 });
+  });
+
+  it("counts files that failed to load when grep left only the summaries", () => {
+    const summaries = [" Test Files  11 failed | 35 passed (46)", "      Tests  366 passed (366)", " Test Files  2 passed (2)", "      Tests  9 passed (9)"];
+    expect(testRun(summaries.join("\n"))).toMatchObject({ passed: 375, failed: 11, skipped: 0 });
+  });
 });
 
 describe("jest", () => {
@@ -150,6 +176,10 @@ describe("jest", () => {
     expect(partialVerbose).toMatchObject({ passed: 2, failed: 2, skipped: 0, finished: false, durationMs: null, cases: [P, F, F, P] });
     expect(partialVerbose?.failures.map(({ name }) => name)).toEqual(["sends once", "loads the template"]);
     expect(testRun(before(await fixture("jest-fail"), "PASS ./queue.test.js"))).toMatchObject({ passed: 0, failed: 2, skipped: 0, finished: false, cases: [] });
+  });
+
+  it("adds up every run one command printed, counting a terminal's redrawn summaries once", async () => {
+    expect(testRun(`${await fixture("jest-tty")}\n${await fixture("jest-pass")}`)).toMatchObject({ passed: 12, failed: 2, skipped: 2 });
   });
 
   it("reads the live status a terminal shows mid-run as unfinished", async () => {
@@ -204,6 +234,11 @@ describe("pytest (documented format)", () => {
     { name: "test_applies_discount", file: "tests/test_cart.py", message: "assert 90.0 == 91" },
     { name: "test_adds_tax", file: "tests/test_cart.py", message: "assert 107.0 == 108" },
   ];
+
+  it("adds up every run one command printed", async () => {
+    const run = await fixture("pytest-documented-fail");
+    expect(testRun(`${run}\n${run}`)).toMatchObject({ passed: 10, failed: 4, skipped: 2 });
+  });
 
   it("reads -v case lines and the short test summary", async () => {
     expect(testRun(await fixture("pytest-documented-verbose-fail"))).toEqual({ runner: "pytest", passed: 2, failed: 2, skipped: 1, finished: true, durationMs: 40, failures, cases: [P, F, S, P, F] });

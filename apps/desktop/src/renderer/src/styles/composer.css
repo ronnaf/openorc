@@ -1125,6 +1125,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A canvas link in a sent message opens its canvas, so its pill answers the pointer as a link does. */
+.mark-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.mark-link:hover > .mark-pill {
+  background: var(--surface-3);
+}
 /* A pill picked from a list lands with one small pop; one that arrives any other way does not move. */
 @media (prefers-reduced-motion: no-preference) {
   [data-landing] > .mark-pill {

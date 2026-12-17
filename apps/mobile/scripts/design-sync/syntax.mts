@@ -1,6 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** The code colors the phone's Markdown takes, by its own token kinds, each read as a TextMate scope. */
@@ -39,34 +37,14 @@ function colorFor(theme: Theme, scope: string): string {
   return color.toLowerCase();
 }
 
-/** A package as Node finds it from `from`: the nearest node_modules above holding it. These packages export ESM only. */
-function packageDir(from: string, name: string): string {
-  for (let dir = from; dir !== dirname(dir); dir = dirname(dir)) {
-    const candidate = join(dir, "node_modules", name);
-    if (existsSync(candidate)) return realpathSync(candidate);
-  }
-  throw new Error(`design-sync cannot find ${name} from ${from}`);
-}
-
 /**
- * The desktop's code themes (the Shiki themes RichText.tsx gives Streamdown's code plugin), read through the same
- * packages the desktop resolves, and mapped to the phone's token kinds per mode.
+ * The desktop's syntax palette as the TextMate themes its editor, diffs and chat code read (lib/syntax-colors.ts),
+ * mapped to the phone's token kinds per mode.
  */
 export async function readSyntax(desktop: string): Promise<Record<"light" | "dark", Record<keyof typeof kinds, string>>> {
-  const source = await readFile(resolve(desktop, "src/renderer/src/components/RichText.tsx"), "utf8");
-  const names = /createCodePlugin\(\{ themes: \["([\w-]+)", "([\w-]+)"\] \}\)/.exec(source);
-  if (!names) throw new Error("RichText.tsx no longer names its code themes the way design-sync reads them");
-  const shiki = packageDir(packageDir(desktop, "@streamdown/code"), "shiki");
-  const themesDir = packageDir(shiki, "@shikijs/themes");
-  const exports = (JSON.parse(await readFile(join(themesDir, "package.json"), "utf8")) as { exports: Record<string, string> }).exports;
-  const themes = await Promise.all(
-    names.slice(1).map(async (name) => {
-      const file = exports[`./${name}`];
-      if (!file) throw new Error(`@shikijs/themes has no ${name}`);
-      return ((await import(pathToFileURL(resolve(themesDir, file)).href)) as { default: Theme }).default;
-    }),
-  );
-  const byMode = Object.fromEntries(themes.map((theme) => [theme.type, Object.fromEntries(Object.entries(kinds).map(([kind, scope]) => [kind, colorFor(theme, scope)]))]));
-  if (!byMode["light"] || !byMode["dark"]) throw new Error("RichText.tsx's code themes are not one light and one dark");
-  return byMode as Record<"light" | "dark", Record<keyof typeof kinds, string>>;
+  const source = resolve(desktop, "src/renderer/src/lib/syntax-colors.ts");
+  const { syntaxThemes } = (await import(pathToFileURL(source).href)) as { syntaxThemes?: Record<"light" | "dark", Theme> };
+  if (!syntaxThemes?.light || !syntaxThemes.dark) throw new Error("lib/syntax-colors.ts no longer exports syntaxThemes as one light and one dark theme");
+  const read = (theme: Theme) => Object.fromEntries(Object.entries(kinds).map(([kind, scope]) => [kind, colorFor(theme, scope)])) as Record<keyof typeof kinds, string>;
+  return { light: read(syntaxThemes.light), dark: read(syntaxThemes.dark) };
 }

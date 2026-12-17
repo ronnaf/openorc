@@ -13,10 +13,10 @@ const sources: MarkSources = {
   members: [{ key: "rini", name: "Rini" }],
   files: ["src/app.ts"],
 };
-const KINDS = ["skill", "connector", "member", "file", "person"] as const;
+const KINDS = ["skill", "connector", "member", "file", "person", "canvas"] as const;
 /** The marks the box draws, by kind and what each stands for, in order. */
 const drawn = (field: HTMLElement) =>
-  [...field.querySelectorAll<HTMLElement>("[data-skill], [data-connector], [data-member], [data-file], [data-person]")].map((mark) => {
+  [...field.querySelectorAll<HTMLElement>("[data-skill], [data-connector], [data-member], [data-file], [data-person], [data-canvas]")].map((mark) => {
     const kind = KINDS.find((each) => mark.dataset[each] !== undefined)!;
     return [kind, mark.dataset[kind]];
   });
@@ -27,7 +27,10 @@ const named = (mark: Mark) =>
     member: () => (mark as { key: string }).key,
     file: () => (mark as { path: string }).path,
     person: () => (mark as { id: string }).id,
+    canvas: () => (mark as { canvasId: string }).canvasId,
   })[mark.kind]();
+const CANVAS = "11111111-1111-4111-8111-111111111111";
+const heroLink = `[Hero](openorc://canvas/${CANVAS}#Ab12Cd34Ef56Gh78)`;
 const expected = (text: string) => markPieces(text, sources).flatMap((piece) => (piece.mark ? [[piece.mark.kind, named(piece.mark)]] : []));
 
 describe("the message and the draft", () => {
@@ -41,6 +44,7 @@ describe("the message and the draft", () => {
     "trailing mark /code-review ",
     "تحقق من /code-review الآن",
     "😀 @paper 😀",
+    `make ${heroLink} bigger, like /code-review does`,
   ];
 
   it.each(samples)("draws %j as its marks and gives it back unchanged", (text) => {
@@ -69,6 +73,13 @@ describe("the message and the draft", () => {
     expect(drawn(field)).toEqual([["skill", "code-review"]]);
     placeCaret(field, "please /code-review".length);
     expect(drawn(field)).toEqual([["skill", "code-review"]]);
+  });
+
+  it("draws a pasted canvas link at once, since a link is never typed out", () => {
+    const { field } = mountEditor({ sources });
+    type(field, `see ${heroLink}`);
+    expect(drawn(field)).toEqual([["canvas", CANVAS]]);
+    expect(messageOf(field)).toBe(`see ${heroLink}`);
   });
 
   it("reports no edit when the box is put back on its element, as a render that replaces the element does", () => {

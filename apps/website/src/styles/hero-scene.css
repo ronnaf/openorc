@@ -647,14 +647,6 @@
   gap: calc(4 * var(--u));
   margin-left: auto;
 }
-/* The person's Orcling, a face to talk to from any thread (HeaderOrcling.tsx), a step apart from the thread's own tools. */
-.hs-header-orcling {
-  margin-right: calc(4 * var(--u));
-}
-.hs-orcling {
-  width: calc(18 * var(--u));
-  height: calc(18 * var(--u));
-}
 /* The thread's actions sit on a narrow pill: the dots need no more width than themselves. */
 .hs-more {
   width: calc(20 * var(--u));

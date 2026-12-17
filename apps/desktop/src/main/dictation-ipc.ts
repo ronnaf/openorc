@@ -88,12 +88,23 @@ function dictationChoices(userData: string, changed: (settings: DictationSetting
 }
 
 /** The recordings in progress, each with its window and its engine. A recording answers only to the window that started it, and ends with it. */
-function recordingBook() {
+export function recordingBook() {
   const takes = new Map<string, { contents: WebContents; by: Transcriber }>();
   const watched = new WeakSet<WebContents>();
   const close = (id: string) => takes.delete(id);
+  /** Hands an engine's event to the recording's window; anything but more words ends the recording. */
+  const report = (event: DictationEvent): void => {
+    const take = takes.get(event.id);
+    if (event.type !== "words") close(event.id);
+    if (take && !take.contents.isDestroyed()) take.contents.send("dictation:event", event);
+  };
   return {
     open(id: string, contents: WebContents, by: Transcriber): void {
+      // An engine runs one recording at a time, and a new one takes over. The one it takes over from hears no more
+      // of its engine, so its window is told here, or it would wait for last words that never come.
+      for (const [each, take] of takes) {
+        if (each !== id && take.by === by) report({ type: "failed", id: each, reason: "Dictation started in another window." });
+      }
       takes.set(id, { contents, by });
       if (watched.has(contents)) return;
       watched.add(contents);
@@ -108,12 +119,7 @@ function recordingBook() {
     /** The engine of the recording `id` names, when `contents` started it. */
     engineOf: (contents: WebContents, id: unknown) => (typeof id === "string" && takes.get(id)?.contents === contents ? takes.get(id)!.by : null),
     close,
-    /** Hands an engine's event to the recording's window; anything but more words ends the recording. */
-    report(event: DictationEvent): void {
-      const take = takes.get(event.id);
-      if (event.type !== "words") close(event.id);
-      if (take && !take.contents.isDestroyed()) take.contents.send("dictation:event", event);
-    },
+    report,
   };
 }
 

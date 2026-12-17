@@ -24,7 +24,7 @@ it("persists transparency and synchronizes saved changes from another window", a
   expect(localStorage.getItem("openorc.transparentShell.github")).toBe("true");
   await Promise.resolve();
   expect(document.documentElement.dataset.transparentSidebar).toBe("true");
-  localStorage.removeItem("openorc.transparentShell.github");
+  localStorage.setItem("openorc.transparentShell.github", "false");
   sync.mockResolvedValue({ supported: true, enabled: false, reducedTransparency: false });
   window.dispatchEvent(new StorageEvent("storage", { key: "openorc.transparentShell.github" }));
   await Promise.resolve();
@@ -32,24 +32,22 @@ it("persists transparency and synchronizes saved changes from another window", a
   expect(document.documentElement.dataset.transparentSidebar).toBe("false");
 });
 
-it("defaults by palette in either appearance and remembers each explicit choice", () => {
+it("defaults to transparent on every palette in either appearance and remembers each explicit choice", () => {
   const theme = useTheme.getState();
   for (const mode of ["light", "dark", "system"] as const) {
     theme.set(mode);
     theme.setPreset("openorc");
     expect(useWindowAppearance.getState().transparent).toBe(true);
     theme.setPreset("github");
-    expect(useWindowAppearance.getState().transparent).toBe(false);
+    expect(useWindowAppearance.getState().transparent).toBe(true);
   }
-  useWindowAppearance.getState().setTransparent(true);
-  theme.setPreset("openorc");
   useWindowAppearance.getState().setTransparent(false);
-  theme.setPreset("github");
-  expect(useWindowAppearance.getState().transparent).toBe(true);
   theme.setPreset("openorc");
+  expect(useWindowAppearance.getState().transparent).toBe(true);
+  theme.setPreset("github");
   expect(useWindowAppearance.getState().transparent).toBe(false);
   theme.setPreset("conductor");
-  expect(useWindowAppearance.getState().transparent).toBe(false);
+  expect(useWindowAppearance.getState().transparent).toBe(true);
 });
 
 it("resolves Conductor in both modes and keeps custom colors while changing transparency", () => {
@@ -130,16 +128,16 @@ it.each([
 });
 
 it("restores the old switch on the active palette when a window first loads", async () => {
-  localStorage.setItem("openorc.transparentShell", "true");
+  localStorage.setItem("openorc.transparentShell", "false");
   localStorage.setItem("openorc.palette", "conductor");
   vi.resetModules();
   const { useTheme: restoredTheme } = await import("./theme");
   const { useWindowAppearance: restored } = await import("./window-appearance");
-  expect(restored.getState().transparent).toBe(true);
-  expect(localStorage.getItem("openorc.transparentShell.conductor")).toBe("true");
+  expect(restored.getState().transparent).toBe(false);
+  expect(localStorage.getItem("openorc.transparentShell.conductor")).toBe("false");
   expect(localStorage.getItem("openorc.transparentShell")).toBeNull();
   restoredTheme.getState().setPreset("github");
-  expect(restored.getState().transparent).toBe(false);
-  restoredTheme.getState().setPreset("conductor");
   expect(restored.getState().transparent).toBe(true);
+  restoredTheme.getState().setPreset("conductor");
+  expect(restored.getState().transparent).toBe(false);
 });

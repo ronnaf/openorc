@@ -19,11 +19,12 @@ interface ComputerServiceOptions {
 
 type EngineStatus = { permissions?: Record<string, { state?: string }> };
 
-/** The engine's permission rows as Settings shows them. One it cannot tell either way is left out. */
+/**
+ * The engine's permission rows as Settings shows them. Only one the system grants or refuses is a row: one it cannot
+ * tell either way is left out, and so is one the system does not ask for, as Windows and Linux report Automation.
+ */
 function permissionsOf(status: EngineStatus): ComputerPermission[] {
-  return Object.entries(status.permissions ?? {}).flatMap(([name, { state }]) =>
-    state === "unknown" || !state ? [] : [{ name, state: state === "granted" ? ("granted" as const) : ("denied" as const) }],
-  );
+  return Object.entries(status.permissions ?? {}).flatMap(([name, { state }]) => (state === "granted" || state === "denied" ? [{ name, state }] : []));
 }
 
 /** Computer use as the core holds it: the switch, what the system allows, and each conversation's work with the engine. */

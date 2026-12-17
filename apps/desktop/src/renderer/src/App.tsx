@@ -35,6 +35,7 @@ import { OrclingDesigner } from "./views/OrclingDesigner";
 import { ProjectView } from "./views/ProjectView";
 import { PullRequestList } from "./views/PullRequestList";
 import { PullRequestView } from "./views/PullRequestView";
+import { AutomationPage } from "./views/AutomationPage";
 import { Scheduled } from "./views/Scheduled";
 import { Settings } from "./views/Settings";
 import { AgentUpdateNotice } from "./views/settings-agent-updates";
@@ -210,14 +211,30 @@ function StartScreen({ route }: { route: Route }) {
   );
 }
 
+/** The people of the organization the route names, once it is the one that is open. */
+function peopleScreen(organization: ReturnType<typeof useOrganization>, spaceId: string): ReactNode {
+  return organization?.organization?.id === spaceId ? <OrganizationPeople key={spaceId} spaceId={spaceId} onInvite={organization.invite} onLeft={organization.refresh} /> : null;
+}
+
+/** A new automation's page starts over when the route asks for another one: another project, ready-made one or task. */
+const freshAutomationKey = (route: Extract<Route, { view: "newautomation" }>) => `new:${route.projectId}:${route.made ?? ""}:${route.taskId ?? ""}`;
+
+/** The diagnostics screen, in the builds that ship it. */
+function diagnosticsScreen(): ReactNode {
+  return Diagnostics ? (
+    <Suspense fallback={null}>
+      <Diagnostics />
+    </Suspense>
+  ) : null;
+}
+
 function MainScreen({ route, currentProject }: { route: Route; currentProject: string | undefined }) {
   const openNewTask = useUi((s) => s.openNewTask);
   const organization = useOrganization();
   let screen: ReactNode;
   switch (route.view) {
     case "people":
-      screen =
-        organization?.organization?.id === route.spaceId ? <OrganizationPeople key={route.spaceId} spaceId={route.spaceId} onInvite={organization.invite} onLeft={organization.refresh} /> : null;
+      screen = peopleScreen(organization, route.spaceId);
       break;
     case "dashboard":
       screen = <Dashboard />;
@@ -240,6 +257,12 @@ function MainScreen({ route, currentProject }: { route: Route; currentProject: s
     case "scheduled":
       screen = <Scheduled />;
       break;
+    case "automation":
+      screen = <AutomationPage key={route.automationId} automationId={route.automationId} />;
+      break;
+    case "newautomation":
+      screen = <AutomationPage key={freshAutomationKey(route)} automationId={null} fresh={route} />;
+      break;
     case "orcling":
       screen = <OrclingDesigner orclingId={route.orclingId} />;
       break;
@@ -247,11 +270,7 @@ function MainScreen({ route, currentProject }: { route: Route; currentProject: s
       screen = <Settings route={route} />;
       break;
     case "diagnostics":
-      screen = Diagnostics ? (
-        <Suspense fallback={null}>
-          <Diagnostics />
-        </Suspense>
-      ) : null;
+      screen = diagnosticsScreen();
       break;
     default:
       screen = null;
@@ -275,7 +294,7 @@ export function Main({ children }: { children: React.ReactNode }) {
 function ScreenFailure({ title, failure }: { title: string; failure: Failure }) {
   return (
     <>
-      <TopBar orcling={false}>
+      <TopBar>
         <span />
       </TopBar>
       <div className="flex-1 min-h-0">

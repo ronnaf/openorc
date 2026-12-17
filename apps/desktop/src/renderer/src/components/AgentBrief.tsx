@@ -27,46 +27,59 @@ function useChoiceAccounts(project: AccountsProject | undefined, choice: ThreadC
   return { accounts, current: claude.claudeAccountId ?? defaultId, choose: (id) => onChoice({ ...claude, claudeAccountId: id }) };
 }
 
+type ChoiceProps = {
+  choice: ThreadChoice | null;
+  onChoice: (choice: ThreadChoice | null) => void;
+  project: AccountsProject | undefined;
+  /** Names the choice that leaves the model to wherever the agent runs, the picker's first. */
+  sameLabel?: string | undefined;
+  disabled?: boolean | undefined;
+  /** Whether the picker offers this computer's Claude accounts; not where the agent runs on someone else's. */
+  offerAccounts?: boolean;
+};
+
+/** A saved model choice in the composer's model picker, with the project's Claude accounts when it uses more than one. */
+export function ChoicePicker({ choice, onChoice, project, sameLabel, disabled, offerAccounts = true }: ChoiceProps) {
+  const accounts = useChoiceAccounts(project, choice, onChoice);
+  const value = choice ? { agent: choice.agent, model: choice.model, effort: choice.effort } : null;
+  return (
+    <ComposerModelPicker
+      value={value}
+      onChange={(next) => onChoice(threadChoice(next, choice))}
+      accounts={offerAccounts ? accounts : undefined}
+      limits={LIMITS}
+      unset={sameLabel ? { label: sameLabel, icon: <Automation size={14} />, choose: () => onChoice(null) } : undefined}
+      {...(disabled ? { disabled } : {})}
+    />
+  );
+}
+
 /**
  * What an agent is told and the model that reads it, as one field: the words written as a message would be, and the
- * model at the box's foot in the composer's model picker, with `action` at the foot's end. `sameLabel`, when given, names the
- * choice that leaves the model to wherever the agent runs, the picker's first.
+ * model at the box's foot in the composer's model picker, with `action` at the foot's end.
  */
 export function AgentBrief({
   words,
   onWords,
   onLeave,
-  choice,
-  onChoice,
-  project,
-  sameLabel,
   placeholder,
   label = "What the agent is told",
   maxLength = 8000,
   rows = 5,
   disabled,
   action,
-  offerAccounts = true,
-}: {
+  ...picker
+}: ChoiceProps & {
   words: string;
   onWords: (words: string) => void;
   /** The words were left, for a box that saves by itself. */
   onLeave?: () => void;
-  choice: ThreadChoice | null;
-  onChoice: (choice: ThreadChoice | null) => void;
-  project: AccountsProject | undefined;
-  sameLabel?: string | undefined;
   placeholder: string;
   label?: string;
   maxLength?: number;
   rows?: number;
-  disabled?: boolean;
   action?: ReactNode;
-  /** Whether the picker offers this computer's Claude accounts; not where the agent runs on someone else's. */
-  offerAccounts?: boolean;
 }) {
-  const accounts = useChoiceAccounts(project, choice, onChoice);
-  const value = choice ? { agent: choice.agent, model: choice.model, effort: choice.effort } : null;
   return (
     <div className="agent-brief">
       <textarea
@@ -81,14 +94,7 @@ export function AgentBrief({
         onBlur={onLeave}
       />
       <div className="agent-brief-foot">
-        <ComposerModelPicker
-          value={value}
-          onChange={(next) => onChoice(threadChoice(next, choice))}
-          accounts={offerAccounts ? accounts : undefined}
-          limits={LIMITS}
-          unset={sameLabel ? { label: sameLabel, icon: <Automation size={14} />, choose: () => onChoice(null) } : undefined}
-          {...(disabled ? { disabled } : {})}
-        />
+        <ChoicePicker {...picker} disabled={disabled} />
         {action}
       </div>
     </div>

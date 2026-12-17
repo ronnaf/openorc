@@ -1,4 +1,4 @@
-import { Schedule, type Automation } from "@openorc/protocol";
+import { Schedule, type Automation, type DescribedAutomation } from "@openorc/protocol";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -51,13 +51,15 @@ function savedSchedule() {
 }
 
 let schedule: Schedule | null;
-let paused: Schedule[];
+let others: Schedule[];
 let saveFailure: boolean;
 let rules: Automation[];
+let described: DescribedAutomation[];
 beforeEach(() => {
   schedule = null;
-  paused = [];
+  others = [];
   rules = [];
+  described = [];
   saveFailure = false;
   useLayout.setState({ workspace: "all" });
   vi.mocked(core.call).mockImplementation(async (method, _input) => {
@@ -67,10 +69,13 @@ beforeEach(() => {
         { id: "other", name: "Other project", rootPath: "/tmp/other" },
       ] as never;
     if (method === "spaces.projects") return spaceNavigation.getState().inventory.find((space) => space.id === ("spaceId" in _input ? _input.spaceId : undefined))?.projects as never;
-    if (method === "schedules.list") return [...(schedule ? [schedule] : []), ...paused] as never;
+    if (method === "schedules.list") return [...(schedule ? [schedule] : []), ...others] as never;
     if (method === "board.jobs" || method === "board.columns") return [];
     if (method === "automations.list") return rules as never;
-    if (method === "automations.switch") return null as never;
+    if (method === "automations.described") return described as never;
+    if (method === "automations.switch" || method === "automations.forget") return null as never;
+    if (method === "automations.describe") return { threadId: "drafting" } as never;
+    if (method === "threads.get") return { id: "drafting", agent: "codex", activity: "running", session: { status: "live" } } as never;
     if (method === "agents.models") return [];
     if (method === "system.info") return { harnesses: [{ id: "codex", state: "ready", path: "/bin/codex", version: "1", revision: 1 }] } as never;
     if (method === "app.settings.get") return { defaultPermissionMode: "trusted" } as never;
@@ -91,7 +96,7 @@ afterEach(() => {
 
 it("preserves the existing unscoped list and scopes schedules to the selected space's local projects", async () => {
   schedule = savedSchedule();
-  paused = [{ ...savedSchedule(), id: "other-schedule", projectId: "other", title: "Other review" }];
+  others = [{ ...savedSchedule(), id: "other-schedule", projectId: "other", title: "Other review" }];
   render(
     <QueryClientProvider client={queryClient}>
       <Scheduled />
@@ -106,30 +111,29 @@ it("preserves the existing unscoped list and scopes schedules to the selected sp
     ]);
     spaceNavigation.getState().select("birch");
   });
-  await screen.findByRole("button", { name: /Review/ });
+  await screen.findByText("Review");
   await waitFor(() => expect(screen.queryByText("Other review")).toBeNull());
 });
 
-it("keeps active and paused schedules on separate tabs", async () => {
-  schedule = savedSchedule();
-  paused = [{ ...savedSchedule(), id: "paused", title: "Nightly docs", enabled: false }];
+it("lists what runs above what is paused, which keeps its row with its switch off", async () => {
+  schedule = { ...savedSchedule(), id: "paused", title: "Nightly docs", enabled: false };
+  others = [savedSchedule()];
   render(
     <QueryClientProvider client={queryClient}>
       <Scheduled />
     </QueryClientProvider>,
   );
-  await screen.findByRole("button", { name: /Review/ });
-  expect(screen.queryByText("Nightly docs")).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Paused" }));
-  await screen.findByText("Nightly docs");
-  expect(screen.queryByRole("button", { name: /Review/ })).toBeNull();
-  expect(screen.getAllByText("Paused")).toHaveLength(2);
-  paused = [];
-  await queryClient.invalidateQueries({ queryKey: ["schedules.list", {}] });
-  await screen.findByText("No paused automations");
+  const quiet = (await screen.findByText("Nightly docs")).closest<HTMLElement>("[data-schedule]")!;
+  const running = screen.getByText("Review").closest<HTMLElement>("[data-schedule]")!;
+  expect(running.compareDocumentPosition(quiet) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(quiet.dataset["tone"]).toBe("off");
+  expect(within(quiet).getByText("Paused")).toBeTruthy();
+  expect(within(quiet).getByRole<HTMLInputElement>("switch", { name: "Resume schedule" }).checked).toBe(false);
+  expect(within(running).getByRole<HTMLInputElement>("switch", { name: "Pause schedule" }).checked).toBe(true);
+  expect(screen.getByRole("heading", { name: "Your automations 2" })).toBeTruthy();
 });
 
-it("says the last run as a dot and a word, and opens the thread a failed run left", async () => {
+it("says the last run as a dot and a word, and opens the thread a run left", async () => {
   const failed = {
     id: "f",
     state: "failed",
@@ -142,7 +146,7 @@ it("says the last run as a dot and a word, and opens the thread a failed run lef
     finishedAt: null,
   } as const;
   schedule = { ...savedSchedule(), lastFire: failed };
-  paused = [{ ...savedSchedule(), id: "quiet", title: "Nightly docs", enabled: true, lastRunAt: Date.now() - 7_200_000 }];
+  others = [{ ...savedSchedule(), id: "quiet", title: "Nightly docs", enabled: true, lastRunAt: Date.now() - 7_200_000 }];
   render(
     <QueryClientProvider client={queryClient}>
       <Scheduled />
@@ -151,8 +155,8 @@ it("says the last run as a dot and a word, and opens the thread a failed run lef
   await screen.findByText("Failed 1h ago");
   expect(screen.getByText("Ran 2h ago")).toBeTruthy();
   expect(screen.queryByText("The agent stopped.")).toBeNull();
-  expect(screen.getAllByRole("button", { name: "Open run" })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Open run" }));
+  expect(screen.getAllByRole("button", { name: "Open thread" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Open thread" }));
   expect(useRouter.getState().route).toMatchObject({ view: "thread", threadId: "run-thread" });
 });
 
@@ -177,7 +181,7 @@ it("keeps the reason of a failed run that left no thread under its row", async (
     </QueryClientProvider>,
   );
   await screen.findByText("The project folder is gone.");
-  expect(screen.queryByRole("button", { name: "Open run" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open thread" })).toBeNull();
 });
 
 it("retains an edited schedule when a newer version arrives and reloads only on request", async () => {
@@ -187,7 +191,7 @@ it("retains an edited schedule when a newer version arrives and reloads only on 
       <Scheduled />
     </QueryClientProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /Review/ }));
+  fireEvent.click(await screen.findByText("Review"));
   const name = screen.getByPlaceholderText("Nightly dependency check") as HTMLInputElement;
   fireEvent.change(name, { target: { value: "Local edit" } });
   schedule = { ...schedule, title: "Remote edit", version: 2 };
@@ -206,7 +210,7 @@ it("preserves a failed save for retry", async () => {
       <Scheduled />
     </QueryClientProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /Review/ }));
+  fireEvent.click(await screen.findByText("Review"));
   const name = screen.getByPlaceholderText("Nightly dependency check") as HTMLInputElement;
   fireEvent.change(name, { target: { value: "Unsent review" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -234,7 +238,7 @@ it("offers a schedule only the Claude accounts its project uses, moving one save
       <Scheduled />
     </QueryClientProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /Review/ }));
+  fireEvent.click(await screen.findByText("Review"));
   const picker = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Claude account" });
   await waitFor(() => expect([...picker.options].map((option) => option.value)).toEqual(["personal", "client"]));
   expect(picker.value).toBe("personal");
@@ -242,7 +246,7 @@ it("offers a schedule only the Claude accounts its project uses, moving one save
   await waitFor(() => expect(core.call).toHaveBeenCalledWith("schedules.update", expect.objectContaining({ patch: expect.objectContaining({ claudeAccountId: "personal" }) })));
 });
 
-it("lists an automation by what it waits for and does, and holds one an agent wrote under Proposed until it is turned on", async () => {
+it("lists an automation by what sets it off and who acts, and a draft an agent wrote first, which opens on its page", async () => {
   const rule = (more: Partial<Automation>): Automation => ({
     id: "rule",
     projectId: "project",
@@ -253,7 +257,8 @@ it("lists an automation by what it waits for and does, and holds one an agent wr
     enabled: true,
     proposed: false,
     madeBy: null,
-    lastFiredAt: null,
+    lastRun: null,
+    watchingSince: 1,
     problem: null,
     createdAt: 1,
     ...more,
@@ -278,15 +283,69 @@ it("lists an automation by what it waits for and does, and holds one an agent wr
       <Scheduled />
     </QueryClientProvider>,
   );
-  const row = (await screen.findByRole("button", { name: /Fix failed checks/ })).closest<HTMLElement>("[data-automation]")!;
-  expect(within(row).getByText("When checks fail on a pull request from your threads · Start an agent · Project")).toBeTruthy();
-  expect(within(row).getByRole("alert").textContent).toBe("gh: not signed in");
-  const proposed = screen.getByRole("region", { name: /Proposed/ });
-  expect(within(proposed).getByText("An issue was opened")).toBeTruthy();
-  expect(within(proposed).getByText("Create a task in Backlog")).toBeTruthy();
-  expect(within(proposed).queryByText("gh issue list")).toBeNull();
-  fireEvent.click(within(proposed).getByRole("button", { name: "See the check" }));
-  expect(within(proposed).getByText("gh issue list")).toBeTruthy();
-  fireEvent.click(within(proposed).getByRole("button", { name: "Turn on" }));
-  await waitFor(() => expect(core.call).toHaveBeenCalledWith("automations.switch", { id: "proposed", enabled: true }));
+  // The ready-made one of the same name leaves the tray once the list says it is added.
+  const kept = (await screen.findByText("Fix failed checks", { selector: ".schedule-row-name" })).closest<HTMLElement>("[data-automation]")!;
+  expect(kept.querySelector(".schedule-when")!.textContent).toBe("When checks fail on a pull request from your threads → An agent · Project");
+  expect(within(kept).getByText("Needs you")).toBeTruthy();
+  expect(within(kept).getByRole("status").textContent).toBe("gh: not signed in");
+  const draft = screen.getByText("Issues become tasks").closest<HTMLElement>("[data-automation]")!;
+  expect(draft.compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(draft.querySelector(".schedule-when")!.textContent).toBe("When: An issue was opened → New task in Backlog, then an agent · Project");
+  expect(within(draft).getByText("Draft")).toBeTruthy();
+  // A draft is turned on from its page, once read.
+  expect(within(draft).queryByRole("switch")).toBeNull();
+  fireEvent.click(within(draft).getByText("Issues become tasks"));
+  expect(useRouter.getState().route).toEqual({ view: "automation", automationId: "proposed" });
+});
+
+it("sends what a person describes to an agent to draft, and shows the drafting first until it is dismissed", async () => {
+  schedule = savedSchedule();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Scheduled />
+    </QueryClientProvider>,
+  );
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Describe an automation" });
+  await waitFor(() => expect(box.disabled).toBe(false));
+  const words = "When a pull request merges, add it to the changelog";
+  fireEvent.change(box, { target: { value: words } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(core.call).toHaveBeenCalledWith("automations.describe", { projectId: "project", words, choice: null }));
+  await waitFor(() => expect(box.value).toBe(""));
+  described = [{ threadId: "drafting", projectId: "project", words, createdAt: 1 }];
+  await queryClient.invalidateQueries({ queryKey: ["automations.described"] });
+  const row = (await screen.findByText(words)).closest<HTMLElement>("[data-described]")!;
+  expect(row.compareDocumentPosition(screen.getByText("Review")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await within(row).findByText("Codex is drafting it · Project");
+  expect(within(row).getByText("Drafting")).toBeTruthy();
+  fireEvent.click(within(row).getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(core.call).toHaveBeenCalledWith("automations.forget", { threadId: "drafting" }));
+});
+
+it("offers the ready-made automations a project has not added, all of them on request, and opens a rule filled in", async () => {
+  schedule = savedSchedule();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Scheduled />
+    </QueryClientProvider>,
+  );
+  const ready = (await screen.findByText("Ready-made")).closest<HTMLElement>(".automations-ready")!;
+  const names = () => [...ready.querySelectorAll(".automations-ready-name")].map((name) => name.textContent);
+  await waitFor(() => expect(names()).toEqual(["Fix failed checks", "Review new pull requests", "Triage new tasks"]));
+  fireEvent.click(within(ready).getByRole("button", { name: "All 9" }));
+  expect(names()).toHaveLength(9);
+  fireEvent.click(within(ready).getByText("Review new pull requests"));
+  expect(useRouter.getState().route).toEqual({ view: "newautomation", projectId: "project", made: "review_new_pull_requests" });
+});
+
+it("shows every ready-made automation while nothing is set up", async () => {
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Scheduled />
+    </QueryClientProvider>,
+  );
+  const ready = (await screen.findByText("Ready-made")).closest<HTMLElement>(".automations-ready")!;
+  await waitFor(() => expect(ready.querySelectorAll(".automations-ready-name")).toHaveLength(9));
+  expect(within(ready).queryByRole("button", { name: /^All/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /Your automations/ })).toBeNull();
 });

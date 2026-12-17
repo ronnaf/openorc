@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { once } from "node:events";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -10,8 +10,10 @@ export class GitError extends Error {
     readonly code: number | null,
     readonly stderr: string,
     readonly stdout = "",
+    /** Why the program did not start at all, as the system says it, such as ENOENT for one not installed; null once it ran. */
+    readonly notStarted: string | null = null,
   ) {
-    super(`git ${args.join(" ")} failed (${code ?? "signal"}) in ${cwd}: ${stderr.trim() || "no stderr"}`);
+    super(`git ${args.join(" ")} failed (${notStarted ? `did not start: ${notStarted}` : (code ?? "signal")}) in ${cwd}: ${stderr.trim() || "no stderr"}`);
     this.name = "GitError";
   }
 }
@@ -101,7 +103,7 @@ function execute(bin: string, cwd: string, args: string[], options: ExecOptions,
       (error, stdout, stderr) => {
         const code = commandExitCode(error);
         if (error && !(code !== null && okCodes.includes(code))) {
-          reject(new GitError([bin === "git" ? "" : bin, ...args].filter(Boolean), cwd, code, String(stderr), String(stdout)));
+          reject(new GitError([bin === "git" ? "" : bin, ...args].filter(Boolean), cwd, code, String(stderr), String(stdout), notStarted(error)));
           return;
         }
         resolve({ stdout: String(stdout), stderr: String(stderr), code: code ?? 0 });
@@ -112,6 +114,11 @@ function execute(bin: string, cwd: string, args: string[], options: ExecOptions,
       child.stdin?.end(options.input);
     }
   });
+}
+
+/** The system's reason a program could not be started, which comes as its own error before it has any exit code. */
+function notStarted(error: ExecFileException): string | null {
+  return error.syscall?.startsWith("spawn") && typeof error.code === "string" ? error.code : null;
 }
 
 /** A signal or launch error has no numeric exit code; a successful callback means zero. */

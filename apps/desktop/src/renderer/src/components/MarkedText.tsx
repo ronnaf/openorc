@@ -6,6 +6,7 @@ import { markPieces } from "../lib/message-marks";
 import { floatingGround } from "../lib/use-anchor-ground";
 import { ConnectorLogo } from "./ConnectorLogo";
 import { MessageMark } from "./MessageMark";
+import { CanvasLinkAnchor } from "./ThreadImages";
 
 /** What a message's words may name: the agent's skills, and the connectors `@` can name. */
 export interface MarkSources {
@@ -29,11 +30,20 @@ export function useMessageMarks(commands: MarkSources["commands"], mentions: Con
 
 /**
  * A message's words as the composer draws them: each skill it names in blue, at the regular letters' width, and each
- * connector's `@` as its image. A sent message shows them as the composer drew them.
+ * connector's `@` as its image. A sent message shows them as the composer drew them, and its canvas links open their
+ * canvas, unless `inert`, inside a control of its own.
  */
-export function MarkedText({ text, commands, connectors }: { text: string } & MarkSources) {
+export function MarkedText({ text, commands, connectors, inert }: { text: string; inert?: boolean } & MarkSources) {
   const pieces = useMemo(() => markPieces(text, { commands, connectors }), [text, commands, connectors]);
-  return pieces.map((piece, index) => (piece.mark ? <MessageMark key={index} text={piece.text} mark={piece.mark} /> : <span key={index}>{piece.text}</span>));
+  return pieces.map((piece, index) => {
+    if (!piece.mark) return <span key={index}>{piece.text}</span>;
+    if (piece.mark.kind !== "canvas" || inert) return <MessageMark key={index} text={piece.text} mark={piece.mark} />;
+    return (
+      <CanvasLinkAnchor key={index} link={piece.mark} className="mark-link">
+        <MessageMark text={piece.text} mark={piece.mark} />
+      </CanvasLinkAnchor>
+    );
+  });
 }
 
 /** How long the pointer rests on a skill before it says what it is for. */

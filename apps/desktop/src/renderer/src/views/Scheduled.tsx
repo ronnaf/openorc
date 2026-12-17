@@ -9,60 +9,39 @@ import {
   executionModeSettings,
   harnessName,
   type Automation,
-  type BoardColumn,
   type Schedule,
   type WorkspaceMode,
 } from "@openorc/protocol";
 import { useState, type ReactNode } from "react";
 import { ClaudeAccountPicker } from "../components/ClaudeAccountPicker";
+import { ArrowUp } from "../components/icons";
 import { ComposerModelPicker, ModelPicker } from "../components/ModelPicker";
-import { PageFilters } from "../components/PageFilters";
+import { ProjectPicker } from "../components/ProjectPicker";
 import { ScopedTitle } from "../components/ScopedTitle";
 import { TopBar } from "../components/TopBar";
-import { Button, Dialog, Empty, Field, Input, Segmented, Select, Textarea } from "../components/ui";
-import type { RulePreset } from "../lib/automation-draft";
-import { useRpc } from "../lib/client";
+import { Button, Dialog, Field, Input, Select, Textarea, Tooltip } from "../components/ui";
+import { useRpc, useRpcMutation } from "../lib/client";
 import { focusedProject, useLayout } from "../lib/layout";
 import { ClaudeAccountScope } from "../lib/claude-account";
+import { useRouter } from "../lib/router";
 import { useScheduleEditor, type SchedulePreset } from "../lib/use-schedule-editor";
-import { AutomationDialog } from "../components/automations/AutomationDialog";
-import { AutomationRow, ProposedAutomations } from "./automation-rule-rows";
-import { ColumnJobRow, NewAutomationMenu, ReadyMadeAutomations } from "./automation-rows";
+import { AutomationRow, DescribedRow } from "./automation-rule-rows";
+import { ColumnJobRow, NewAutomationMenu, ReadyMadeTray } from "./automation-rows";
 import { intervalLabel, intervals, ScheduleRow } from "./schedule-row";
 import "./pages.css";
+import "./automations-page.css";
 
 function scheduleSubmitLabel(pending: boolean, existing: boolean): string {
   if (pending) return "Saving…";
   return existing ? "Save" : "Create";
 }
 
-const shelfOptions = [
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-] as const;
+/** A schedule's form that is open: for a kept one, or a new one that may start filled in. */
+type Editing = { schedule: Schedule | null; preset?: SchedulePreset | undefined };
 
-type ScheduleShelf = (typeof shelfOptions)[number]["value"];
-/** The form that is open: a schedule's or a rule's, each for a kept one or a new one that may start filled in. */
-type Editing = { kind: "schedule"; schedule: Schedule | null; preset?: SchedulePreset | undefined } | { kind: "rule"; automation: Automation | null; preset?: RulePreset | undefined };
+const NO_FOLDER = "Add a project with a folder on this Mac to automate it.";
 
-/**
- * The list area: loading, what agents proposed, the rows in one tile (rules, schedules, then each board's column jobs),
- * and under the active ones the ready-made automations. A tab with nothing on it says so only once there is something
- * on the other. A failed load keeps its rows.
- */
-function automationListBody(input: { loading: boolean; total: number; rows: ReactNode[]; shelf: ScheduleShelf; proposed: ReactNode; readyMade: ReactNode }): ReactNode {
-  if (input.loading) return <p className="px-2 py-3 text-sm text-ink-3">Loading automations…</p>;
-  if (input.rows.length === 0 && input.total > 0 && input.shelf === "paused") return <Empty title="No paused automations" />;
-  return (
-    <div className="schedule-list flex-1 min-h-0 overflow-y-auto pb-6">
-      {input.shelf === "active" ? input.proposed : null}
-      {input.rows.length > 0 ? <div className="schedule-tile">{input.rows}</div> : null}
-      {input.shelf === "active" ? input.readyMade : null}
-    </div>
-  );
-}
-
-/** The automations, schedules and column jobs of the project in scope, or of every project of the space. */
+/** The automations, schedules and column jobs of the project in scope, or of every project of the space, and the ones being drafted. */
 function useAutomations(projectId: string | null) {
   const spaceId = useSpaceNavigation((state) => state.current);
   const projects = useSpaceProjects(true);
@@ -70,98 +49,178 @@ function useAutomations(projectId: string | null) {
   const schedules = useRpc("schedules.list", scope);
   const jobs = useRpc("board.jobs", scope);
   const rules = useRpc("automations.list", scope);
+  const described = useRpc("automations.described", scope);
   const inSpace = (id: string) => !spaceId || Boolean(projects.data?.some((project) => project.id === id));
-  const queries = [schedules, jobs, rules, projects];
+  const queries = [schedules, jobs, rules, described, projects];
   return {
     projects: projects.data ?? [],
     schedules: (schedules.data ?? []).filter((schedule) => !schedule.retiredTeam && inSpace(schedule.projectId)),
     jobs: (jobs.data ?? []).filter((column) => inSpace(column.projectId)),
     rules: (rules.data ?? []).filter((automation) => inSpace(automation.projectId)),
+    described: (described.data ?? []).filter((draft) => inSpace(draft.projectId)),
     loading: schedules.isLoading || jobs.isLoading || rules.isLoading,
     error: queries.find((query) => query.error)?.error?.message ?? null,
     retry: () => queries.forEach((query) => void query.refetch()),
   };
 }
 
-/** Everything that starts work by itself: rules that wait for something to happen, prompts on a timer, and the agents a board's columns start, with ready-made ones to add. */
-export function Scheduled() {
-  const projectId = useLayout(focusedProject);
-  const { projects, schedules, jobs, rules, loading, error, retry } = useAutomations(projectId);
-  const [editing, setEditing] = useState<Editing | null>(null);
-  const [shelf, setShelf] = useState<ScheduleShelf>("active");
-  const on = shelf === "active";
+/**
+ * The box to describe an automation in the person's own words, for an agent to draft in a thread of its own, over the
+ * tray of ready-made ones. Enter sends; the drafting shows at the top of the list.
+ */
+function DescribeBox({ projectId, children }: { projectId: string | null; children: ReactNode }) {
+  const [words, setWords] = useState("");
+  const describe = useRpcMutation("automations.describe");
+  const said = words.trim();
+  const send = () => {
+    if (!said || !projectId || describe.isPending) return;
+    describe.mutate({ projectId, words: said, choice: null }, { onSuccess: () => setWords("") });
+  };
+  return (
+    <section className="automations-describe" aria-label="Describe an automation">
+      <div className="composer-shell">
+        <textarea
+          className="automations-describe-input native-field"
+          rows={2}
+          maxLength={2000}
+          aria-label="Describe an automation"
+          value={words}
+          disabled={!projectId}
+          placeholder={projectId ? "When a pull request merges, add it to the changelog" : NO_FOLDER}
+          onChange={(event) => setWords(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            send();
+          }}
+        />
+        <div className="automations-describe-bar">
+          {describe.error ? (
+            <p className="automations-describe-error" role="alert">
+              {describe.error.message}
+            </p>
+          ) : null}
+          <Tooltip label="Draft it">
+            <button type="button" className="composer-send" aria-label="Draft it" disabled={!said || !projectId || describe.isPending} onClick={send}>
+              <ArrowUp size={18} />
+            </button>
+          </Tooltip>
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** The rows of the list: what is being drafted, the drafts agents wrote, what runs, then what is paused. */
+function listRows({
+  rules,
+  schedules,
+  jobs,
+  described,
+  projectName,
+  onSchedule,
+}: Pick<ReturnType<typeof useAutomations>, "rules" | "schedules" | "jobs" | "described"> & { projectName: (id: string) => string | undefined; onSchedule: (schedule: Schedule) => void }): ReactNode[] {
+  const rule = (automation: Automation) => <AutomationRow key={automation.id} automation={automation} projectName={projectName(automation.projectId)} />;
   const kept = rules.filter((automation) => !automation.proposed);
-  const jobsShown: BoardColumn[] = jobs.filter((column) => column.jobEnabled === on);
-  const nameOf = (id: string) => (projectId ? undefined : projects.find((project) => project.id === id)?.name);
-  const firstProject = projectId ?? projects[0]?.id ?? "";
+  const shelf = (on: boolean) => [
+    ...kept.filter((automation) => automation.enabled === on).map(rule),
+    ...schedules
+      .filter((schedule) => schedule.enabled === on)
+      .map((schedule) => <ScheduleRow key={schedule.id} schedule={schedule} projectName={projectName(schedule.projectId)} onEdit={() => onSchedule(schedule)} />),
+    ...jobs.filter((column) => column.jobEnabled === on).map((column) => <ColumnJobRow key={column.id} column={column} projectName={projectName(column.projectId)} />),
+  ];
+  return [
+    ...described.map((draft) => <DescribedRow key={draft.threadId} described={draft} projectName={projectName(draft.projectId)} />),
+    ...rules.filter((automation) => automation.proposed).map(rule),
+    ...shelf(true),
+    ...shelf(false),
+  ];
+}
+
+/** The project the question names: the sidebar's, else the one chosen here, else the first. */
+function questionProject(local: readonly { id: string }[], focused: string | null, asked: string | null): string | null {
+  return local.find((project) => project.id === focused)?.id ?? local.find((project) => project.id === asked)?.id ?? local[0]?.id ?? null;
+}
+
+/**
+ * Everything that starts work by itself. The page asks what should run on its own in a project, to be described in
+ * words for an agent to draft or picked from the ready-made ones, then lists the automations, schedules and column
+ * agents of the project in scope, or of every project.
+ */
+export function Scheduled() {
+  const focused = useLayout(focusedProject);
+  const { projects, schedules, jobs, rules, described, loading, error, retry } = useAutomations(focused);
+  const local = projects.filter((project) => project.rootPath);
+  // Choosing the question's project brings a focused sidebar along.
+  const [asked, setAsked] = useState<string | null>(null);
+  const question = questionProject(local, focused, asked);
+  const ask = (id: string) => {
+    useLayout.getState().followProject(id);
+    setAsked(id);
+  };
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const projectName = (id: string) => (focused ? undefined : projects.find((project) => project.id === id)?.name);
+  const newRule = (made?: string) => question && useRouter.getState().navigate({ view: "newautomation", projectId: question, ...(made ? { made } : {}) });
+  const rows = listRows({ rules, schedules, jobs, described, projectName, onSchedule: (schedule) => setEditing({ schedule }) });
   return (
     <>
-      <TopBar
-        actions={
-          <NewAutomationMenu
-            disabled={projects.length === 0}
-            projectId={projectId}
-            boardProjects={projects.filter((project) => project.rootPath)}
-            onRule={() => setEditing({ kind: "rule", automation: null })}
-            onSchedule={() => setEditing({ kind: "schedule", schedule: null })}
-          />
-        }
-      >
+      <TopBar actions={<NewAutomationMenu disabled={projects.length === 0} projectId={focused} boardProjects={local} onRule={() => newRule()} onSchedule={() => setEditing({ schedule: null })} />}>
         <ScopedTitle>Automations</ScopedTitle>
       </TopBar>
-      <div className="page-column list-page schedules-page">
-        <PageFilters tabs={<Segmented label="Automation filter" value={shelf} onChange={setShelf} options={shelfOptions} />} />
-        {error ? (
-          <div className="px-2 pb-3 text-sm text-bad" role="alert">
-            {error}{" "}
-            <Button size="sm" onClick={retry}>
-              Retry
-            </Button>
-          </div>
-        ) : null}
-        {automationListBody({
-          loading,
-          total: schedules.length + jobs.length + kept.length,
-          rows: [
-            ...kept
-              .filter((automation) => automation.enabled === on)
-              .map((automation) => <AutomationRow key={automation.id} automation={automation} projectName={nameOf(automation.projectId)} onEdit={() => setEditing({ kind: "rule", automation })} />),
-            ...schedules
-              .filter((schedule) => schedule.enabled === on)
-              .map((schedule) => <ScheduleRow key={schedule.id} schedule={schedule} projectName={nameOf(schedule.projectId)} onEdit={() => setEditing({ kind: "schedule", schedule })} />),
-            ...jobsShown.map((column) => <ColumnJobRow key={column.id} column={column} projectName={nameOf(column.projectId)} />),
-          ],
-          shelf,
-          proposed: <ProposedAutomations automations={rules.filter((automation) => automation.proposed)} projectName={nameOf} />,
-          readyMade: (
-            <ReadyMadeAutomations
-              projectId={projectId}
-              projects={projects.filter((project) => project.rootPath)}
+      <div className="automations-scroll">
+        <div className="automations-column">
+          <h1 className="automations-question">
+            What should run on its own
+            {question ? (
+              <>
+                {" in "}
+                <span className="new-thread-question-name">
+                  <ProjectPicker projectId={question} projects={local} onProject={ask} />?
+                </span>
+              </>
+            ) : (
+              "?"
+            )}
+          </h1>
+          <DescribeBox projectId={question}>
+            <ReadyMadeTray
+              projectId={question}
               jobs={jobs}
-              rules={kept}
-              onSchedule={(preset) => setEditing({ kind: "schedule", schedule: null, preset })}
-              onRule={(made) => setEditing({ kind: "rule", automation: null, preset: { made } })}
+              rules={rules}
+              schedules={schedules}
+              open={!loading && rows.length === 0}
+              onRule={(made) => newRule(made.id)}
+              onSchedule={(made) => setEditing({ schedule: null, preset: { name: made.name, prompt: made.prompt, everyMinutes: made.everyMinutes } })}
             />
-          ),
-        })}
+          </DescribeBox>
+          {error ? (
+            <div className="mt-4 text-sm text-bad" role="alert">
+              {error}{" "}
+              <Button size="sm" onClick={retry}>
+                Retry
+              </Button>
+            </div>
+          ) : null}
+          {loading ? <p className="mt-9 text-sm text-ink-3">Loading automations…</p> : null}
+          {rows.length > 0 ? (
+            <section aria-labelledby="automations-list-heading">
+              <h2 id="automations-list-heading" className="automation-heading automations-list-heading">
+                Your automations <span className="tabular text-ink-4">{rows.length}</span>
+              </h2>
+              <div className="schedule-tile">{rows}</div>
+            </section>
+          ) : null}
+        </div>
       </div>
-      {editing?.kind === "schedule" ? (
+      {editing ? (
         <ScheduleDialog
           key={editing.schedule ? `${editing.schedule.id}:${editing.schedule.version}` : `new:${editing.preset?.name ?? ""}`}
           schedule={editing.schedule}
           latest={editing.schedule ? schedules.find((item) => item.id === editing.schedule!.id) : undefined}
-          projectId={firstProject}
+          projectId={question ?? projects[0]?.id ?? ""}
           preset={editing.schedule ? undefined : editing.preset}
-          onReload={(schedule) => setEditing({ kind: "schedule", schedule })}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
-      {editing?.kind === "rule" ? (
-        <AutomationDialog
-          key={editing.automation?.id ?? `new:${editing.preset?.made?.id ?? ""}`}
-          automation={editing.automation}
-          projectId={firstProject}
-          preset={editing.preset}
+          onReload={(schedule) => setEditing({ schedule })}
           onClose={() => setEditing(null)}
         />
       ) : null}

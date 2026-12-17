@@ -24,11 +24,15 @@ const done = (turn: string, text: string | null, outcome = "success"): EndRow =>
   startedAt: 1_000,
   durationMs: 41_000,
   outcome,
+  work: "working",
+  asking: null,
   text,
 });
 const running = (turn: string): EndRow => ({ ...done(turn, null), live: true, durationMs: undefined, outcome: undefined });
 const actions = (turn: string, text: string) => done(turn, text);
 const copy = () => act(async () => fireEvent.click(screen.getByRole("button")));
+/** What the end's pill says, its words and time together. */
+const said = () => screen.getByText(/^(Working|Writing|Needs|Done|Stopped)/).textContent;
 const label = () => screen.getByRole("button").getAttribute("aria-label");
 
 it("says Copied only on the reply it copied, in a view the list recycles for another reply and back", async () => {
@@ -65,13 +69,13 @@ const height = (view: ReturnType<typeof render>) => flatStyle(nativeProps.get(vi
 it("says where a running turn stands at the same height it keeps once done, where the words swap in place for the time it took and Copy", () => {
   vi.setSystemTime(13_000);
   const view = render(<TurnEnd row={running("a")} />);
-  expect(screen.getByText("Working 12s")).toBeTruthy();
+  expect(said()).toBe("Working 12s");
   expect(screen.queryByRole("button")).toBeNull();
   expect(height(view)).toBe(FIXED_HEIGHT.end);
   view.rerender(<TurnEnd row={{ ...running("a"), writing: true }} />);
-  expect(screen.getByText("Writing")).toBeTruthy();
+  expect(said()).toBe("Writing");
   view.rerender(<TurnEnd row={done("a", "Done.")} />);
-  expect(screen.getByText("Worked for 41s")).toBeTruthy();
+  expect(said()).toBe("Done in 41s");
   expect(label()).toBe("Copy message");
   expect(height(view)).toBe(FIXED_HEIGHT.end);
   expect(rising()).toBe(true);
@@ -85,9 +89,17 @@ it("swaps nothing in a view the list hands from a running turn to a finished one
 
 it("keeps saying a turn failed, in the bad tone, or stopped, with Copy for what it said", () => {
   const view = render(<TurnEnd row={done("a", null, "error")} />);
-  expect(nativeProps.get(screen.getByText("Failed after 41s"))?.className).toContain("text-bad");
+  expect(nativeProps.get(screen.getByText("Stopped on an error"))?.className).toContain("text-bad");
   expect(screen.queryByRole("button")).toBeNull();
   view.rerender(<TurnEnd row={done("b", "Half done.", "cancelled")} />);
-  expect(nativeProps.get(screen.getByText("Stopped after 41s"))?.className).toContain("text-ink-4");
+  expect(said()).toBe("Stopped after 41s");
+  expect(nativeProps.get(screen.getByText("Stopped after"))?.className).toContain("text-ink-4");
   expect(label()).toBe("Copy message");
+});
+
+it("asks for the reader's input in amber while a running turn waits on them, its mark the ask's", () => {
+  vi.setSystemTime(13_000);
+  render(<TurnEnd row={{ ...running("a"), asking: "question" }} />);
+  const words = screen.getByText("Needs your input");
+  expect(nativeProps.get(words)?.className).toContain("text-warn");
 });

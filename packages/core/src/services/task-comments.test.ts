@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { claudeAccounts, taskComments, runs, threads, tasks, settings } from "@o
 import { git, commitAll } from "@openorc/git";
 import { defaultOrclingLook, isHarnessId, type RunSpec, type CommentRecipient, type AgentEvent } from "@openorc/protocol";
 import { OpenOrc } from "../openorc.js";
+import { removeAccount } from "./project-claude-accounts.js";
 import { inheritedProbe } from "./shell-environment.js";
 import { rpcClient } from "../rpc-test-client.js";
 
@@ -142,6 +143,17 @@ it.each(["omp", "cursor", "pi", "antigravity"] as const)("lets %s participate in
   await finish(next.runId!);
 });
 
+it("answers a task a pull request review made in the review's copy, guarded as someone else's code", async () => {
+  const copy = await realpath(await mkdtemp(path.join(dataRoot, "review-copy-")));
+  const review = threads.insert(core.db, { projectId: tasks.get(core.db, taskId)!.projectId, title: "Review #7", agent: "claude", model: null, mode: "act", permissionMode: "autonomous" });
+  threads.update(core.db, review.id, { worktreePath: copy, baseSha: "a".repeat(40) });
+  tasks.update(core.db, taskId, { threadId: review.id });
+  const c = await post("How would you implement this?");
+  const { spec } = sessions.get((await response(c.id)).runId!)!;
+  expect(spec.cwd).toBe(copy);
+  expect(spec.untrustedCheckout).toBe(true);
+});
+
 it("explains an unsupported discussion mode before saving a comment or launching an agent", async () => {
   await expect(post("Compare the options", [{ ...recipient, agent: "fx" }])).rejects.toThrow("fx does not expose a read-only Plan mode");
   expect(taskComments.list(core.db, taskId).comments).toHaveLength(0);
@@ -275,6 +287,24 @@ it.each(["claude"] as const)("resumes %s's existing session when replying to its
   const b = await response(next.id);
   expect(sessions.get(b.runId!)!.spec).toMatchObject({ resumeSessionId: sessionId, mode: "plan", permissionMode: "review" });
   expect(sessions.get(b.runId!)!.spec.internalMcp?.toolNames).toEqual(["ask_user", "approve", "task_comment_intent"]);
+  await finish(b.runId!);
+});
+
+it("starts Claude's reply over on the task's account once the account its earlier reply ran on was removed", async () => {
+  const target = { ...recipient, agent: "claude" as const };
+  const work = claudeAccounts.add(core.db, "Work").id;
+  claudeAccounts.update(core.db, { id: work, makeDefault: true });
+  const c = await post("How would you implement this?", [target]);
+  const a = await response(c.id);
+  announceSession(a.runId!);
+  await finish(a.runId!);
+  expect(runs.get(core.db, a.runId!)?.claudeAccountId).toBe(work);
+  removeAccount(core.db, work);
+
+  const next = await post("What about the alternative?", [target], crypto.randomUUID(), a.id);
+  const b = await response(next.id);
+  expect(sessions.get(b.runId!)!.spec.resumeSessionId).toBeUndefined();
+  expect(runs.get(core.db, b.runId!)?.claudeAccountId).toBe(claudeAccounts.defaultId(core.db));
   await finish(b.runId!);
 });
 

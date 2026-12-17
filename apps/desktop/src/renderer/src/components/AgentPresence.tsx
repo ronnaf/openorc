@@ -1,30 +1,17 @@
 import { useContext } from "react";
 import { ConversationVoice } from "../lib/turn-authors";
-import { useTicking, workDuration } from "@openorc/client";
-import { AgentOrb } from "./AgentOrb";
-
-/** Seconds since `since`, ticking only while `active`; a resting orb needs no timer. */
-function useElapsed(active: boolean, since: number | undefined): string | null {
-  const now = useTicking(active);
-  return active && since !== undefined ? workDuration(Math.max(1000, now - since)) : null;
-}
 
 /**
- * Whoever is on the other end, at the tail of the conversation. It does not
- * come and go with a turn: it rests between them and stirs while one runs, so
- * the conversation always ends in the agent rather than in whatever step
- * happened last. A turn's head says how long it has been going; a team, whose
- * turns have no head, passes `since` for the clock here.
+ * The Orcling working here, at the tail of the conversation: it rests between turns and stirs while one runs. A
+ * conversation without one ends in its last turn's state instead, which says the same.
  */
-export function AgentPresence({ working, since }: { working: boolean; since?: number | undefined }) {
-  const elapsed = useElapsed(working, since);
+export function AgentPresence({ working }: { working: boolean }) {
   const { face, chat } = useContext(ConversationVoice);
   // A chat with an Orcling shows it typing instead.
-  if (chat) return null;
+  if (chat || !face) return null;
   return (
     <div className="transcript-block agent-presence" data-state={working ? "running" : "idle"} role="status">
-      {face ? face(working) : <AgentOrb state={working ? "thinking" : "idle"} />}
-      {elapsed ? <span>Working for {elapsed}</span> : null}
+      {face(working)}
     </div>
   );
 }

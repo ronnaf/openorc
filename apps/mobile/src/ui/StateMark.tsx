@@ -22,16 +22,16 @@ function loop(frames: DotFrame[], color: string, ground: string) {
 
 /**
  * A state mark at `size` points: its dots, each a disc playing its own loop on the UI thread, in the theme's colour
- * for what the mark says. Under reduced motion a moving mark holds its most telling moment. It is decoration: what it
- * says is in its row's label.
+ * for what the mark says, or in `ink` when its place says more. Under reduced motion, or `still`, a moving mark holds
+ * its most telling moment. It is decoration: what it says is in its row's label.
  */
-export const StateMark = memo(function StateMark({ motion, size = 20 }: { motion: MarkMotion; size?: number }) {
+export const StateMark = memo(function StateMark({ motion, size = 20, still = false, ink }: { motion: MarkMotion; size?: number; still?: boolean; ink?: keyof Palette }) {
   const colors = useColors();
-  const still = useReducedMotion();
+  const reduced = useReducedMotion();
   const unit = size / 24;
   const rest = restMoment(motion);
-  const moving = motion.period > 0 && !still;
-  const color = colors[ROLES[motion.tone]];
+  const moving = motion.period > 0 && !reduced && !still;
+  const color = colors[ink ?? ROLES[motion.tone]];
   return (
     <View pointerEvents="none" style={{ width: size, height: size }}>
       {motion.dots.map((dot, index) => {
@@ -62,4 +62,9 @@ export const StateMark = memo(function StateMark({ motion, size = 20 }: { motion
  */
 export function WorkingMark({ kind = "working", size = 16 }: { kind?: ThreadMarkKind; size?: number }) {
   return <StateMark motion={threadMarkMotion(kind)} size={size} />;
+}
+
+/** Something finished, as the whole cube held still and quiet: an agent's run. */
+export function DoneMark({ size = 16 }: { size?: number }) {
+  return <StateMark motion={threadMarkMotion("done")} still ink="ink-3" size={size} />;
 }

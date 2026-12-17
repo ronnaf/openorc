@@ -7,7 +7,6 @@ import { ThreadMedia } from "./ThreadImages";
 import { TranscriptContents } from "./Transcript";
 
 vi.mock("../lib/rpc", () => ({ core: { call: vi.fn(), onReady: vi.fn(), onPush: () => () => {} } }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 vi.mock("./TaskCard", () => ({ TaskCard: () => null }));
 vi.mock("./QuestionCard", () => ({ QuestionCard: () => null }));
 

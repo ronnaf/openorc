@@ -470,6 +470,9 @@ const pushes: { [T in Broadcast["type"]]: (push: Extract<Broadcast, { type: T }>
   "bench.done": () => null,
   // The phone has no Device panel.
   "device.panel": () => null,
+  // Nor a canvas: its edits and the panel it opens are the Mac's windows' alone.
+  "canvas.change": () => null,
+  "canvas.panel": () => null,
   // Nor a cloud thread's terminal: its output is the Mac's windows' alone.
   "hosted.terminal": () => null,
   // Not forwarded whole: RemoteAccess tells each phone only of the runs it follows, and phones hear the brain themselves.

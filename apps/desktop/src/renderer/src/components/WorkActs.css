@@ -1,5 +1,5 @@
 /* Everything a step did, a line each: what it was, what it touched, how it came out. A finished thing is one quiet
-   line; the one under way, or one the reader pressed, opens on a piece of its own and is drawn as what it is. */
+   line; the one under way, or one the reader pressed, opens under its line and is drawn as what it is. */
 .work-acts {
   display: grid;
   min-width: 0;
@@ -12,10 +12,7 @@
 }
 .work-act {
   min-width: 0;
-  border-radius: var(--radius-5xl);
   transition:
-    background-color var(--duration-resize) var(--ease-out),
-    margin-block var(--duration-resize) var(--ease-out),
     opacity var(--duration-arrive) var(--ease-out),
     filter var(--duration-arrive) var(--ease-out),
     translate var(--duration-arrive) var(--ease-out);
@@ -27,9 +24,55 @@
     translate: 0 var(--arrive-rise);
   }
 }
-.work-act[data-open] {
-  margin-block: 4px 6px;
-  background: var(--surface);
+/* In a step, a line's mark starts on the edge the agent's words start on, and stays quiet beside its words. */
+.work-lines .work-act .work-chip-icon {
+  color: var(--line-number);
+}
+/* Opened from its sentence, a finished step's lines are rows in one outline, a hairline between each. The outline
+   clips what opens in it to its corners, so a row's ring draws inside the row. */
+.work-acts[data-outline] .work-act-head:focus-visible,
+.work-acts[data-outline] .work-act-head > a:focus-visible {
+  outline-offset: -2px;
+}
+/* Each row is the 36px of a row in a piece: the 30px line and 3px over and under it. */
+.work-acts[data-outline] > .work-act {
+  margin: 0;
+  padding: 3px 16px;
+}
+.work-acts[data-outline] > .work-act + .work-act {
+  border-top: var(--hairline) solid var(--line);
+}
+/* Inside an outline a call's body clips at its own edge as it opens, so nothing paints past the outline; sideways it
+   still reaches, for the hover fills of what it holds. */
+.work-acts[data-outline] > .work-act > .work-act-body {
+  padding-left: 0;
+  padding-bottom: 13px;
+  overflow-x: visible;
+  overflow-clip-margin: 0;
+}
+/* What ends a turn's work while it runs keeps no room of its own under it, so the turn's pill sits the turn's gap
+   below it, as it does once the turn is done. */
+.work-lines > .work-line:last-child > .work-opened:last-child > .work-acts:not([data-outline]):last-child > .work-act:last-child > .work-act-body {
+  padding-bottom: 0;
+}
+.work-lines > .work-line:last-child > .work-live:last-child > .work-live-thought {
+  margin-bottom: 0;
+}
+/* A finished step's one line reads as the sentence it stands for: on the step's edge, in the sentence's quiet ink,
+   brightening as a sentence does when pressed or open. */
+.work-act[data-said] .work-act-head {
+  color: var(--ink-4);
+}
+.work-act[data-said] .work-act-head :is(.work-act-verb, .work-act-name) {
+  color: inherit;
+}
+.work-act[data-said] button.work-act-head:hover,
+.work-act[data-said] .work-act-head > a:hover,
+.work-act[data-said][data-open] .work-act-head {
+  color: var(--ink-2);
+}
+.work-act[data-said] > .work-act-body {
+  padding-left: 0;
 }
 .work-act-head,
 .work-act-head > a {
@@ -48,15 +91,10 @@
   line-height: var(--leading-21);
   color: var(--ink-3);
   text-align: left;
-  transition:
-    color var(--duration-quick) var(--ease-out),
-    padding var(--duration-resize) var(--ease-out);
+  transition: color var(--duration-quick) var(--ease-out);
 }
 .work-act-head > a {
   flex: 1;
-}
-.work-act[data-open] > .work-act-head {
-  padding: 10px 14px 4px 12px;
 }
 .work-act-head:focus-visible,
 .work-act-head > a:focus-visible {
@@ -64,7 +102,7 @@
   outline-offset: 2px;
 }
 .work-act-words {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -89,11 +127,26 @@ button.work-act-head:hover .work-act-name,
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
+/* Code in a row's words, or in the live line's, reads as a command's name does: mono in the line's own ink with no
+   ground of its own, so it brightens with the row, the ellipsis cuts it cleanly and the shimmer runs through it. */
+.work-act-words .inline-code,
+.work-live-words .inline-code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--text-xs);
+}
+.work-act-head > .work-chevron {
+  flex-shrink: 0;
+  margin-left: -4px;
+  color: var(--ink-4);
+}
 .work-act-result {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
   font-size: var(--text-xs);
   color: var(--ink-4);
   font-variant-numeric: tabular-nums;
@@ -104,96 +157,166 @@ button.work-act-head:hover .work-act-name,
 /* The thing itself, under its line and in line with its words. */
 .work-act-body {
   min-width: 0;
-  padding: 4px 14px 14px 36px;
+  padding: 4px 0 10px 26px;
 }
-.work-act-body > :is(.work-edit-lines, .work-results, .work-quote, .work-found, .work-thoughts) {
+.work-act-body > :is(.work-results, .work-quote) {
   padding-left: 0;
 }
-/* The call itself, kept inside the piece however long its lines run. */
+/* Under an opened line, a list of files steps as a search's file rows do. */
+.work-act-body .work-chips {
+  gap: 0;
+}
+.work-act-body .work-chip {
+  height: 24px;
+}
+/* The call itself, kept in the column however long its lines run. */
 .work-act-call {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
-/* A command as it ran. It reaches back to the piece's edge, under the line's mark. */
-.work-run {
-  display: grid;
+/* The pictures a line looked at: small, side by side, wrapping; each opens whole. They sit on the call's own room,
+   without the margins a picture keeps among a reply's words. */
+.work-pictures {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
-  margin-left: -24px;
 }
-/* The way to everything it printed, in line with the results above it. */
-.work-run-whole {
-  justify-self: start;
-  margin-left: 24px;
+.work-pictures > * {
+  margin-block: 0;
 }
-/* The command under what it printed, as the steps it ran, on a soft field. */
-.work-run-command {
-  padding: 6px 12px;
-  border-radius: var(--radius-lg);
-  background: var(--control-fill);
+
+/* A command as it ran: its outline, then anything its output was read into. */
+.work-run {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
 }
-/* What it printed, on a small screen that stays ink in both themes: a pass in green, a failure in red. */
-.work-screen {
-  --screen: #0c0c0d;
-  --screen-ink: #d8d8d8;
-  --screen-quiet: #7d7d7d;
+/* A failed read: what it read, then each call that failed as it ran. */
+.work-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+/* The command and what it printed share one outline, a hairline between them. */
+.work-console {
   display: grid;
   min-width: 0;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--screen);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-22);
-  color: var(--screen-ink);
 }
-/* On the dark theme the screen is black outright, so it stands apart from the piece and the command's field. */
-.dark .work-screen {
-  --screen: #000;
+.work-console > * + * {
+  border-top: var(--hairline) solid var(--line);
 }
-.work-screen > span {
+/* The command as written: a `$` before each step in the syntax palette, a wrapped line hanging under its own start. */
+.work-command {
+  display: grid;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 10px 14px;
+  color: var(--ink);
+}
+.work-command-line {
+  margin: 0;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-command [data-tone="program"] {
+  color: var(--syntax-structure);
+}
+.work-command [data-tone="flag"] {
+  color: var(--syntax-name);
+}
+.work-command [data-tone="value"] {
+  color: var(--syntax-value);
+}
+.work-command :is([data-tone="operator"], [data-tone="comment"]) {
+  color: var(--syntax-comment);
+}
+/* A script a step fed in sits under the step, in line with its words. */
+.work-command .tool-view-script {
+  margin: 2px 0 6px 2ch;
+}
+/* What it printed, plain under the command; the earlier lines wait behind a line of their own. A line wider than the
+   box runs on past its edge, which fades while there is more of it to scroll to. */
+.work-output {
+  display: grid;
+  min-width: 0;
+  padding: 10px 14px;
+}
+/* Opened, the line that held the earlier lines back gives its row to them and blurs away over the first of them as they
+   grow in where it stood. */
+.work-output > .more-lines {
+  transition:
+    color var(--duration-quick) var(--ease-out),
+    opacity var(--duration-leave) var(--ease-out),
+    filter var(--duration-leave) var(--ease-out),
+    display var(--duration-leave) allow-discrete;
+}
+.work-output > .more-lines[hidden] {
+  grid-area: 1 / 1;
+  align-self: start;
+  opacity: 0;
+  filter: blur(var(--arrive-blur));
+}
+.work-output > .more-lines[hidden] + .work-output-room {
+  grid-area: 1 / 1;
+}
+/* Each row takes its whole height, so a capped room scrolls instead of squeezing the earlier lines into what the newest
+   leave. */
+.work-output-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  overflow-x: auto;
+  scrollbar-width: none;
+  color: var(--ink-2);
+}
+/* Everything it printed scrolls in a room of its own, whole lines tall, fading at an edge with more past it as every
+   scroller does. */
+.work-output[data-whole] > .work-output-room {
+  max-height: calc(var(--leading-22) * 21);
+}
+.work-output-lines span {
   white-space: pre;
   transition:
     opacity var(--duration-arrive) var(--ease-out),
     translate var(--duration-arrive) var(--ease-out);
 }
 @starting-style {
-  [data-arrivals] .work-screen[data-live] > span {
+  [data-arrivals] .work-output[data-live] .work-output-lines > span {
     opacity: 0;
     translate: 0 var(--arrive-rise);
   }
 }
-.work-screen > [data-tone="ok"] {
-  color: #6fcf9c;
+/* Opened, the lines held back take the place of the line that counted them, which blurs away over the first of them,
+   while the box grows to its room (see Printed): the box's edge carries the motion, so the lines draw at once. */
+.work-output-held {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
-.work-screen > [data-tone="bad"] {
-  color: #ee8a8a;
+.work-output-lines [data-tone="ok"] {
+  color: var(--ok);
 }
-.work-screen-more {
-  justify-self: start;
-  margin-bottom: 4px;
-  color: var(--screen-quiet);
-  transition: color var(--duration-quick) var(--ease-out);
+/* A failure wraps to read in full; every other line keeps to one row. */
+.work-output-lines [data-tone="bad"] {
+  color: var(--bad);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.work-screen-more:hover {
-  color: var(--screen-ink);
-}
-.work-screen-more:focus-visible {
-  outline: 2px solid var(--screen-quiet);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-/* While the command runs, the screen waits on a fresh line. */
-.work-screen > .work-screen-caret {
+/* While the command runs, what it prints waits on a fresh line. */
+.work-output-lines > .work-output-caret {
   width: 7px;
   height: 13px;
-  margin-top: 3px;
-  background: var(--screen-ink);
+  margin-top: 4px;
+  background: var(--ink-3);
   animation: work-caret 1s steps(2, start) infinite;
 }
 @keyframes work-caret {
@@ -202,9 +325,121 @@ button.work-act-head:hover .work-act-name,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .work-screen > .work-screen-caret {
+  .work-output-lines > .work-output-caret {
     animation: none;
   }
+}
+
+/* An edit as a diff in an outline: each row tinted by what it did, its sign and line number in quiet columns. */
+.work-diff {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+/* The outline's breathing room belongs to the first and last rows, so a tinted row runs to its edge. */
+.work-diff-row:first-child {
+  padding-top: 6px;
+}
+.work-diff-row:last-child {
+  padding-bottom: 6px;
+}
+/* A long diff shows its first lines and fades out into the line that opens the rest. Its words start where the code
+   does, its chevron in the column before them: numbers take 4ch, then signs 3ch or a 2ch space. The columns are
+   counted on the chevron, which is set in the code's face, so they are the code's characters and not the words'. */
+@property --diff-fade {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+.work-diff > .work-diff-rows {
+  overflow-y: clip;
+  mask-image: linear-gradient(to bottom, #000 var(--diff-fade), transparent);
+  transition:
+    height var(--duration-resize) var(--ease-out),
+    --diff-fade var(--duration-resize) var(--ease-out);
+}
+.work-diff[data-folded] > .work-diff-rows {
+  height: var(--diff-cut, auto);
+  --diff-fade: 55%;
+}
+.work-diff > .more-lines {
+  margin: 0 0 6px 4px;
+}
+/* What an opened diff left undrawn, as a link to the file, in the words' quiet face. */
+.work-diff-rest {
+  margin: 0 0 6px 12px;
+  font-size: var(--text-xs);
+  line-height: var(--leading-22);
+  color: var(--ink-4);
+}
+.work-diff-rest > a:hover {
+  color: var(--ink-2);
+}
+.work-diff:has(> [data-signed]) > .more-lines svg {
+  margin-inline: 0.5ch;
+}
+.work-diff:has(> [data-numbered]) > .more-lines svg {
+  margin-left: 4ch;
+}
+.work-diff:has(> [data-numbered][data-signed]) > .more-lines svg {
+  margin-inline: 4.5ch 0.5ch;
+}
+.work-diff-rows {
+  display: grid;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-22);
+  color: var(--ink);
+  tab-size: 4;
+}
+.work-diff-row {
+  display: flex;
+  min-width: 0;
+  padding-left: 4px;
+}
+.work-diff-row[data-parted] {
+  margin-top: 10px;
+}
+.work-diff-row[data-sign="+"] {
+  background: var(--ok-soft);
+}
+.work-diff-row[data-sign="-"] {
+  background: var(--bad-soft);
+}
+.work-diff-number {
+  flex: none;
+  width: 4ch;
+  text-align: right;
+  color: var(--line-number);
+  user-select: none;
+}
+/* A file shown whole has no signs: its numbers keep a sign's width from the code. */
+.work-diff-rows:not([data-signed]) .work-diff-number {
+  margin-right: 2ch;
+}
+.work-diff-sign {
+  flex: none;
+  width: 3ch;
+  text-align: center;
+  user-select: none;
+}
+.work-diff-row[data-sign="+"] > .work-diff-sign {
+  color: var(--ok);
+}
+.work-diff-row[data-sign="-"] > .work-diff-sign {
+  color: var(--bad);
+}
+.work-diff-text {
+  flex: 1;
+  min-width: 0;
+  padding: 0 14px 0 var(--hang);
+  text-indent: calc(-1 * var(--hang));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* What the turn is doing between its calls: a line that moves. Its words shimmer and its seconds count. */
@@ -220,13 +455,14 @@ button.work-act-head:hover .work-act-name,
     background-position: -66% 0;
   }
 }
-/* A thought as it is written: its newest lines, the older ones fading out above them. */
+/* A thought as it is written: its newest five lines, the older ones fading out above them. Its room is whole lines
+   tall, so the top edge never cuts one through. */
 .work-live-thought {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  max-height: 120px;
-  margin: 2px 0 6px 24px;
+  max-height: calc(var(--leading-23) * 5);
+  margin: 2px 0 6px 26px;
   overflow: hidden;
   font-size: var(--text-sm);
   line-height: var(--leading-23);

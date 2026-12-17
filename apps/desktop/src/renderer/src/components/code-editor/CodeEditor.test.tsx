@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { undo, undoDepth } from "@codemirror/commands";
@@ -116,6 +117,38 @@ it("keeps a buffer's history across unmounts until its session is closed", () =>
   closeEditorSession(props.sessionKey);
   const fresh = mount({ text: "one!\ntwo\nthree\n" });
   expect(undoDepth(fresh.view().state)).toBe(0);
+});
+
+/** Editors of one buffer in panel groups, sharing its text as the file's draft does. */
+function Groups({ shown }: { shown: number[] }) {
+  const [text, setText] = useState(props.text);
+  return shown.map((group) => <CodeEditor key={group} {...props} text={text} onChange={setText} />);
+}
+const viewsIn = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".cm-editor")].map((element) => EditorView.findFromDOM(element)!);
+
+it("keeps typing from two editors of the same buffer, as when two panel groups show one file", () => {
+  const { container } = render(<Groups shown={[0, 1]} />);
+  const [left, right] = viewsIn(container);
+  type(left!, 3, "!");
+  expect(right!.state.doc.toString()).toBe("one!\ntwo\nthree\n");
+  type(right!, right!.state.doc.length, "four\n");
+  expect(left!.state.doc.toString()).toBe("one!\ntwo\nthree\nfour\n");
+});
+
+it("keeps the history and caret of the group still open when the group that held the buffer closes first", () => {
+  const { container, rerender } = render(<Groups shown={[0, 1]} />);
+  rerender(<Groups shown={[1]} />);
+  const [right] = viewsIn(container);
+  type(right!, 0, "zero\n");
+  type(right!, right!.state.doc.length, "four\n");
+  rerender(<Groups shown={[]} />);
+  rerender(<Groups shown={[1]} />);
+  const [again] = viewsIn(container);
+  expect(again!.state.selection.main.head).toBe(again!.state.doc.length);
+  act(() => {
+    undo(again!);
+  });
+  expect(again!.state.doc.toString()).toBe("zero\none\ntwo\nthree\n");
 });
 
 it("refuses typing in a read-only buffer", () => {

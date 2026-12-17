@@ -1,4 +1,4 @@
-import { projects, teamTaskThreads, threads as threadRows, type Db } from "@openorc/db";
+import { projects, teamTaskThreads, threadQueue, threads as threadRows, type Db } from "@openorc/db";
 import type { Hosted, WaitingTaskRun } from "@openorc/hosted";
 import type { Project } from "@openorc/protocol";
 import type { Logger } from "../transport.js";
@@ -9,6 +9,8 @@ type Dependencies = {
   db: Db;
   account: () => Pick<Hosted, "taskRuns" | "spaces"> | null;
   threads: Pick<ThreadService, "start" | "queueAutomatic" | "staysResolved">;
+  /** What a thread's agent is doing right now. */
+  activity: (threadId: string) => "idle" | "running" | "waiting";
   log: Logger;
 };
 
@@ -37,12 +39,15 @@ function brief({ task, column, fromColumnName }: WaitingTaskRun): string {
  * it. This one looks when it may have some: on a notice for this person, and on each new connection, which may have
  * missed notices or come after this computer was off. It claims each, and starts the column's agent in the project's
  * folder here, in a thread of its own for the task and column, or continues that thread when the card comes back. With
- * no folder here for the project, it says so, and the card shows it.
+ * no folder here for the project, or an agent that does not start, it says so, and the card shows it. A thread holds its
+ * run until the server has heard it ended, and each look tells the ends it has not: one the server could not be reached
+ * for, or one cut off with no turn's end, as by the app quitting.
  */
 export class TeamColumnRuns {
   private unsubscribe: (() => void) | null = null;
   private readonly looking = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
+  private readonly telling = new Set<string>();
 
   constructor(private readonly deps: Dependencies) {}
 
@@ -75,20 +80,39 @@ export class TeamColumnRuns {
     return look;
   }
 
-  /** A turn ended in a thread: one a column's agent works a team task in tells the server, once, that its run finished. */
+  /**
+   * A thread's agent stopped: one a column's agent works a team task in tells the server its run finished, unless the
+   * agent goes on, with work in the background or a message waiting to start its next turn.
+   */
   finished(threadId: string): void {
     const link = teamTaskThreads.ofThread(this.deps.db, threadId);
-    if (!link?.runId) return;
-    teamTaskThreads.working(this.deps.db, threadId, null);
-    void this.deps
-      .account()
-      ?.taskRuns.finished(link.spaceId, link.runId)
-      .catch((error: unknown) => this.deps.log.warn(`team column agents: run ${link.runId} could not be told finished: ${errorText(error)}`));
+    if (!link?.runId || this.telling.has(link.runId) || this.atWork(threadId)) return;
+    void this.tell(threadId, link.spaceId, link.runId);
+  }
+
+  private atWork(threadId: string): boolean {
+    return this.deps.activity(threadId) !== "idle" || threadQueue.list(this.deps.db, threadId).some((message) => message.state !== "interrupted");
+  }
+
+  private async tell(threadId: string, spaceId: string, runId: string): Promise<void> {
+    const account = this.deps.account();
+    if (!account) return;
+    this.telling.add(runId);
+    try {
+      await account.taskRuns.finished(spaceId, runId);
+      // The card may have come back meanwhile, and the thread works its next run.
+      if (teamTaskThreads.ofThread(this.deps.db, threadId)?.runId === runId) teamTaskThreads.working(this.deps.db, threadId, null);
+    } catch (error) {
+      this.deps.log.warn(`team column agents: run ${runId} could not be told finished: ${errorText(error)}`);
+    } finally {
+      this.telling.delete(runId);
+    }
   }
 
   private async look(spaceId: string): Promise<void> {
     const account = this.deps.account();
     if (!account) return;
+    for (const threadId of teamTaskThreads.holdingRuns(this.deps.db, spaceId)) this.finished(threadId);
     const waiting = await account.taskRuns.waiting(spaceId);
     if (waiting.length === 0) return;
     const paired = await account.spaces.projects(spaceId);
@@ -100,7 +124,13 @@ export class TeamColumnRuns {
         continue;
       }
       if (!(await account.taskRuns.claim(spaceId, item.run.id))) continue;
-      await this.run(spaceId, project, item).catch((error: unknown) => this.deps.log.warn(`team column agents: "${item.column.name}" did not start for ${item.task.id}: ${errorText(error)}`));
+      await this.run(spaceId, project, item).catch(async (error: unknown) => {
+        const reason = errorText(error);
+        this.deps.log.warn(`team column agents: "${item.column.name}" did not start for ${item.task.id}: ${reason}`);
+        await account.taskRuns
+          .failed(spaceId, item.run.id, reason)
+          .catch((unsaid: unknown) => this.deps.log.warn(`team column agents: run ${item.run.id} could not be told failed: ${errorText(unsaid)}`));
+      });
     }
   }
 
@@ -112,8 +142,8 @@ export class TeamColumnRuns {
     const thread = earlier ? threadRows.get(db, earlier) : null;
     // The column's work is not the person's, so a thread its project keeps resolved, by its age too, is left as a resolved one is.
     if (thread && !thread.archivedAt && !this.deps.threads.staysResolved(thread.id)) {
-      teamTaskThreads.working(db, thread.id, item.run.id);
-      return void this.deps.threads.queueAutomatic(thread.id, `This task is back in the "${item.column.name}" column.\n\n${told}`);
+      this.deps.threads.queueAutomatic(thread.id, `This task is back in the "${item.column.name}" column.\n\n${told}`);
+      return teamTaskThreads.working(db, thread.id, item.run.id);
     }
     const settings = new AppSettingsService(db);
     const { defaultPermissionMode: permissionMode, defaultWorkspaceMode: workspaceMode } = settings.get();

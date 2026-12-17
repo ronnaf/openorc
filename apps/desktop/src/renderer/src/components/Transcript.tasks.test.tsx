@@ -10,7 +10,6 @@ import { cloudReviewThread } from "./test-fixtures/hosted-review";
 import { TranscriptContents, WorkTranscript } from "./Transcript";
 
 vi.mock("../lib/rpc", () => ({ core: { call: vi.fn(), onReady: vi.fn(), onPush: () => () => {} } }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 vi.mock("./TaskCard", () => ({ TaskCard: ({ taskId }: { taskId: string }) => <div>Task {taskId}</div> }));
 vi.mock("./task-online/TaskCard", () => ({ OnlineTaskCard: ({ reference }: { reference: OnlineTaskRef }) => <div>Server task {reference.id}</div> }));
 vi.mock("../lib/hosted-file-scope", () => ({

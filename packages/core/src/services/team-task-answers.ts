@@ -14,12 +14,14 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * Answers to updates this computer's agents posted on team tasks: each passed to its agent's thread here as the reply
- * chosen, as an answer to an update on a task kept here is, and marked delivered so it is passed once. It looks on a
- * notice for this person and on each new connection, which may have come after this computer was off.
+ * chosen, as an answer to an update on a task kept here is, and marked delivered so it is passed once. One that could
+ * not be marked is read again, and is the same message to its thread. It looks on a notice for this person and on each
+ * new connection, which may have come after this computer was off.
  */
 export class TeamTaskAnswers {
   private unsubscribe: (() => void) | null = null;
   private readonly looking = new Map<string, Promise<void>>();
+  private readonly again = new Set<string>();
 
   constructor(private readonly deps: Dependencies) {}
 
@@ -35,13 +37,19 @@ export class TeamTaskAnswers {
     this.unsubscribe = null;
   }
 
-  /** Passes on what waits in an organization; asked while it looks, it joins that look. */
+  /** Passes on what waits in an organization, one look at a time. Asked again while it looks, it looks once more after: an answer may have come since it read. */
   check(spaceId: string): Promise<void> {
     const current = this.looking.get(spaceId);
-    if (current) return current;
+    if (current) {
+      this.again.add(spaceId);
+      return current;
+    }
     const look = this.look(spaceId)
       .catch((error: unknown) => this.deps.log.warn(`team task answers: a look in ${spaceId} failed: ${errorText(error)}`))
-      .finally(() => this.looking.delete(spaceId));
+      .finally(() => {
+        this.looking.delete(spaceId);
+        if (this.again.delete(spaceId)) void this.check(spaceId);
+      });
     this.looking.set(spaceId, look);
     return look;
   }
@@ -54,7 +62,7 @@ export class TeamTaskAnswers {
       // A thread deleted here has nobody to tell; the answer is delivered all the same, so it is not asked again. A
       // resolved one takes it only in a project that keeps resolved threads resolved, where it waits for the person to
       // reopen the thread, as an earlier answer here may have just put it there.
-      if (thread && (!thread.archivedAt || this.deps.threads.staysResolved(thread.id))) this.deps.threads.queueAutomatic(thread.id, answer.reply);
+      if (thread && (!thread.archivedAt || this.deps.threads.staysResolved(thread.id))) this.deps.threads.queueAutomatic(thread.id, answer.reply, `team-answer:${answer.reportId}`);
       await account.taskAnswers.delivered(spaceId, answer.reportId);
     }
   }

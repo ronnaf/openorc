@@ -10,7 +10,6 @@ const mock = vi.hoisted(() => ({ call: vi.fn<(method: string, params: Record<str
 vi.mock("../lib/rpc", () => ({ core: { call: mock.call, onPush: () => () => {}, onReady: () => () => {} } }));
 vi.mock("../lib/window", () => ({ useTrafficLights: () => false, useWindowsControls: () => false }));
 vi.mock("../components/Sidebar", () => ({ WindowNav: () => null }));
-vi.mock("../components/HeaderOrcling", () => ({ HeaderOrcling: () => null }));
 const leave = vi.fn();
 let people: People;
 let failure: string | null;

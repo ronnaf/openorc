@@ -1,11 +1,11 @@
 import { emptyRun, type Block } from "@openorc/client";
-import type { AgentEvent, ProviderUsage } from "@openorc/protocol";
+import { toolDigest, type AgentEvent, type ProviderUsage } from "@openorc/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { runs } from "../lib/client";
 import { core } from "../lib/rpc";
-import { AgentPresence, Transcript, WorkTranscript, groupBlocks, groupSummary } from "./Transcript";
+import { Transcript, WorkTranscript, groupBlocks, groupSummary } from "./Transcript";
 import { AsksDocked } from "./ask-answer";
 import { ThreadVoicesContext } from "../lib/thread-authors";
 import { ConversationVoice } from "../lib/turn-authors";
@@ -22,7 +22,6 @@ vi.mock("./ThreadImages", () => ({
   ImageGenerationRow: () => <div>Generated image</div>,
 }));
 vi.mock("./InlineDiff", () => ({ InlineDiff: ({ patch }: { patch: string }) => <pre data-testid="diff">{patch}</pre>, EditDiff: () => null }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: ({ state }: { state: string }) => <div data-testid="orb31" data-state={state} /> }));
 vi.mock("./TaskCard", () => ({ TaskCard: ({ taskId }: { taskId: string }) => <div>Task {taskId}</div> }));
 vi.mock("./QuestionCard", () => ({ QuestionCard: () => <div>Question for you</div> }));
 afterEach(cleanup);
@@ -36,10 +35,13 @@ Object.assign(globalThis, {
 });
 /** The turn's receipt row, which opens and folds its work. */
 const receipt = () => document.querySelector<HTMLButtonElement>(".turn-receipt")!;
-/** Steps show their things as words without being asked; this opens any the reader folded. */
-const everything = () => document.querySelectorAll<HTMLElement>('button.work-name[aria-expanded="false"]').forEach((button) => fireEvent.click(button));
+/** A finished step's lines fold into one sentence; this opens every sentence, as a reader looking for a line would. */
+const everything = () => document.querySelectorAll<HTMLElement>('button.work-sentence[aria-expanded="false"]').forEach((button) => fireEvent.click(button));
 /** The line of a thing a step did, by how it reads, and the piece it opens. */
-const lines = (name: RegExp) => screen.getAllByRole("button", { name }).filter((button) => button.classList.contains("work-act-head"));
+const lines = (name: RegExp) => {
+  everything();
+  return screen.getAllByRole("button", { name }).filter((button) => button.classList.contains("work-act-head"));
+};
 const line = (name: RegExp) => lines(name)[0]!;
 const piece = (row: HTMLElement) => row.closest<HTMLElement>(".work-act")!;
 const tool: Block = { id: "read", kind: "tool", name: "read_file", input: { path: "src/source.ts" }, output: "source contents", done: false, at: 1000 };
@@ -56,7 +58,7 @@ it.each([true, false])("draws a docked ask's turn alone only while it is live (%
     </AsksDocked.Provider>,
   );
   if (live) {
-    expect(container.querySelector(".turn-actions")?.textContent).toBe("Working");
+    expect(container.querySelector(".turn-actions")?.textContent).toBe("Needs your input");
     expect(container.querySelector(".turn-actions")?.getAttribute("data-state")).toBe("working");
   } else {
     expect(container.textContent).toBe("");
@@ -73,10 +75,10 @@ it("keeps the prompt and live status while an ask is docked, then adds the reply
   );
   const { container, rerender } = render(draw([prompt, waitingQuestion]));
   expect(screen.getByText("Check the report")).toBeTruthy();
-  expect(container.querySelector(".turn-actions")?.textContent).toBe("Working");
+  expect(container.querySelector(".turn-actions")?.textContent).toBe("Needs your input");
   rerender(draw([prompt, reply, waitingQuestion]));
   expect(screen.getByText("The final answer.")).toBeTruthy();
-  expect(container.querySelector(".turn-actions")?.textContent).toBe("Working");
+  expect(container.querySelector(".turn-actions")?.textContent).toBe("Needs your input");
 });
 
 it("names the agent only on a turn where it changed, the first turn against the thread's own, and never the model", () => {
@@ -123,7 +125,7 @@ it("ends a running turn with where it stands, in the row its actions take once i
   rerender(<WorkTranscript runId="run" blocks={[prompt, reply, end]} />);
   expect(document.querySelector(".turn-actions")).toBe(row);
   expect(row.getAttribute("data-state")).toBe("done");
-  expect(row.querySelector(".turn-status")!.textContent).toBe("Worked for 3m 42s");
+  expect(row.querySelector(".turn-state")!.textContent).toBe("Done in 3m 42s");
   expect(row.querySelector("button")?.getAttribute("aria-label")).toBe("Copy message");
 });
 
@@ -150,7 +152,7 @@ it("shows a quiet child Stop notice outside collapsed work", () => {
 it("shows a lone startup status once without a duplicate disclosure", () => {
   const startup: Block = { id: "startup", kind: "activity", label: "Starting OpenCode", status: "success", text: "" };
   render(<WorkTranscript runId="run" blocks={[startup, { ...end, durationMs: 0, outcome: "error" }]} />);
-  expect(document.querySelector(".turn-actions")!.textContent).toBe("Failed after 0s");
+  expect(document.querySelector(".turn-actions")!.textContent).toBe("Stopped on an error");
   fireEvent.click(receipt());
   const row = screen.getByRole("button", { name: "Starting OpenCode" });
   expect(row.getAttribute("aria-expanded")).toBeNull();
@@ -204,14 +206,14 @@ it("names MCP tool calls by server and tool in each provider's naming", () => {
 it("reads a described command as its description, with the command one click deeper", () => {
   const run: Block = { ...tool, id: "bash", name: "Bash", input: { command: "pnpm --filter desktop test", description: "Run the desktop tests" }, output: "48 passed", done: true };
   render(<WorkTranscript runId="run" blocks={[run, reply, end]} />);
-  expect(receipt().getAttribute("aria-label")).toContain("tests passed");
+  expect(receipt().getAttribute("aria-label")).toContain("Tests passed");
   fireEvent.click(receipt());
   // The line reads the description; pressing it shows the command as it ran and what it printed.
-  const row = line(/^Run the desktop tests/);
+  const row = line(/^Ran the desktop tests/);
   expect(row.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(row);
-  expect(piece(row).querySelector(".work-run-command")!.textContent).toContain("pnpm --filter desktop test");
-  expect(piece(row).querySelector(".work-screen")!.textContent).toContain("48 passed");
+  expect(piece(row).querySelector(".work-command")!.textContent).toContain("pnpm --filter desktop test");
+  expect(piece(row).querySelector(".work-output")!.textContent).toContain("48 passed");
 });
 it("opens an edited file's line to the lines it changed, and no other file's", () => {
   const input = [
@@ -223,9 +225,9 @@ it("opens an edited file's line to the lines it changed, and no other file's", (
   fireEvent.click(receipt());
   const row = line(/^Edited a\.ts/);
   fireEvent.click(row);
-  const lines = piece(row).querySelector(".work-edit-lines")!;
-  expect(lines.textContent).toContain("new a");
-  expect(lines.textContent).not.toContain("new b");
+  const diff = piece(row).querySelector(".work-diff")!;
+  expect(diff.textContent).toContain("new a");
+  expect(diff.textContent).not.toContain("new b");
 });
 it("pins and unpins an edited file by clicking its mark on the turn timeline", () => {
   const input = [
@@ -262,20 +264,20 @@ it("opens the command under way, and keeps a line the reader opened as a retry a
   const command: Block = { ...tool, name: "shell", input: { command: "pnpm test" } };
   const { rerender } = render(<WorkTranscript runId="run" blocks={[command]} live />);
   // The command under way is open: its line, and under it the command as it runs.
-  const running = line(/^Run the tests/);
+  const running = line(/^Running the tests/);
   expect(running.getAttribute("aria-expanded")).toBe("true");
-  expect(piece(running).querySelector(".work-run-command")!.textContent).toContain("pnpm test");
+  expect(piece(running).querySelector(".work-command")!.textContent).toContain("pnpm test");
   // It failed without a runner's counts, so it reads as a plain command; the retry is the line under way now.
   const failed: Block = { ...command, done: true, isError: true, status: "error", output: "7 tests failed" };
   rerender(<WorkTranscript runId="run" blocks={[failed, { ...command, id: "retry" }]} live />);
-  const [first, retry] = lines(/^Run the tests/);
+  const [first, retry] = lines(/^R(?:an|unning) the tests/);
   expect(first!.getAttribute("aria-expanded")).toBe("false");
   expect(retry!.getAttribute("aria-expanded")).toBe("true");
   // A line the reader opens stays open when the turn moves on.
   fireEvent.click(first!);
-  expect(piece(first!).querySelector(".work-screen")!.textContent).toContain("7 tests failed");
+  expect(piece(first!).querySelector(".work-output")!.textContent).toContain("7 tests failed");
   rerender(<WorkTranscript runId="run" blocks={[failed, { ...command, id: "retry", done: true, output: "37 tests passed" }, { ...tool, id: "next", done: false }]} live />);
-  expect(line(/^Run the tests/).getAttribute("aria-expanded")).toBe("true");
+  expect(line(/^Ran the tests/).getAttribute("aria-expanded")).toBe("true");
 });
 it("defaults completed work closed, preserves the final answer and reveals nested detail with keyboard-accessible controls", () => {
   render(<WorkTranscript runId="run" blocks={[{ ...tool, done: true }, thought, reply, end]} />);
@@ -330,13 +332,13 @@ it.each([["individual", WorkTranscript]] as const)("keeps failed attempts in %s 
   runs.applyFrame({ runId, seq: 1, events: events.slice(0, 3) });
   const { rerender, unmount } = render(<Component runId={runId} blocks={runs.get(runId)!.blocks} live />);
   expect(screen.queryByRole("button", { name: /pnpm test.*Failed/ })).toBeNull();
-  expect(document.querySelector('.work-act[data-state="running"]')!.textContent).toMatch(/Run the tests/);
+  expect(document.querySelector('.work-act[data-state="running"]')!.textContent).toMatch(/Running the tests/);
 
   runs.applyFrame({ runId, seq: 2, events: events.slice(3) });
   rerender(<Component runId={runId} blocks={runs.get(runId)!.blocks} />);
-  expect(receipt().getAttribute("aria-label")).toContain("tests passed");
+  expect(receipt().getAttribute("aria-label")).toContain("Tests passed");
   expect(receipt().getAttribute("aria-expanded")).toBe("false");
-  expect(document.querySelector(".turn-actions")!.textContent).toContain("Worked for 6m 21s");
+  expect(document.querySelector(".turn-actions")!.textContent).toContain("Done in 6m 21s");
   expect(screen.queryByRole("button", { name: /.*Failed/ })).toBeNull();
   expect(screen.getByText("Verified all 37 tests.")).toBeTruthy();
 
@@ -352,19 +354,12 @@ it.each([["individual", WorkTranscript]] as const)("keeps failed attempts in %s 
   const read = line(/^Read build-mascot-review\.cjs.*Failed/);
   fireEvent.click(read);
   expect(piece(read).textContent).toContain("No such file or directory");
-  const [failedRun, retried] = lines(/^Run the tests/);
+  const [failedRun, retried] = lines(/^Ran the tests/);
   expect(retried).toBeTruthy();
   fireEvent.click(failedRun!);
-  expect(piece(failedRun!).querySelector(".work-screen")!.textContent).toContain("7 tests failed");
+  expect(piece(failedRun!).querySelector(".work-output")!.textContent).toContain("7 tests failed");
   expect(screen.getByText("Verified all 37 tests.").closest(".work-section")).toBeNull();
 });
-it("preserves the orb presence independently of the work header", () => {
-  const { rerender } = render(<AgentPresence working />);
-  expect(screen.getByTestId("orb31").dataset.state).toBe("thinking");
-  rerender(<AgentPresence working={false} />);
-  expect(screen.getByTestId("orb31").dataset.state).toBe("idle");
-});
-
 it.each([false])("keeps a genuine turn failure visible with showActivity=%s", (showActivity) => {
   render(
     <WorkTranscript
@@ -377,13 +372,13 @@ it.each([false])("keeps a genuine turn failure visible with showActivity=%s", (s
       ]}
     />,
   );
-  expect(screen.getByText("Failed after 3m 42s")).toBeTruthy();
+  expect(screen.getByText("Stopped on an error")).toBeTruthy();
   expect(screen.getByText("Provider lost connection")).toBeTruthy();
 });
 
 it.each(["error", "cancelled"] as const)("quiet mode retains a %s turn status without an activity control", (outcome) => {
   render(<WorkTranscript runId="run" blocks={[{ ...end, outcome }]} author="Sol 2" showActivity={false} />);
-  expect(document.querySelector(".turn-actions")!.textContent).toBe(`${outcome === "error" ? "Failed" : "Stopped"} after 3m 42s`);
+  expect(document.querySelector(".turn-actions")!.textContent).toBe(outcome === "error" ? "Stopped on an error" : "Stopped after 3m 42s");
   expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -412,8 +407,9 @@ it("signs a signed-out Claude back in from the thread's Terminal, under the fold
   expect(useLayout.getState()).toMatchObject({ panelOpen: true, panelTab: "terminal", panelThreadId: "thread-1" });
   expect(useLayout.getState().panelRequest).toEqual({ tab: "terminal" });
   const typed: string[] = [];
-  const shell = typeAtPrompt("thread:thread-1", (request) => typed.push(request.text));
+  const shell = typeAtPrompt("thread:thread-1", async (request) => typed.push(request.text) > 0);
   shell.output("\x1b[?2004h");
+  await Promise.resolve();
   shell.dispose();
   expect(typed).toEqual(["claude auth login"]);
 
@@ -507,7 +503,8 @@ it("shows a manual compaction between turns as finished work, not a turn under w
   expect(runs.get(runId)!.live).toBe(true);
   // The compaction ends with nothing to copy, so only the reply's turn keeps an end.
   expect(ends()).toEqual(["done"]);
-  expect(document.querySelector(".state-mark")).toBeNull();
+  // The only mark left is the finished turn's, at rest.
+  expect([...document.querySelectorAll(".state-mark")].map((mark) => mark.closest(".turn-state")?.getAttribute("data-state"))).toEqual(["done"]);
   expect(document.querySelector(".work-now")).toBeNull();
   expect(receipt().textContent).toMatch(/1 step/);
   expect(document.body.textContent).toContain("Context compacted.");
@@ -633,4 +630,122 @@ it("counts work steps without counting the separately displayed child cards agai
   // A turn that came to agents' findings says so; its children are counted once, as agents.
   expect(receipt().textContent).toContain("2 agents");
   expect(receipt().textContent).not.toMatch(/\d steps?/);
+});
+
+/** A shell call, by the script it ran. */
+const script = (id: string, extra: Partial<Extract<Block, { kind: "tool" }>> = {}): Block => ({ ...tool, id, name: "Bash", input: { command: `node ${id}.mjs` }, output: "ok", done: true, ...extra });
+/** The lines of a step in view, by the script each ran. */
+const scripts = () => [...document.querySelectorAll(".work-acts .work-act-head")].map((head) => /(\w)\.mjs/.exec(head.textContent ?? "")?.[1]);
+
+it("folds a finished step into one sentence of what it did, its failures counted in red", () => {
+  render(<WorkTranscript runId="run" blocks={[script("a"), script("b", { output: "boom", isError: true, status: "error" }), reply, end]} />);
+  fireEvent.click(receipt());
+  const sentence = document.querySelector(".work-sentence")!;
+  expect(sentence.textContent).toBe("Ran 2\u00a0commands, 1\u00a0failed");
+  expect(sentence.querySelector('[data-tone="bad"]')!.textContent).toBe("1\u00a0failed");
+  expect(sentence.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("says a step the turn's end stopped was stopped, in its sentence, on its line and in the receipt", () => {
+  const tests: Block = { ...tool, id: "tests", name: "Bash", input: { command: "npx vitest run" }, output: undefined, done: true, status: "cancelled" };
+  render(<WorkTranscript runId="run" blocks={[{ ...tool, done: true }, tests, { ...end, outcome: "cancelled" }]} />);
+  // A run the stop cut short proved nothing.
+  expect(receipt().getAttribute("aria-label")).not.toMatch(/passed/);
+  fireEvent.click(receipt());
+  const sentence = document.querySelector(".work-sentence")!;
+  expect(sentence.textContent).toBe("Read source.ts, 1\u00a0stopped");
+  fireEvent.click(sentence);
+  expect([...document.querySelectorAll(".work-act-result")].map((result) => result.textContent)).toEqual(["", "Stopped"]);
+});
+
+it("keeps a running step's lines in view, and rolls up only the ones that are over", () => {
+  const going = (id: string) => script(id, { output: undefined, done: false });
+  const { rerender } = render(<WorkTranscript runId="run" blocks={["a", "b", "c", "d", "e"].map(going)} live />);
+  // Five commands started together: none has run yet, so no sentence says they did.
+  expect(document.querySelector(".work-sentence")).toBeNull();
+  expect(scripts()).toEqual(["a", "b", "c", "d", "e"]);
+  rerender(<WorkTranscript runId="run" blocks={[script("a"), going("b"), script("c"), script("d"), going("e"), going("f")]} live />);
+  expect(document.querySelector(".work-sentence")!.textContent).toBe("Ran 2\u00a0commands");
+  expect(scripts()).toEqual(["b", "d", "e", "f"]);
+});
+
+it("keeps a line the reader is on in view, focused and open, as the step's earlier lines roll up", () => {
+  const { rerender } = render(<WorkTranscript runId="run" blocks={["a", "b", "c", "d"].map((id) => script(id))} live />);
+  const held = screen.getAllByRole("button").find((button) => /b\.mjs/.test(button.textContent ?? ""))!;
+  held.focus();
+  fireEvent.click(held);
+  expect(held.getAttribute("aria-expanded")).toBe("true");
+  rerender(<WorkTranscript runId="run" blocks={["a", "b", "c", "d", "e", "f"].map((id) => script(id))} live />);
+  // The lines around it rolled into a sentence; it is the same line, where the reader left it.
+  expect(document.querySelector(".work-sentence")!.textContent).toBe("Ran 2\u00a0commands");
+  expect(scripts()).toEqual(["b", "d", "e", "f"]);
+  expect(held.isConnected).toBe(true);
+  expect(document.activeElement).toBe(held);
+  expect(held.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("reads a run's output from the thread's log when the loaded page left it out", async () => {
+  const printed = Array.from({ length: 300 }, (_, at) => `built part ${at + 1}`).join("\n");
+  const build = script("build", { output: undefined, outputOmitted: true, digest: toolDigest(printed) ?? undefined, runId: "run" });
+  vi.mocked(core.call).mockResolvedValue({ output: printed } as never);
+  render(<WorkTranscript runId="run" blocks={[build, reply, end]} />);
+  fireEvent.click(receipt());
+  const row = line(/build\.mjs/);
+  fireEvent.click(row);
+  await waitFor(() => expect(piece(row).querySelector(".more-lines")?.textContent).toBe("288 earlier lines"));
+  expect(core.call).toHaveBeenCalledWith("events.toolOutput", { runId: "run", toolCallId: "build" });
+  fireEvent.click(piece(row).querySelector(".more-lines")!);
+  expect(piece(row).querySelector(".work-output")!.textContent).toContain("built part 1built part 2");
+  vi.mocked(core.call).mockReset();
+});
+
+it("opens an activity that has no words to what it carries, as an item the app does not read yet arrives", () => {
+  const unknown: Block = { id: "new", kind: "activity", label: "Codex activity: newThing", status: "success", text: "", detail: { type: "newThing", note: "kept for later" } };
+  const failed: Block = { id: "bad", kind: "activity", label: "Codex activity: contextCompaction", status: "error", text: "", detail: { type: "contextCompaction", error: "window too small" } };
+  render(<WorkTranscript runId="run" blocks={[unknown, failed, end]} />);
+  fireEvent.click(receipt());
+  const row = screen.getByRole("button", { name: "Codex activity: newThing" });
+  expect(row.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(row);
+  expect(document.querySelector(".work-notice-raw")!.textContent).toContain("kept for later");
+  // One that failed says so in red and still opens to its reason.
+  const bad = screen.getByRole("button", { name: "Codex activity: contextCompaction failed" });
+  expect(bad.getAttribute("data-tone")).toBe("bad");
+  fireEvent.click(bad);
+  expect(document.body.textContent).toContain("window too small");
+});
+
+it("says how a hook that never finished was cut short, not that it ran", () => {
+  const hook: Block = { id: "hook", kind: "activity", label: "Hook: preToolUse", status: "cancelled", text: "" };
+  render(<WorkTranscript runId="run" blocks={[hook, { ...end, outcome: "cancelled" }]} />);
+  fireEvent.click(receipt());
+  expect(screen.getByRole("button", { name: "The preToolUse hook Interrupted" })).toBeTruthy();
+  expect(screen.queryByText(/Ran the preToolUse hook/)).toBeNull();
+});
+
+it("draws the start of a very large written file and of a very long line, with the file for the rest", () => {
+  const write = (id: string, path: string, content: string): Block => ({
+    ...tool,
+    id,
+    name: "Write",
+    input: { file_path: path, content },
+    output: `File created successfully at: ${path}`,
+    done: true,
+  });
+  const big = Array.from({ length: 450 }, (_, at) => `export const part${at} = ${at};`).join("\n");
+  render(<WorkTranscript runId="run" blocks={[write("big", "src/big.ts", big), write("min", "src/app.min.js", "x".repeat(5000)), reply, end]} />);
+  fireEvent.click(receipt());
+  const large = line(/big\.ts/);
+  fireEvent.click(large);
+  // Folded, the diff offers what an opened one draws; opened, the file is the way to the rest.
+  const more = piece(large).querySelector<HTMLElement>(".more-lines")!;
+  expect(more.textContent).toContain("391 more lines");
+  expect(piece(large).querySelector(".work-diff-rest")).toBeNull();
+  fireEvent.click(more);
+  expect(piece(large).querySelectorAll(".work-diff-row")).toHaveLength(400);
+  expect(piece(large).querySelector(".work-diff-rest")!.textContent).toBe("50 more lines in big.ts");
+  const long = line(/app\.min\.js/);
+  fireEvent.click(long);
+  expect(piece(long).querySelector(".work-diff-text")!.textContent).toHaveLength(1001);
+  expect(piece(long).querySelector(".work-diff-rest a")!.textContent).toBe("app.min.js in full");
 });

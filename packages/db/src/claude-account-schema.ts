@@ -18,3 +18,6 @@ CREATE INDEX runs_claude_account ON runs(claude_account_id, started_at) WHERE ag
 
 /** The color of an account's Claude mark; null wears Claude's own. */
 export const claudeAccountColorMigration = `ALTER TABLE claude_accounts ADD COLUMN color TEXT;`;
+
+/** When the account was removed; its runs still name it, as history. */
+export const claudeAccountRemovalMigration = `ALTER TABLE claude_accounts ADD COLUMN removed_at INTEGER;`;

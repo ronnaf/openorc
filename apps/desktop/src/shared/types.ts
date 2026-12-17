@@ -81,6 +81,13 @@ export interface TerminalApi {
    */
   open(input: { id: string; cwd: string; cols: number; rows: number }): Promise<{ backlog: string; running: boolean; exitCode: number | null; stayedIn?: string; shell?: string }>;
   write(id: string, data: string): void;
+  /**
+   * Types `data` at the shell's own prompt and resolves whether it did: nothing is typed while a program the shell
+   * started, such as ssh or a REPL, holds the terminal.
+   */
+  type(id: string, data: string): Promise<boolean>;
+  /** The program a panel's shell runs, by its file name, such as `zsh`; null where main cannot tell, as inside a WSL distribution. */
+  shell(): Promise<string | null>;
   resize(id: string, cols: number, rows: number): void;
   /** End the shell and forget its scrollback. Hiding the panel must not call this. */
   kill(id: string): void;

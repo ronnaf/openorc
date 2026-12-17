@@ -1,5 +1,5 @@
 import { threads, type Db } from "@openorc/db";
-import { executionModeUnavailable, harnessIds, modelEfforts, type CommentRecipient, type ModelOption, type Orcling, type Project, type Task } from "@openorc/protocol";
+import { executionModeUnavailable, harnessIds, modelEfforts, type CommentRecipient, type ModelOption, type Orcling, type Project, type Task, type Thread } from "@openorc/protocol";
 import { access } from "node:fs/promises";
 import type { RunService } from "./runs.js";
 
@@ -26,17 +26,18 @@ export function asOrcling(recipient: CommentRecipient, everyOrcling: Orcling[]):
 }
 
 /**
- * Where a run about a task reads: its thread's worktree, else the task's, else its thread's folder, else the project's.
- * A worktree removed since, as by cleanup, leaves the project folder.
+ * Where a run about a task reads, and the conversation whose folder that is: its thread's worktree, else the task's,
+ * else its thread's folder, else the project's. A worktree removed since, as by cleanup, leaves the project folder.
  */
-export async function taskSideRunFolder(db: Db, task: Task, project: Project): Promise<string> {
+export async function taskSideRunFolder(db: Db, task: Task, project: Project): Promise<{ folder: string; thread: Thread | null }> {
   const ownerId = task.executionThreadId || task.threadId;
   const owner = ownerId ? threads.get(db, ownerId) : null;
   const folder = owner?.worktreePath ?? task.worktreePath ?? owner?.workingDirectory ?? project.rootPath;
-  if (folder === project.rootPath) return folder;
+  const thread = owner && (folder === owner.worktreePath || folder === owner.workingDirectory) ? owner : null;
+  if (folder === project.rootPath) return { folder, thread: null };
   return access(folder).then(
-    () => folder,
-    () => project.rootPath,
+    () => ({ folder, thread }),
+    () => ({ folder: project.rootPath, thread: null }),
   );
 }
 

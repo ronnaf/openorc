@@ -408,8 +408,8 @@ void test("pull request review tools exist only for runs reviewing a pull reques
       received.push({ runId, id });
       return "Draft comment removed.";
     },
-    summary: async (runId, body) => {
-      received.push({ runId, body });
+    summary: async (runId, body, verdict) => {
+      received.push({ runId, body, verdict });
       return "Summary saved.";
     },
   };
@@ -432,13 +432,14 @@ void test("pull request review tools exist only for runs reviewing a pull reques
   await reviewer.callTool({ name: "pull_request_edit_comment", arguments: { id: "comment-1", body: " Close the server first. " } });
   assert.equal((await reviewer.callTool({ name: "pull_request_edit_comment", arguments: { id: "comment-1", body: " " } })).isError, true);
   await reviewer.callTool({ name: "pull_request_delete_comment", arguments: { id: "comment-2" } });
-  await reviewer.callTool({ name: "pull_request_summary", arguments: { body: "Nearly there." } });
+  assert.equal((await reviewer.callTool({ name: "pull_request_summary", arguments: { body: "No verdict." } })).isError, true);
+  await reviewer.callTool({ name: "pull_request_summary", arguments: { body: "Nearly there.", verdict: "request_changes" } });
   assert.deepEqual(received, [
     { runId: "review-run", comment: { path: "src/app.ts", line: 12, side: "new", body: "Close the server." } },
     { runId: "review-run", comment: { path: "src/app.ts", line: 12, side: "old", startLine: 10, startSide: "old", body: "Keep the guard." } },
     { runId: "review-run", id: "comment-1", body: "Close the server first." },
     { runId: "review-run", id: "comment-2" },
-    { runId: "review-run", body: "Nearly there." },
+    { runId: "review-run", body: "Nearly there.", verdict: "request_changes" },
   ]);
 });
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { listClaudeSessions, listCodexSessions, readClaudeSession, readCodexSession, sessionFolders, type SessionFile, type SessionFolders } from "@openorc/agents";
 import { audit, projects, runs, threads, type Db, type LedgerWriter } from "@openorc/db";
-import { worktree } from "@openorc/git";
+import { isRepositoryTop, worktree } from "@openorc/git";
 import { isHarnessId, type AgentKind, type HarnessId, type ImportableSession, type Project, type Thread } from "@openorc/protocol";
 
 /** Each harness keeps its sessions in its own on-disk format; a harness without a reader cannot be imported yet. */
@@ -50,9 +50,15 @@ export class ImportService {
     return runs.threadForSession(this.db, s.sessionId);
   }
 
-  /** Where the project's sessions ran: its root and every worktree git still lists for it. */
+  /**
+   * Where the project's sessions ran: its root and every worktree git still lists for it. A folder inside another
+   * repository has none of its own: git would list that repository's, its top folder among them, whose sessions are not
+   * the project's.
+   */
   private async folders(project: Project): Promise<SessionFolders> {
-    const worktrees = await worktree.list(project.rootPath).catch(() => []);
+    const worktrees = await isRepositoryTop(project.rootPath)
+      .then((top) => (top ? worktree.list(project.rootPath) : []))
+      .catch(() => []);
     return sessionFolders(
       project.rootPath,
       worktrees.map((w) => w.path),

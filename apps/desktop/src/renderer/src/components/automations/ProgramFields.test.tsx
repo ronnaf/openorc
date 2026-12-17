@@ -33,6 +33,7 @@ beforeEach(() => {
     state: "stopped",
     problem: "Add SLACK_APP_TOKEN to start it.",
     recent: [],
+    since: null,
   };
   vi.mocked(core.call).mockImplementation(async (method) => {
     if (method === "automations.trigger") return trigger as never;
@@ -71,7 +72,8 @@ it("shows what a listening program printed lately, its events apart from its own
     ],
   };
   render(<Fields />);
-  expect((await screen.findByRole("status")).textContent).toBe("Listening.");
+  // The automation's page says it is listening, and since when.
+  expect((await screen.findByRole("status")).textContent).toBe("");
   expect(screen.getByText("Connected").className).toContain("automation-program-said");
   expect(screen.getByText("Dana messaged you").className).not.toContain("automation-program-said");
   expect(screen.queryByRole("button", { name: "Try it" })).toBeNull();

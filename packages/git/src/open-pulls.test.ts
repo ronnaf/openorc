@@ -25,7 +25,7 @@ const pull = (number: number, fields: object = {}) => ({
   ...fields,
 });
 
-function github(data: object, errors?: object[]) {
+function github(data: object | null, errors?: object[]) {
   const requests: GitHubRequest[] = [];
   const api: GitHubApi = async (request) => {
     requests.push(request);
@@ -95,4 +95,14 @@ test("gh signed out says so in place of an empty answer, while a folder with no 
   await expect(new GitHubPulls(signedOut, unasked).openPulls(["/app", "/site"])).rejects.toThrow("Sign in to GitHub first: run gh auth login in a terminal.");
   expect(await new GitHubPulls(gh, unasked).openPulls(["/elsewhere"])).toEqual([null]);
   expect(await new GitHubPulls(gone, unasked).openPulls(["/deleted"])).toEqual([null]);
+});
+
+test("GitHub refusing the whole request says why, rather than that nothing is open", async () => {
+  const limited = '{"message":"API rate limit exceeded for user ID 1.","documentation_url":"https://docs.github.com/rest"}';
+  const refused = new GitHubPulls(gh, async () => Promise.reject(new GhError("API rate limit exceeded for user ID 1. (HTTP 403)", limited)));
+  await expect(refused.openPulls(["/app", "/site"])).rejects.toThrow("GitHub: API rate limit exceeded for user ID 1.");
+  // GitHub's GraphQL API can say the same with no data in an answer it otherwise sends as fine.
+  await expect(github(null, [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }]).pulls.openPulls(["/app"])).rejects.toThrow(
+    "GitHub: API rate limit already exceeded for user ID 1.",
+  );
 });

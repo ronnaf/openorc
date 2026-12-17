@@ -136,7 +136,7 @@ it("keeps the old page hidden when switching to a new thread while the panel clo
   act(() => useLayout.getState().setPanel(false));
   view.rerender(
     <QueryClientProvider client={queryClient}>
-      <Panel context={{ kind: "newthread", project, workingDirectory: project.rootPath, changes: false }} />
+      <Panel context={{ kind: "newthread", project, workingDirectory: project.rootPath, changes: false, worktree: false, agent: null, claudeAccountId: "claude-cli" }} />
     </QueryClientProvider>,
   );
   expect([...visible]).toEqual([]);

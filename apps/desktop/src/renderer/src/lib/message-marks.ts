@@ -1,10 +1,15 @@
 import { PERSON_TAG, personTag, skillNames, skillSegments, type SkillPrefix } from "@openorc/client";
-import type { UsableConnector } from "@openorc/protocol";
+import { canvasLinksIn, type UsableConnector } from "@openorc/protocol";
 import { connectorSpans } from "./connector-mentions";
 
 /** What a word in a message can stand for. Each kind is drawn by its own mark and held by its own editor node. */
 export type Mark =
-  { kind: "skill"; name: string } | { kind: "connector"; connector: UsableConnector } | { kind: "member"; key: string } | { kind: "file"; path: string } | { kind: "person"; id: string; name: string };
+  | { kind: "skill"; name: string }
+  | { kind: "connector"; connector: UsableConnector }
+  | { kind: "member"; key: string }
+  | { kind: "file"; path: string }
+  | { kind: "person"; id: string; name: string }
+  | { kind: "canvas"; canvasId: string; layerId: string | null; name: string };
 
 export type MarkKind = Mark["kind"];
 
@@ -27,6 +32,19 @@ export interface MarkSources {
 }
 
 export { PERSON_TAG, personTag };
+
+/** Links to canvases and their layers: read first, so nothing in a link's name or address reads as another mark. */
+function splitCanvasLinks(text: string): Piece[] {
+  const out: Piece[] = [];
+  let at = 0;
+  for (const link of canvasLinksIn(text)) {
+    if (link.start > at) out.push({ text: text.slice(at, link.start) });
+    out.push({ text: text.slice(link.start, link.end), mark: { kind: "canvas", canvasId: link.canvasId, layerId: link.layerId, name: link.name ?? "Canvas link" } });
+    at = link.end;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
 
 function splitPeople(pieces: Piece[], people: readonly { id: string; name: string }[]): Piece[] {
   if (!people.length) return pieces;
@@ -72,14 +90,14 @@ function splitWords(pieces: Piece[], words: ReadonlyMap<string, Mark>, { prefix,
 }
 
 /**
- * The runs of a message as they read: each skill, connector, member and picked file it names, and the words around
- * them. Joining the runs' text gives the message back unchanged, so the marks are a reading of the words, never part of
+ * The runs of a message as they read: each canvas link, skill, connector, member and picked file it names, and the
+ * words around them. Joining the runs' text gives the message back unchanged, so the marks are a reading of the words, never part of
  * what is sent.
  */
 export function markPieces(text: string, sources: MarkSources): Piece[] {
   if (text === "") return [];
   const prefix = sources.commands?.find((command) => command.insert)?.prefix ?? "/";
-  let pieces: Piece[] = splitPeople([{ text }], sources.people ?? []).flatMap((piece) =>
+  let pieces: Piece[] = splitPeople(splitCanvasLinks(text), sources.people ?? []).flatMap((piece) =>
     piece.mark
       ? [piece]
       : skillSegments(piece.text, skillNames(sources.commands ?? []), prefix).map((segment): Piece =>
@@ -94,6 +112,12 @@ export function markPieces(text: string, sources: MarkSources): Piece[] {
   );
   return splitWords(pieces, new Map((sources.files ?? []).map((path) => [path, { kind: "file", path } as Mark])), { prefix: "", caseless: false });
 }
+
+/** A message as it reads out: each canvas link as the name its pill shows. */
+export const readableText = (text: string): string =>
+  markPieces(text, {})
+    .map((piece) => (piece.mark?.kind === "canvas" ? piece.mark.name : piece.text))
+    .join("");
 
 /** The message a run of pieces makes. */
 export const piecesText = (pieces: readonly Piece[]): string => pieces.map((piece) => piece.text).join("");

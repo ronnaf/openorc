@@ -49,14 +49,14 @@ function List({ stuck, calls = asks }: { stuck?: string; calls?: EdgeCall[] }) {
     <>
       <div ref={edges.ref} data-box="list" data-testid="list">
         <section data-box="first">
-          <div className="head" data-box="first-head" data-testid="first-head" />
+          <div className="head" data-box="first-head" />
           <div>
             <div data-row="early" data-box="early" />
             <div data-row="asks" data-box="asks" />
           </div>
         </section>
         <section data-box="second">
-          <div className="head" data-box="second-head" data-testid="second-head" />
+          <div className="head" data-box="second-head" />
         </section>
       </div>
       <output data-testid="edges">{`${edges.edges.above.join()}|${edges.cover}`}</output>
@@ -71,8 +71,6 @@ it("counts a row under the label stuck over the list's top as past the top, and 
   render(<List stuck=".head" />);
   scroll();
   expect(screen.getByTestId("edges").textContent).toBe("asks|28");
-  expect(screen.getByTestId("first-head").hasAttribute("data-stuck")).toBe(true);
-  expect(screen.getByTestId("second-head").hasAttribute("data-stuck")).toBe(false);
   // Without labels that stick, the row is in view.
   cleanup();
   render(<List />);
@@ -112,13 +110,12 @@ it("leaves room for the label that will stick over a row it brings, though none 
   expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 176 }));
 });
 
-it("marks no label stuck and covers nothing while the list rests at its top, where each sits in its own place", () => {
+it("covers nothing while the list rests at its top, where each label sits in its own place", () => {
   scrolled = 0;
   boxes.set("first", { top: 100, bottom: 490 });
   boxes.set("asks", { top: 130, bottom: 160 });
   render(<List stuck=".head" />);
   scroll();
-  expect(screen.getByTestId("first-head").hasAttribute("data-stuck")).toBe(false);
   expect(screen.getByTestId("edges").textContent).toBe("|0");
 });
 
@@ -133,7 +130,6 @@ it("counts a folded group's label as in view while it is, at rest or stuck over 
   scrolled = 20;
   boxes.set("first", { top: 80, bottom: 160 });
   scroll();
-  expect(screen.getByTestId("first-head").hasAttribute("data-stuck")).toBe(true);
   expect(screen.getByTestId("edges").textContent).toBe("|28");
   // Pushed partly out of view by the next group, it is past the top.
   scrolled = 70;

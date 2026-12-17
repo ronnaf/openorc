@@ -2,14 +2,6 @@
 
 OpenOrc's Apache-2.0 license covers its original work. Dependencies, fonts, trademarks, and vendored code retain their own terms. This inventory identifies reviewed third-party material; it is not a complete license manifest for every transitive dependency.
 
-## Vendored orb runtime and shaders
-
-The orb renderer and React canvas under `apps/desktop/src/renderer/src/components/orbs/` were adapted from [shadercn](https://github.com/shadcn-labs/shadercn). The runtime's MIT license, Copyright (c) 2026 Shadcn Labs, is reproduced in [licenses/shadercn-MIT.txt](licenses/shadercn-MIT.txt). The license text was retrieved from upstream commit `edf7412ac6f7b377b695ca2b2d14535a3be85d44`; this identifies the license evidence, not the original import revision.
-
-OpenOrc modified the runtime for TypeScript checking, animation lifecycle, and local rendering behavior. The [vendored README](apps/desktop/src/renderer/src/components/orbs/README.md) lists these changes.
-
-The conversation indicator uses the original Apache-2.0 Hollow shader in `orbs/hollow/`. The shader and the MIT renderer retain their separate terms.
-
 The original Rive mascot and its source availability are described in [the mascot record](assets/mascot/README.md).
 
 ## Adapted Device panel code

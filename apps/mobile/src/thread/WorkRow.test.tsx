@@ -99,8 +99,8 @@ it("stays open when the turn ends once the reader has pressed inside the live wo
       <WorkRow row={live} />
     </DisclosureContext.Provider>,
   );
-  // The line says what the command is for, in plain words.
-  const chip = () => screen.queryByRole("button", { name: "Run the tests" });
+  // The line says what the command is doing, in plain words.
+  const chip = () => screen.queryByRole("button", { name: "Running the tests" });
   act(() => chip()!.click());
   const done = workRow(
     { type: "tool.completed", toolCallId: "test", name: "commandExecution", output: "ok", isError: false },
@@ -112,7 +112,7 @@ it("stays open when the turn ends once the reader has pressed inside the live wo
       <WorkRow row={done} />
     </DisclosureContext.Provider>,
   );
-  const work = () => screen.getByRole("button", { name: /tests passed/ }).getAttribute("aria-expanded");
+  const work = () => screen.getByRole("button", { name: /Tests passed/ }).getAttribute("aria-expanded");
   expect(work()).toBe("true");
 
   view.rerender(
@@ -134,7 +134,7 @@ it("puts the keyboard away before a call's sheet opens, as it would cover the sh
   );
   render(<WorkRow row={row} />);
   keyboard.up = true;
-  act(() => screen.getByRole("button", { name: "Run lint" }).click());
+  act(() => screen.getByRole("button", { name: "Running lint" }).click());
   // The sheet is told the calls behind the line.
   expect(work.pushed).toEqual([{ href: { pathname: "/tool", params: { runId: "r", id: "lint", calls: "lint" } }, keyboardUp: false }]);
 });
@@ -145,13 +145,13 @@ it("gives the work's receipt a 44 pt row of its own, the space around its line i
   const classes = () => String(nativeProps.get(screen.getByRole("button", { name: /step/ }))!.className).split(" ");
   expect(classes()).toEqual(expect.arrayContaining(["min-h-touch", "py-3.5"]));
   expect(classes().filter((name) => /^-m[tby]?-/.test(name))).toEqual([]);
-  // What shows under the receipt keeps the space to the next row, which the list leaves to the work.
+  // What shows under the receipt keeps the space to the next row, which the list leaves to the work, inside the fold.
   act(() => screen.getByRole("button", { name: /step/ }).click());
-  const below = view.container.firstElementChild!.lastElementChild!;
+  const below = view.container.firstElementChild!.lastElementChild!.firstElementChild!;
   expect(String(nativeProps.get(below)!.className).split(" ")).toContain("pb-3.5");
 });
 
-it("counts the same two work steps when child cards are displayed separately", () => {
+it("counts the agents its child cards show once, as the desktop's receipt does, and not as steps", () => {
   const row = workRow(
     { type: "turn.started", turnId: "delegating" },
     { type: "tool.started", toolCallId: "read", name: "read_file", input: { path: "source.ts" }, parentToolCallId: null },
@@ -164,7 +164,7 @@ it("counts the same two work steps when child cards are displayed separately", (
     { type: "turn.completed", turnId: "delegating", status: "success", durationMs: 2000 },
   );
   render(<WorkRow row={row} />);
-  expect(screen.getByText("2 steps")).toBeTruthy();
+  expect(screen.getByText("2 agents")).toBeTruthy();
   expect(screen.queryByText("4 steps")).toBeNull();
 });
 
@@ -178,4 +178,92 @@ it("shows a turn's only step while it runs under no empty summary line, as a clo
   render(<WorkRow row={row} />);
   expect(screen.getByText("Starting the machine")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Work" })).toBeNull();
+});
+
+it("folds a finished step's lines into one sentence of what they did, which opens them", () => {
+  workRow(...finishedTurn);
+  const row = workRow(
+    { type: "turn.started", turnId: "t5" },
+    { type: "message.completed", messageId: "ask-5", role: "user", text: "Check the scripts" },
+    { type: "thinking.delta", messageId: "check", text: "**Checking the scripts**\n\nRunning both." },
+    { type: "tool.started", toolCallId: "a", name: "commandExecution", input: { command: "node a.mjs" }, parentToolCallId: null },
+    { type: "tool.completed", toolCallId: "a", name: "commandExecution", output: "ok", isError: false },
+    { type: "tool.started", toolCallId: "b", name: "commandExecution", input: { command: "node b.mjs" }, parentToolCallId: null },
+    { type: "tool.completed", toolCallId: "b", name: "commandExecution", output: "boom", isError: true },
+    { type: "message.completed", messageId: "reply-5", role: "assistant", text: "One failed." },
+    { type: "turn.completed", turnId: "t5", status: "success", durationMs: 2_000 },
+  );
+  render(<WorkRow row={row} />);
+  act(() => screen.getByRole("button", { name: /step/ }).click());
+  // The step says what it came to, its failure apart; its lines wait behind it.
+  const sentence = screen.getByRole("button", { name: "Ran 2\u00a0commands, 1\u00a0failed" });
+  expect(sentence.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: /b\.mjs/ })).toBeNull();
+  act(() => sentence.click());
+  expect(screen.getByRole("button", { name: /b\.mjs/ })).toBeTruthy();
+});
+
+it("says a step the turn's end stopped was stopped, and never that its work was done", () => {
+  workRow(...finishedTurn);
+  const row = workRow(
+    { type: "turn.started", turnId: "t6" },
+    { type: "message.completed", messageId: "ask-6", role: "user", text: "Build it" },
+    { type: "thinking.delta", messageId: "build", text: "**Building**\n\nReading first." },
+    { type: "tool.started", toolCallId: "src", name: "read_file", input: { path: "source.ts" }, parentToolCallId: null },
+    { type: "tool.completed", toolCallId: "src", name: "read_file", output: "source", isError: false },
+    { type: "tool.started", toolCallId: "build", name: "commandExecution", input: { command: "node build.mjs" }, parentToolCallId: null },
+    { type: "turn.completed", turnId: "t6", status: "cancelled", durationMs: 2_000 },
+  );
+  render(<WorkRow row={row} />);
+  act(() => screen.getByRole("button", { name: /step/ }).click());
+  const sentence = screen.getByRole("button", { name: "Read source.ts, 1\u00a0stopped" });
+  act(() => sentence.click());
+  expect(screen.getByRole("button", { name: /build\.mjs/ }).textContent).toContain("Stopped");
+});
+
+it("rolls a running step's finished lines into a sentence, and keeps a line still running in view", () => {
+  workRow(...finishedTurn);
+  const run = (id: string, done: boolean): Draft[] => [
+    { type: "tool.started", toolCallId: id, name: "commandExecution", input: { command: `node ${id}.mjs` }, parentToolCallId: null },
+    ...(done ? [{ type: "tool.completed", toolCallId: id, name: "commandExecution", output: "ok", isError: false } as Draft] : []),
+  ];
+  const row = workRow(
+    { type: "turn.started", turnId: "t7" },
+    { type: "message.completed", messageId: "ask-7", role: "user", text: "Run them" },
+    { type: "thinking.delta", messageId: "run", text: "**Running the scripts**\n\nAll of them." },
+    ...run("a", true),
+    ...run("b", false),
+    ...run("c", true),
+    ...run("d", false),
+    ...run("e", false),
+    ...run("f", false),
+  );
+  render(<WorkRow row={row} />);
+  // Only what is over is said to have run; the command still going stays a line of its own.
+  expect(screen.getByRole("button", { name: "Ran 2\u00a0commands" }).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: /a\.mjs/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /b\.mjs/ })).toBeTruthy();
+});
+
+it("says where each step of a plan stands to a screen reader", () => {
+  workRow(...finishedTurn);
+  const row = workRow(
+    { type: "turn.started", turnId: "t8" },
+    { type: "message.completed", messageId: "ask-8", role: "user", text: "Plan it" },
+    {
+      type: "tool.started",
+      toolCallId: "todo",
+      name: "TodoWrite",
+      input: {
+        todos: [
+          { content: "Read the code", status: "completed" },
+          { content: "Start the build", status: "in_progress" },
+          { content: "Run the tests", status: "pending" },
+        ],
+      },
+      parentToolCallId: null,
+    },
+  );
+  render(<WorkRow row={row} />);
+  expect(["Done: Read the code", "In progress: Start the build", "Not started: Run the tests"].map((label) => screen.queryByLabelText(label) !== null)).toEqual([true, true, true]);
 });

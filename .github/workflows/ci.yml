@@ -122,8 +122,16 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # The tests that lay a page out in Electron and press it with a real pointer skip themselves without a display,
+      # and no other job runs them. Xvfb gives them one. Ubuntu confines the unprivileged user namespaces Chromium's
+      # sandbox uses.
+      - name: Give Electron a display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @openorc/desktop test --shard=${{ matrix.shard }}/2
+      - run: xvfb-run -a pnpm --filter @openorc/desktop test --shard=${{ matrix.shard }}/2
         env:
           GIT_AUTHOR_NAME: ci
           GIT_AUTHOR_EMAIL: ci@openorc.local

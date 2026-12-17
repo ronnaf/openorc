@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { harnessBinaryVariable, harnessCatalog, harnessIds, type HarnessId } from "@openorc/protocol";
+import type { ShellForesight } from "./shell-foresight.js";
 
 /**
  * The environment agents launch with, owned by the process that launches them.
@@ -51,6 +52,8 @@ export type RefreshResult = { ok: true; snapshot: EnvSnapshot } | { ok: false; e
 export interface ShellProbeResult {
   path: string;
   binaries: HarnessBinaries;
+  /** Every file the shell read on its way, where it can tell (zsh); see ShellForesight. */
+  read?: readonly string[];
 }
 
 /** Asks a login shell what it knows. Rejects when the shell fails, times out or prints no PATH. */
@@ -92,13 +95,11 @@ export function loginShell(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
- * Runs the login shell the way a terminal would: from a bare environment, so
- * the profile builds PATH from scratch instead of keeping whatever order the
- * launcher had. That is the order the user sees in their terminal, and the
- * `claude` they get there is the one they logged in with.
+ * The bare environment the login shell runs from, so the profile builds PATH from scratch instead of keeping whatever
+ * order the launcher had.
  */
-export const probeLoginShell: ShellProbe = async (shell) => {
-  const env: NodeJS.ProcessEnv = {
+export function loginProbeEnvironment(shell: string): NodeJS.ProcessEnv {
+  return {
     HOME: process.env["HOME"] ?? "",
     USER: process.env["USER"] ?? "",
     LOGNAME: process.env["LOGNAME"] ?? process.env["USER"] ?? "",
@@ -108,10 +109,38 @@ export const probeLoginShell: ShellProbe = async (shell) => {
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
     DISABLE_AUTO_UPDATE: "true",
   };
-  const { stdout } = await promisify(execFile)(shell, ["-ilc", probeScript], { timeout: PROBE_TIMEOUT_MS, env, maxBuffer: 1024 * 1024 });
+}
+
+/** zsh's report of each file it sources, `+<file>:<line>> <sourcetrace>` with the default PS4. */
+const SOURCED = /^\+(\/.*):\d+> <sourcetrace>$/;
+
+/** The files a zsh run with `-o sourcetrace` read, or undefined when a profile's PS4 hides one. */
+export function parseSourceTrace(stderr: string): string[] | undefined {
+  const read = new Set<string>();
+  for (const line of stderr.split("\n")) {
+    if (!line.endsWith("<sourcetrace>")) continue;
+    const file = SOURCED.exec(line)?.[1];
+    if (!file) return undefined;
+    read.add(file);
+  }
+  return [...read];
+}
+
+/**
+ * Runs the login shell the way a terminal would, from `loginProbeEnvironment`. That is the order the user sees in
+ * their terminal, and the `claude` they get there is the one they logged in with. zsh also says which files it read.
+ */
+export const probeLoginShell: ShellProbe = async (shell) => {
+  const traced = path.basename(shell) === "zsh";
+  const { stdout, stderr } = await promisify(execFile)(shell, [...(traced ? ["-o", "sourcetrace"] : []), "-ilc", probeScript], {
+    timeout: PROBE_TIMEOUT_MS,
+    env: loginProbeEnvironment(shell),
+    maxBuffer: 1024 * 1024,
+  });
   const parsed = parseShellProbe(stdout);
   if (!parsed) throw new Error(`${shell} printed no PATH`);
-  return parsed;
+  const read = traced ? parseSourceTrace(stderr) : undefined;
+  return read ? { ...parsed, read } : parsed;
 };
 
 /** A probe that reports the inherited environment unchanged, for tests. */
@@ -168,6 +197,8 @@ export interface ShellEnvironmentOptions {
   shell?: () => string;
   /** The mutable environment agents inherit. Defaults to this process's; tests hand in a plain object. */
   env?: NodeJS.ProcessEnv;
+  /** Keeps each answer of the login shell, so the next start can tell it before the shell has (`foreseen`). */
+  foresight?: ShellForesight;
 }
 
 /** The launcher's PATH entries after the login shell's, deduplicated, so nothing the launcher could find is lost. */
@@ -184,12 +215,15 @@ export class ShellEnvironment {
   private readonly env: NodeJS.ProcessEnv;
   /** Captured before the first merge; every merge starts from here, never from a previous merge. */
   private readonly launcherPath: string;
+  private readonly foresight: ShellForesight | undefined;
+  private foreseeing: Promise<ShellProbeResult | null> | null = null;
 
   constructor(options: ShellEnvironmentOptions = {}) {
     this.env = options.env ?? process.env;
     this.probe = options.probe ?? (process.platform === "win32" ? pathProbe(this.env) : probeLoginShell);
     this.shell = options.shell ?? (() => loginShell(this.env));
     this.launcherPath = this.env["PATH"] ?? "";
+    this.foresight = options.foresight;
     this.snapshot = freezeSnapshot(0, this.shell(), this.env);
   }
 
@@ -210,6 +244,20 @@ export class ShellEnvironment {
     return this.inFlight;
   }
 
+  /**
+   * The snapshot the first login shell is expected to publish, told while it is still answering: its last answer, where
+   * nothing that answer depended on has changed since (ShellForesight). Null once it has answered, and wherever only the
+   * shell can tell. Nothing launches from it: runs wait for the shell's own answer.
+   */
+  async foreseen(): Promise<EnvSnapshot | null> {
+    if (this.snapshot.revision > 0 || !this.foresight) return null;
+    const shell = this.shell();
+    this.foreseeing ??= this.foresight.foresee(shell);
+    const probed = await this.foreseeing;
+    if (!probed || this.snapshot.revision > 0) return null;
+    return freezeSnapshot(this.snapshot.revision + 1, shell, publish({ ...this.env }, probed, this.launcherPath));
+  }
+
   /** Called with every accepted snapshot after the first. */
   onChange(listener: (snapshot: EnvSnapshot) => void): () => void {
     this.listeners.add(listener);
@@ -218,12 +266,15 @@ export class ShellEnvironment {
 
   private async attempt(): Promise<RefreshResult> {
     const shell = this.shell();
+    const keep = this.foresight?.asking(shell);
     let probed: ShellProbeResult;
     try {
       probed = await this.probe(shell);
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error), snapshot: this.snapshot };
     }
+    // Best effort: an answer not kept only means the next start waits for its shell.
+    void keep?.(probed).catch(() => undefined);
     return { ok: true, snapshot: this.apply(shell, probed) };
   }
 
@@ -234,8 +285,7 @@ export class ShellEnvironment {
    * process.env said at that instant and never changes afterwards.
    */
   private apply(shell: string, probed: ShellProbeResult): EnvSnapshot {
-    this.env["PATH"] = mergePath(probed.path, this.launcherPath);
-    for (const id of harnessIds) setOrClear(this.env, harnessBinaryVariable(id), probed.binaries[id]);
+    publish(this.env, probed, this.launcherPath);
     const snapshot = freezeSnapshot(this.snapshot.revision + 1, shell, this.env);
     this.snapshot = snapshot;
     this.notify(snapshot);
@@ -252,6 +302,13 @@ export class ShellEnvironment {
       }
     }
   }
+}
+
+/** Writes one answer of the login shell into `env`: its PATH in front of the launcher's, and the harnesses it found. */
+function publish(env: NodeJS.ProcessEnv, probed: ShellProbeResult, launcherPath: string): NodeJS.ProcessEnv {
+  env["PATH"] = mergePath(probed.path, launcherPath);
+  for (const id of harnessIds) setOrClear(env, harnessBinaryVariable(id), probed.binaries[id]);
+  return env;
 }
 
 /**

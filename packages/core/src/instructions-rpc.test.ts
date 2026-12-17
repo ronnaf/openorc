@@ -10,6 +10,7 @@ let folder: string;
 let personal: string;
 let core: OpenOrc;
 let threadId: string;
+let projectId: string;
 
 const call = rpcClient(() => core);
 
@@ -21,7 +22,8 @@ beforeEach(async () => {
   vi.stubEnv("CODEX_HOME", personal);
   core = await OpenOrc.create({ dataDir: folder, ephemeral: true, transport: { push: () => {} } });
   const project = projects.insert(core.db, { name: "Instructions fixture", rootPath: folder, gitRemote: null, defaultBranch: null, settings: {} });
-  threadId = threads.insert(core.db, { projectId: project.id, title: "Instructions", agent: "claude", model: null, mode: "act", permissionMode: "trusted" }).id;
+  projectId = project.id;
+  threadId = threads.insert(core.db, { projectId, title: "Instructions", agent: "claude", model: null, mode: "act", permissionMode: "trusted" }).id;
 });
 
 afterEach(async () => {
@@ -75,6 +77,16 @@ describe("instruction files through RPC", () => {
 
     await call("instructions.save", { threadId, path: path.join(folder, "AGENTS.md"), content: "Shared rules, updated\n", version: files[0]!.version });
     expect(await readFile(path.join(folder, "CLAUDE.md"), "utf8")).toBe("Shared rules, updated\n");
+  });
+
+  it("reads and saves, before a thread starts, the files the chosen agent would read in the project's folder", async () => {
+    const draft = { threadId: null, project: { kind: "project" as const, id: projectId }, agent: "codex" as const };
+    expect((await call("instructions.list", draft)).map((file) => file.path)).toEqual([path.join(folder, "AGENTS.md"), path.join(personal, "AGENTS.md")]);
+    await call("instructions.save", { ...draft, path: path.join(folder, "AGENTS.md"), content: "Use pnpm.\n", version: null });
+    expect(await readFile(path.join(folder, "AGENTS.md"), "utf8")).toBe("Use pnpm.\n");
+    await expect(call("instructions.save", { ...draft, path: path.join(folder, "CLAUDE.md"), content: "{}", version: null })).rejects.toThrow("not one of the conversation's instruction files");
+    // Only Workspace starts in a folder of the person's choosing.
+    await expect(call("instructions.list", { ...draft, project: { ...draft.project, workingDirectory: personal } })).rejects.toThrow("Only Workspace conversations can choose a working folder.");
   });
 });
 

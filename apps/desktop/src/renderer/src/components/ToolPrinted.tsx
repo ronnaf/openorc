@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { joinPath, printedOutput, type PrintedLine } from "@openorc/client";
 import { X } from "./icons";
+import { MoreLines } from "./MoreLines";
 import { ThreadLink, ThreadRichText } from "./ThreadImages";
 
 /** Lines shown before a long output folds; a fold that would hide only a few lines shows them instead. */
@@ -31,14 +32,14 @@ export function PrintedText({ text, cwd }: { text: string; cwd: string | null })
               <Line key={index} line={line} cwd={cwd} />
             ))}
           </div>
+          {folds ? (
+            <MoreLines expanded={all} opened="Show less" onPress={() => setAll((value) => !value)}>
+              {lines.length - LINES} more lines
+            </MoreLines>
+          ) : null}
         </div>
       ) : null}
       {!lines.length && exit === null ? <span className="tool-view-quiet">No output</span> : null}
-      {folds ? (
-        <button type="button" className="tool-view-more" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-          {all ? "Show less" : `Show all ${lines.length} lines`}
-        </button>
-      ) : null}
     </div>
   );
 }

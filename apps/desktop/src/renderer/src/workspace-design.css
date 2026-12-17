@@ -21,13 +21,6 @@
 .app-shell .app-topbar {
   background: var(--bg);
 }
-/* The cube at a thread's end: the fourth ink and still while the agent rests, full ink while it works. */
-.agent-presence-mark {
-  color: var(--ink-4);
-}
-.agent-presence-mark[data-state="thinking"] {
-  color: var(--content-ink);
-}
 /* The cube on a row, a tab, a palette row or a task: the palette's working ink, and full ink where the person is.
    A palette that lights it gives it its filter. */
 .working-cube {

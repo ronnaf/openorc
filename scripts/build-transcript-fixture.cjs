@@ -13,9 +13,6 @@ module.exports = async function buildTranscriptFixture(dir, fixture) {
   const { build } = await import(require.resolve("vite", { paths: [desktop] }));
   const { default: react } = await import(require.resolve("@vitejs/plugin-react", { paths: [desktop] }));
   const { default: tailwind } = await import(require.resolve("@tailwindcss/vite", { paths: [desktop] }));
-  // require.resolve picks the CJS build, whose default is the module object rather than the plugin.
-  const typegpuModule = (await import(require.resolve("unplugin-typegpu/vite", { paths: [desktop] }))).default;
-  const typegpu = typeof typegpuModule === "function" ? typegpuModule : typegpuModule.default;
   try {
     await build({
       configFile: false,
@@ -24,7 +21,7 @@ module.exports = async function buildTranscriptFixture(dir, fixture) {
       logLevel: "error",
       // Fixtures render the production renderer, so QA-only code stays out as it does in a release build.
       define: { __OPENORC_QA__: "false" },
-      plugins: [react(), tailwind(), typegpu()],
+      plugins: [react(), tailwind()],
       resolve: {
         alias: { "@": path.join(desktop, "src/renderer/src"), ...Object.fromEntries(["react", "react-dom", "@tanstack/react-query"].map((name) => [name, path.join(desktop, "node_modules", name)])) },
       },

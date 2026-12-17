@@ -81,7 +81,7 @@ it("offers Push in a conversation for commits origin lacks, even ones made befor
 
 it("offers Push on a new thread's panel after committing the checkout", async () => {
   useLayout.setState({ panelTab: "changes", panelRequest: { tab: "changes" } });
-  mount({ kind: "newthread", project, workingDirectory: project.rootPath, changes: true });
+  mount({ kind: "newthread", project, workingDirectory: project.rootPath, changes: true, worktree: false, agent: null, claudeAccountId: "claude-cli" });
   // Opened by the reader, the tab stays once there's nothing left to push.
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   fireEvent.click(screen.getByRole("button", { name: "Commits" }));

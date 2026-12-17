@@ -1,5 +1,5 @@
 import { AcpAdapter, captureLaunchEnvironment, ClaudeAdapter, CodexAdapter, PiAdapter, listOmpModels, ompAcp, cursorAcp, antigravityAcp, fxAcp, type AgentLaunchEnvironment } from "@openorc/agents";
-import type { RewindCut, RewindCutInput } from "@openorc/agents";
+import type { FileBefore, FilesBeforeInput, RewindCut, RewindCutInput, SessionMessage } from "@openorc/agents";
 import { cloudMoves, completedToolCall, digestedEvent, plans, runs, subagents, tasks, type Db, type LedgerWriter } from "@openorc/db";
 import { UserInput, type OpenOrcMcpServer, type TaskCard, type UserInputResult } from "@openorc/mcp";
 import {
@@ -35,7 +35,8 @@ import { RunLive } from "./run-live.js";
 import { RunNotifications, runScopeKeys, runScopeTitle } from "./run-notifications.js";
 import { RunProcess } from "./run-process.js";
 import { RunProgress } from "./run-progress.js";
-import { failedSession, onLeftClaudeAccount, RunSettlement } from "./run-settlement.js";
+import { RunSettlement, threadSession } from "./run-settlement.js";
+import { RunStarts, startKey } from "./run-starts.js";
 import { matchesContinueSettings, RunTurns } from "./run-turns.js";
 import {
   occupied,
@@ -64,8 +65,6 @@ export type { ContinueSettings, Notification, PendingApproval, RunAdapterRegistr
  */
 export class RunService {
   private readonly updates = new AgentUpdateGate();
-  /** Threads whose start is waiting for their agent's update to finish. */
-  private readonly awaitingUpdate = new Set<string>();
 
   /** Holds new launches of `id` until the returned release runs. Its running sessions carry on with the version they started on. */
   reserveAgentUpdate(id: HarnessId): () => void {
@@ -108,7 +107,7 @@ export class RunService {
   private get live(): ReadonlyMap<string, LiveRun> {
     return this.liveView.entries;
   }
-  private readonly starting = new Set<string>();
+  private readonly starts = new RunStarts((keys) => this.invalidate(keys));
   private readonly startOperations = new Set<Promise<Run>>();
   private readonly finalizations = new Set<Promise<void>>();
   private closing = false;
@@ -133,14 +132,23 @@ export class RunService {
   private readonly antigravity: AcpAdapter;
   private readonly adapters: RunAdapterRegistry;
   private readonly catalog: RunCatalog;
-  private readonly startingAccounts = new Map<string, number>();
 
   hasClaudeSessions(id: string): boolean {
-    return (this.startingAccounts.get(id) ?? 0) > 0 || [...this.live.values()].some((entry) => entry.run.agent === "claude" && (entry.run.claudeAccountId ?? "claude-cli") === id);
+    return this.starts.onAccount(id) || [...this.live.values()].some((entry) => entry.run.agent === "claude" && (entry.run.claudeAccountId ?? "claude-cli") === id);
   }
   async retireIdleClaudeSessions(id: string): Promise<void> {
     const idle = [...this.live.values()].filter((entry) => entry.run.agent === "claude" && entry.run.claudeAccountId === id && !working(entry) && !entry.exiting && !entry.closingRequested);
     await Promise.all(idle.map((entry) => this.closeAndWait(entry.run.id)));
+  }
+
+  /**
+   * Starts every Claude process again on what Settings now says. An idle one closes now; one at work, or with a command
+   * it left running such as a dev server, is replaced at its next quiet turn, as after an agent update.
+   */
+  async replaceClaudeSessions(): Promise<void> {
+    this.updates.advance("claude");
+    const idle = [...this.live.values()].filter((entry) => entry.run.agent === "claude" && !occupied(entry) && !entry.exiting && !entry.closingRequested);
+    await Promise.allSettled(idle.map((entry) => this.closeAndWait(entry.run.id)));
   }
 
   private readonly briefs: RunBriefs;
@@ -381,15 +389,24 @@ export class RunService {
   }
 
   /**
-   * What a thread is doing right now, for its card in the sidebar. Background work counts after the turn that started
-   * it ends; a command left running, such as a dev server, does not.
+   * What a thread is doing right now, for its card in the sidebar. A start counts from the moment it is under way until
+   * its agent runs. Background work counts after the turn that started it ends; a command left running, such as a dev
+   * server, does not.
    */
   threadActivity(threadId: string): "idle" | "running" | "waiting" {
     if (subagents.byThread(this.db, threadId)?.status === "running") return "running";
     const entry = [...this.live.values()].find((e) => e.run.threadId === threadId);
-    if (!entry) return this.awaitingUpdate.has(threadId) || subagents.hasWorkingDescendants(this.db, threadId) ? "running" : "idle";
+    if (!entry) return this.starts.onThread(threadId) || subagents.hasWorkingDescendants(this.db, threadId) ? "running" : "idle";
     for (const p of this.approvals.pendingEntries) if (p.info.runId === entry.run.id) return "waiting";
     return working(entry) || subagents.hasWorkingDescendants(this.db, threadId) ? "running" : "idle";
+  }
+
+  /**
+   * Counts the thread as starting until the returned release runs, for the work before its run is asked for, such as
+   * copying its session, waiting for its folder or making that ready. Releasing again does nothing.
+   */
+  holdStart(threadId: string): () => void {
+    return this.starts.hold(threadId);
   }
 
   /** Working ordinary conversations and pending approvals supplement native child status in tree pages. */
@@ -417,19 +434,11 @@ export class RunService {
   /**
    * The state of the provider session behind a thread, from the live process or the last run's fate. A process whose
    * turn failed stays open until it idles out, but the next message replaces it, so it reads as the failed run. A
-   * failure on a Claude account the conversation has since left stays behind with that account.
+   * failure on a Claude account the conversation has since left stays behind with that account, and one a rewind set
+   * aside stays with that branch.
    */
   threadSession(threadId: string): ThreadSession {
-    const child = subagents.byThread(this.db, threadId);
-    if (child) {
-      const status = { running: "live", completed: "idle", stopped: "idle", failed: "error", no_updates: "idle" } as const;
-      return { status: status[child.status], message: child.status === "failed" ? child.result : null };
-    }
-    const live = [...this.live.values()].find((entry) => entry.run.threadId === threadId);
-    if (live && (!live.failed || working(live))) return { status: "live", message: null };
-    const last = live ? { ...live.run, error: live.failed } : runs.listForThread(this.db, threadId).at(-1);
-    if (!last || (!live && last.state !== "error") || onLeftClaudeAccount(this.db, last)) return { status: "idle", message: null };
-    return failedSession(this.db, last);
+    return threadSession(this.db, this.live, threadId);
   }
 
   /**
@@ -448,11 +457,14 @@ export class RunService {
     return null;
   }
 
-  /** How full the conversation is, from the latest usage reported. A session that only compacted keeps the window last reported. */
+  /**
+   * How full the conversation is, from the latest usage reported on the branch it shows. A session that only compacted
+   * keeps the window last reported.
+   */
   threadContext(threadId: string): { used: number; window: number | null } | null {
     const live = [...this.live.values()].find((e) => e.run.threadId === threadId);
     const history = runs.listForThread(this.db, threadId);
-    const usage = live?.usage ?? history.at(-1)?.usage ?? null;
+    const usage = live?.usage ?? runs.lastShown(this.db, threadId)?.usage ?? null;
     if (!usage || usage.contextTokens === undefined) return null;
     const window = usage.contextWindow ?? history.findLast((run) => run.usage?.contextWindow !== undefined)?.usage?.contextWindow ?? null;
     return { used: usage.contextTokens, window };
@@ -493,6 +505,11 @@ export class RunService {
   /** `shown` is the catalog people pick from; see RunCatalog.modelCatalog. */
   modelCatalog(agent?: HarnessId, refresh = false, environment = this.hooks.environment(), admitted?: AgentLaunchEnvironment, claudeAccountId?: string, shown = false): Promise<ModelCatalog> {
     return this.catalog.modelCatalog(agent, refresh, environment, admitted, claudeAccountId, shown);
+  }
+
+  /** What a shown model catalog answers at once at a start, from the kept lists; see RunCatalog.keptCatalog. */
+  keptModelCatalog(agent?: HarnessId, claudeAccountId?: string): Promise<ModelCatalog | undefined> {
+    return this.catalog.keptCatalog(agent, this.hooks.environment(), claudeAccountId);
   }
 
   async validateFastMode(
@@ -547,35 +564,32 @@ export class RunService {
     if ((input.promptRole ?? "user") === "user" && input.scope.thread) this.agentHops.delete(input.scope.thread.id);
     if (this.closing) throw new Error("OpenOrc is closing.");
     input.assertCanStart?.();
-    const key = this.startKey(input);
-    if (this.starting.has(key)) throw new Error("This conversation is already starting. Wait for it to connect before sending again.");
-    this.starting.add(key);
+    const key = startKey(input);
+    if (this.starts.keys.has(key)) throw new Error("This conversation is already starting. Wait for it to connect before sending again.");
+    this.starts.keys.add(key);
     let releaseAccount = () => {};
     let operation: Promise<Run> | undefined;
     try {
       if (this.agentUpdating(input.agent)) await this.awaitUpdate(input);
       const captured = this.captureAccount(input);
       input = captured.input;
-      releaseAccount = this.trackAccountStart(input);
+      releaseAccount = this.starts.trackAccount(input);
       operation = this.launcher.startSession(input, captured.environment, captured.launch);
       this.startOperations.add(operation);
       return await operation;
     } finally {
       releaseAccount();
-      this.starting.delete(key);
+      this.starts.keys.delete(key);
       if (operation) this.startOperations.delete(operation);
     }
   }
 
   /** Holds a start until its agent's update ends, so it launches on what the update installed. Its thread reads as at work meanwhile. */
   private async awaitUpdate(input: StartRunInput): Promise<void> {
-    const threadId = input.scope.thread?.id;
-    if (threadId) this.awaitingUpdate.add(threadId);
     this.invalidate(runScopeKeys(input.scope));
     try {
       await this.updates.idle(input.agent);
     } finally {
-      if (threadId) this.awaitingUpdate.delete(threadId);
       this.invalidate(runScopeKeys(input.scope));
     }
     if (this.closing) throw new Error("OpenOrc is closing.");
@@ -589,23 +603,6 @@ export class RunService {
     if (agent === "claude") input = { ...input, claudeAccountId: this.hooks.claudeAccountFor?.(input) ?? input.scope.thread?.claudeAccountId ?? input.claudeAccountId };
     const environment = agent === "claude" ? (this.hooks.claudeEnvironment?.(snapshot, input.claudeAccountId ?? undefined) ?? snapshot) : snapshot;
     return { input, environment, launch: captureLaunchEnvironment(agent, environment) };
-  }
-
-  private trackAccountStart(input: StartRunInput): () => void {
-    const id = input.agent === "claude" ? input.claudeAccountId : null;
-    if (!id) return () => {};
-    this.startingAccounts.set(id, (this.startingAccounts.get(id) ?? 0) + 1);
-    return () => {
-      const remaining = (this.startingAccounts.get(id) ?? 1) - 1;
-      if (remaining) this.startingAccounts.set(id, remaining);
-      else this.startingAccounts.delete(id);
-    };
-  }
-
-  private startKey(input: StartRunInput): string {
-    if (input.scope.comment) return `comment:${input.scope.comment.id}`;
-    if (input.scope.thread) return `thread:${input.scope.thread.id}`;
-    return `task:${input.scope.task.id}`;
   }
 
   private input(runId: string): RunInput {
@@ -723,8 +720,9 @@ export class RunService {
   captureProcess = (runId: string): (() => boolean) => this.liveView.capture(runId);
   threadProcesses = () => this.liveView.threadProcesses();
   atWork = (runId: string): boolean => this.liveView.atWork(runId);
-
   rewindCut = (agent: HarnessId, input: RewindCutInput): Promise<RewindCut> | undefined => this.adapters[agent].cutPoint?.(input);
+  rewindFiles = (agent: HarnessId, input: FilesBeforeInput): Promise<FileBefore[] | null> | undefined => this.adapters[agent].filesBefore?.(input);
+  sentText = (agent: HarnessId, input: SessionMessage): Promise<string | null> | undefined => this.adapters[agent].sentText?.(input);
 
   /** A turn is in flight on this process. Live alone only means the session is open between turns. */
   isBusy(runId: string): boolean {
@@ -744,7 +742,7 @@ export class RunService {
 
   /** Agent work that closing would cut short: a start, a turn or a command left running, an exit, finalizing, compacting or an approval. */
   get busy(): boolean {
-    if (this.starting.size || this.startOperations.size || this.finalizations.size || this.compactions.size || this.approvals.pendingCount) return true;
+    if (this.starts.keys.size || this.startOperations.size || this.finalizations.size || this.compactions.size || this.approvals.pendingCount) return true;
     return [...this.live.values()].some((entry) => occupied(entry) || entry.exiting || entry.closingRequested);
   }
 

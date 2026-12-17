@@ -5,6 +5,36 @@
 .app-shell [data-transcript] {
   container: transcript / inline-size;
 }
+/* Paint just the two edges. Masking the whole scroller needs a viewport-sized compositing surface.
+   The negative margins keep both the scroll range and the reader's position independent of the fades. */
+.app-shell [data-transcript][data-more-start]::before,
+.app-shell [data-transcript][data-more-end]::after {
+  content: "";
+  display: block;
+  position: sticky;
+  z-index: 1;
+  height: 16px;
+  pointer-events: none;
+  overflow-anchor: none;
+}
+.app-shell [data-transcript][data-more-start]::before {
+  top: 0;
+  margin-bottom: -16px;
+  background: linear-gradient(to bottom, var(--bg), transparent);
+}
+.app-shell [data-transcript][data-more-end]::after {
+  bottom: 0;
+  margin-top: -16px;
+  background: linear-gradient(to top, var(--bg), transparent);
+}
+/* In forced-colors mode, keep the gradient and match the system canvas behind the text. */
+@media (forced-colors: active) {
+  .app-shell [data-transcript]::before,
+  .app-shell [data-transcript]::after {
+    forced-color-adjust: none;
+    --bg: Canvas;
+  }
+}
 .app-shell [data-transcript] > .max-w-chat {
   max-width: var(--container-chat);
   padding: 12px var(--reading-gutter) 24px;
@@ -37,7 +67,8 @@
 .work-turn:has(> .transcript-block:last-child > .journal-prompt) + .work-turn {
   margin-top: 42px;
 }
-/* Margins rather than gap, so the work folding away takes its spacing with it. */
+/* Margins rather than gap, so the work folding away takes its spacing with it. Everything in it starts on the edge
+   the agent's words start on: the receipt, each line's mark, the state at the turn's end. */
 .work-section {
   display: flex;
   flex-direction: column;
@@ -45,6 +76,13 @@
 }
 .work-section > * + * {
   margin-top: 14px;
+}
+/* The steps' space under the receipt is inside their box, so opening grows the box over steps already in place. */
+.work-section > * + .work-content {
+  margin-top: 0;
+}
+.work-section > * + .work-content > :first-child {
+  padding-top: 14px;
 }
 .work-content[hidden],
 .work-step-detail[hidden] {
@@ -69,6 +107,14 @@
   flex-shrink: 0;
 }
 
+/* The work's head: the receipt at one end, the way to its timeline at the other. */
+.turn-receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
 /* The receipt: thought time, steps and the last check as faint icon items. It opens the work. */
 .turn-receipt {
   display: inline-flex;
@@ -81,11 +127,14 @@
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   line-height: var(--leading-18);
-  color: var(--ink-4);
+  --receipt-ink: var(--ink-4);
+  color: var(--receipt-ink);
   text-align: left;
 }
-.turn-receipt:hover {
-  color: var(--ink-2);
+/* Open, it reads in the ink an opened sentence takes, as it does under the pointer. */
+.turn-receipt:hover,
+.turn-receipt[aria-expanded="true"] {
+  --receipt-ink: var(--ink-2);
 }
 .turn-receipt:focus-visible {
   outline: 2px solid var(--ring);
@@ -116,10 +165,13 @@
   flex-shrink: 0;
   transition: rotate var(--duration-arrive) var(--ease-out);
 }
-/* The row's chevron arrives with its first item, when a turn that had nothing to fold gets something. */
+/* The row's chevron arrives with its first item, when a turn that had nothing to fold gets something. It keeps the
+   row's ink beside a failure's red. */
 .turn-receipt-chevron {
+  color: var(--receipt-ink);
   transition:
     rotate var(--duration-arrive) var(--ease-out),
+    color var(--duration-quick) var(--ease-out),
     opacity var(--duration-arrive) var(--ease-out),
     filter var(--duration-arrive) var(--ease-out);
 }
@@ -207,6 +259,13 @@
 }
 .journal-response .prose-chat :where(p) {
   margin-bottom: 14px;
+  transition: margin-bottom var(--duration-resize) var(--ease-out);
+}
+/* The reply ends at its last line, so the space under it is the turn's own. A proof folded away after the last
+   paragraph leaves that paragraph last; opening the proof gives it its gap back as the proof grows. */
+.journal-response .prose-chat :where(p, ul, ol):is(:last-child, :has(+ .proof-body[hidden]:last-child)),
+.journal-response .prose-chat .proof-body:last-child {
+  margin-bottom: 0;
 }
 .journal-response .prose-chat :where(h1, h2, h3, h4, h5, h6) {
   margin: 20px 0 14px;
@@ -234,7 +293,8 @@
   content: "";
   position: absolute;
   left: 0;
-  top: 8.5px;
+  /* Half the line down puts the dot's middle on the lowercase, a little under the line's own middle. */
+  top: calc(var(--text-prose--line-height) / 2);
   width: 4px;
   height: 4px;
   border-radius: var(--radius-pill);
@@ -278,42 +338,64 @@
   }
 }
 
-/* The end of a turn: where it stands, then copy, fork and when, at rest on the last visible turn and on hover
-   elsewhere. A running, failed or stopped turn's words stay. */
+/* The end of a turn: one pill for where it stands, its mark and its words, then copy, fork and when. At rest on the
+   last visible turn and on hover elsewhere; a running, waiting, failed or stopped turn's pill stays. */
 .turn-actions {
   display: flex;
   align-items: center;
   gap: 2px;
   min-height: 30px;
-  margin: -4px 0 0 -7px;
 }
-.turn-status {
-  padding-inline: 7px;
+.turn-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin-right: 6px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--control-fill);
   font-size: var(--text-xs);
   line-height: var(--leading-18);
-  color: var(--ink-4);
+  color: var(--ink-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.turn-status[data-tone="bad"] {
+.turn-state-time,
+.turn-state:is([data-state="done"], [data-state="paused"], [data-state="stopped"], [data-state="no_updates"]) {
+  color: var(--ink-4);
+}
+/* Done says it finished, not that it went well: its mark stays as quiet as its words, and a stopped turn's quieter. */
+.turn-state[data-state="done"] > .state-mark {
+  --mark-color: var(--ink-3);
+}
+.turn-state:is([data-state="paused"], [data-state="stopped"], [data-state="no_updates"]) > .state-mark {
+  --mark-color: var(--ink-4);
+}
+/* Waiting and failed say so in their words' and mark's ink on the pill's own fill, as the receipt says a failure. */
+.turn-state[data-state="waiting"] {
+  color: var(--warn);
+}
+.turn-state[data-state="failed"] {
   color: var(--bad);
 }
 .message-action,
 .message-time,
-.turn-actions[data-state="done"] .turn-status {
+.turn-actions:is([data-state="done"], [data-state="paused"]) .turn-state {
   opacity: 0;
   transition: opacity var(--duration-leave) var(--ease-out);
 }
-.group:is(:hover, :focus-within) :is(.message-action, .message-time, .turn-status),
-.work-turn:is(:hover, :focus-within) > .turn-actions :is(.message-action, .message-time, .turn-status),
-.work-turn:not(:has(~ .work-turn)) > .turn-actions :is(.message-action, .turn-status),
+.group:is(:hover, :focus-within) :is(.message-action, .message-time, .turn-state),
+.work-turn:is(:hover, :focus-within) > .turn-actions :is(.message-action, .message-time, .turn-state),
+.work-turn:not(:has(~ .work-turn)) > .turn-actions :is(.message-action, .turn-state),
 .message-action:focus-visible,
 .copy-action:not([data-state="idle"]) {
   opacity: 1;
 }
 @media (hover: none) {
   .message-action,
-  .turn-status {
+  .turn-state {
     opacity: 1;
   }
 }
@@ -503,9 +585,6 @@
 .tool-icon {
   color: currentColor;
 }
-.agent-orb .tool-icon[data-tone="think"] {
-  color: var(--tone-think);
-}
 .tool-icon[data-tone="error"] {
   color: var(--bad);
 }
@@ -584,7 +663,7 @@
   overflow-wrap: anywhere;
 }
 
-/* A question as the record of what was asked and answered: an r20 card, 44px fill options, the chosen ones a key with an
+/* A question as the record of what was asked and answered: a card with the column's 14px corners, 44px fill options, the chosen ones a key with an
    ink edge and a check, as a picked option is everywhere (never an ink slab: the column's one ink is the composer's),
    the rest stepped back, then where the answer went. While a
    question waits where no composer takes it, the card holds the docked ask's own parts (styles/composer.css). */
@@ -594,7 +673,7 @@
   gap: 12px;
   min-width: 0;
   padding: 16px;
-  border-radius: var(--radius-3xl);
+  border-radius: var(--radius-xl);
   background: var(--surface);
 }
 .question-set {
@@ -603,10 +682,11 @@
   padding: 0;
   border: 0;
 }
+/* A second question heads its own options, set apart from the options above it. */
+.question-set + .question-set {
+  margin-top: 12px;
+}
 .question-ask {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-bottom: 12px;
   padding: 0;
   font-size: var(--text-md);
@@ -614,9 +694,6 @@
   letter-spacing: var(--text-md--letter-spacing);
   color: var(--ink);
   overflow-wrap: anywhere;
-}
-.question-ask > img {
-  flex-shrink: 0;
 }
 .question-options {
   display: flex;
@@ -637,8 +714,7 @@
   color: var(--ink);
   transition:
     background-color var(--duration-arrive) var(--ease-out),
-    color var(--duration-arrive) var(--ease-out),
-    opacity var(--duration-arrive) var(--ease-out) calc(var(--option-index, 0) * var(--stagger));
+    color var(--duration-arrive) var(--ease-out) calc(var(--option-index, 0) * var(--stagger));
 }
 .question-option-label {
   display: grid;
@@ -650,6 +726,7 @@
 .question-option-description {
   font-size: var(--text-xs);
   color: var(--ink-3);
+  transition: color var(--duration-arrive) var(--ease-out) calc(var(--option-index, 0) * var(--stagger));
 }
 .question-option-check {
   flex-shrink: 0;
@@ -667,9 +744,16 @@
   background: var(--surface);
   box-shadow: inset 0 0 0 1.5px var(--ink);
 }
+/* The rest step back by their words alone, the same on either ground, one after another. */
 .question-option[data-state="dropped"] {
-  background: var(--surface-2);
-  opacity: 0.4;
+  background: none;
+  color: var(--ink-3);
+}
+.question-option[data-state="dropped"] .question-option-description {
+  color: var(--ink-4);
+}
+.question-option[data-state="dropped"] .inline-code {
+  color: inherit;
 }
 .question-answer {
   display: grid;
@@ -697,21 +781,32 @@
   background: var(--surface);
 }
 
-/* OpenOrc talking in the thread, and attachments the prompt carried: quiet fill rows. */
+/* OpenOrc talking in the thread, and a message from another thread: a piece on the ground, as the person's are. */
 .system-notice {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 12px;
+  padding: 12px 17px;
   border-radius: var(--radius-xl);
-  background: var(--surface-2);
+  background: var(--plane-fill);
   font-size: var(--text-base);
   line-height: var(--leading-23);
 }
 .system-notice-icon {
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 4px;
   color: var(--ink-4);
+}
+/* A failure to act on: a piece on the ground as a notice is, in its columns, its red kept to its mark. */
+.error-card {
+  padding: 12px 17px;
+  background: var(--plane-fill);
+  box-shadow: var(--well-ring);
+}
+.error-card-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
 }
 .system-notice-details {
   margin-top: 4px;
@@ -771,11 +866,23 @@ button.system-notice-name:focus-visible {
   line-height: var(--leading-18);
   color: inherit;
 }
-/* A long message shows its first lines and fades into the button that shows the rest. */
+/* A long message shows its first whole lines, the last fading into the button that shows the rest; opened, it grows to
+   its whole height as the fade eases out, and folds back the same way. */
+@property --notice-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.system-notice-words {
+  overflow-y: clip;
+  mask-image: linear-gradient(#000 calc(100% - var(--notice-fade)), transparent);
+  transition:
+    height var(--duration-resize) var(--ease-out),
+    --notice-fade var(--duration-resize) var(--ease-out);
+}
 .system-notice-folded {
-  max-height: 132px;
-  overflow: hidden;
-  mask-image: linear-gradient(#000 55%, transparent);
+  height: 5lh;
+  --notice-fade: 1lh;
 }
 .attached-file {
   display: flex;
@@ -794,12 +901,13 @@ button.system-notice-name:focus-visible {
   color: var(--ink);
 }
 
-/* What a turn changed: an r18 card closed to one 48px line, its files opening in place under a hairline. */
+/* What a turn changed: an r14 card, as every piece in the column is, closed to one 48px line, its files opening in
+   place under a hairline. */
 .change-card {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-xl);
   overflow: hidden;
 }
 .change-heading {
@@ -822,7 +930,6 @@ button.system-notice-name:focus-visible {
   display: inline-flex;
   gap: 8px;
   white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-18);
   color: var(--ink-4);
@@ -927,14 +1034,6 @@ button.system-notice-name:focus-visible {
   }
 }
 
-/* A stable slot for the flat agent presence mark in idle and working states. */
-.agent-orb {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-}
 .agent-presence {
   display: flex;
   align-items: center;

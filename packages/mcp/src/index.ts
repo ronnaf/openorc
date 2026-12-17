@@ -8,6 +8,8 @@ import {
   type ApprovalDecision,
   type BrowserCommand,
   type BrowserResult,
+  type CanvasToolInput,
+  type CanvasToolResult,
   type ComputerCommand,
   type ComputerResult,
   type DeviceToolInput,
@@ -17,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { z } from "zod";
 import { registerBrowserTool } from "./browser.js";
+import { registerCanvasTool } from "./canvas.js";
 import { registerComputerTool } from "./computer.js";
 import { registerDeviceTool } from "./device.js";
 import { registerTaskContext, registerTaskTools } from "./task-tools.js";
@@ -72,6 +75,8 @@ export interface McpHost {
   computer?(runId: string, command: ComputerCommand, cancelled: AbortSignal): Promise<ComputerResult>;
   /** The Device panel's simulators and emulators. The host refuses with a reason while device support or agent access is off. */
   device?(runId: string, input: DeviceToolInput): Promise<DeviceToolResult>;
+  /** The project's canvases, for every agent. */
+  canvas?(runId: string, input: CanvasToolInput): Promise<CanvasToolResult>;
   commentTurn?: { isComment(runId: string): boolean; intent(runId: string, input: CommentIntent): Promise<unknown> };
   refineTurn?: { isRefine(runId: string): boolean; suggest(runId: string, input: TaskSuggestion): unknown };
   askUser?(runId: string, requestId: string, input: UserInput, signal: AbortSignal): Promise<UserInputResult>;
@@ -262,6 +267,7 @@ export const internalToolNames = [
   "browser",
   "computer",
   "device",
+  "canvas",
   "visualize",
   "ask_user",
   "plan_write",
@@ -303,11 +309,12 @@ function approvalPayload(toolName: string, input: Record<string, unknown>, resul
   return { behavior: "allow", updatedInput: { ...input, answers } };
 }
 
-/** Tools only some hosts or runs have: the shared browser, the computer's apps, devices, review tools for a conversation reviewing a pull request, and an Orcling's own tools. */
+/** Tools only some hosts or runs have: the shared browser, the computer's apps, devices, canvases, review tools for a conversation reviewing a pull request, and an Orcling's own tools. */
 function registerOptionalTools(mcp: McpServer, host: McpHost, runId: string): void {
   if (host.browser) registerBrowserTool(mcp, (command) => host.browser!(runId, command));
   if (host.computer) registerComputerTool(mcp, (command, cancelled) => host.computer!(runId, command, cancelled));
   if (host.device) registerDeviceTool(mcp, (input) => host.device!(runId, input));
+  if (host.canvas) registerCanvasTool(mcp, (input) => host.canvas!(runId, input));
   if (host.pullReview?.available(runId)) registerPullReviewTools(mcp, host.pullReview, runId);
   if (host.orcling?.available(runId)) registerOrclingTools(mcp, host.orcling, runId);
   if (host.automations) registerAutomationTools(mcp, host.automations, runId);

@@ -38,9 +38,12 @@ const NO_THREADS: PullRequestThreads = { threads: [], faces: {} };
 
 /**
  * The conversations already on GitHub, each where the changes show it: under its line, or over its file's code once
- * its lines have changed. Those on files the pull request no longer changes are left for the page to list.
+ * its lines have changed. Those on files the pull request no longer changes are left for the page to list, and every
+ * one is while the changes couldn't load.
  */
-function useConversations(projectId: string, number: number, patch: string | undefined) {
+function useConversations(projectId: string, number: number, diff: Diff) {
+  const patch = diff.data?.patch;
+  const unshown = !diff.data && diff.error !== null;
   const { threads, faces: theirs } = useRpc("pulls.threads", { projectId, number }).data ?? NO_THREADS;
   // Someone who answers may be pictured only among the pull request's own people.
   const known = useRpc("pulls.activity", { projectId, number }).data?.faces;
@@ -49,10 +52,10 @@ function useConversations(projectId: string, number: number, patch: string | und
     const changed = new Set(patch === undefined ? [] : patchFiles(patch).map((file) => file.path));
     const note = (thread: PullRequestThreads["threads"][number], named: boolean) => <PullRequestThreadNote projectId={projectId} thread={thread} faces={faces} named={named} />;
     const notes: DiffNote[] = threads.map((thread) => ({ id: thread.id, path: thread.path, line: thread.outdated ? null : thread.line, side: thread.side, content: note(thread, false) }));
-    // Until the changes are here there is no telling which files they leave out.
-    const elsewhere = patch === undefined ? [] : threads.filter((thread) => !changed.has(thread.path));
+    // Until the changes are here there is no telling which files they leave out, and changes that couldn't load show none.
+    const elsewhere = threads.filter((thread) => (patch === undefined ? unshown : !changed.has(thread.path)));
     return { notes, elsewhere: elsewhere.map((thread) => ({ id: thread.id, content: note(thread, true) })) };
-  }, [threads, theirs, known, patch, projectId]);
+  }, [threads, theirs, known, patch, unshown, projectId]);
 }
 
 /**
@@ -63,7 +66,7 @@ function useConversations(projectId: string, number: number, patch: string | und
 function PullRequestSheet({ projectId, pull, review }: { projectId: string; pull: PullRequestDetail; review: PullRequestReview | null }) {
   const key = { projectId, number: pull.number };
   const diff = useRpc("pulls.diff", key);
-  const { notes, elsewhere } = useConversations(projectId, pull.number, diff.data?.patch);
+  const { notes, elsewhere } = useConversations(projectId, pull.number, diff);
   const models = useModelCatalog();
   const orclings = useOrclings();
   const addComment = useRpcMutation("pulls.review.comment");
@@ -85,8 +88,8 @@ function PullRequestSheet({ projectId, pull, review }: { projectId: string; pull
     <div className="pull-lead">
       <PullRequestOverview projectId={projectId} pull={pull} review={review} onShowFiles={() => files.current?.scrollIntoView({ block: "start", behavior: "smooth" })} />
       {elsewhere.length > 0 ? (
-        <section className="pull-section" aria-label="Conversations on files no longer changed">
-          <h2 className="pull-section-name">On files no longer changed</h2>
+        <section className="pull-section" aria-label={diff.data ? "Conversations on files no longer changed" : "Conversations"}>
+          <h2 className="pull-section-name">{diff.data ? "On files no longer changed" : "Conversations"}</h2>
           {elsewhere.map((thread) => (
             <div key={thread.id}>{thread.content}</div>
           ))}

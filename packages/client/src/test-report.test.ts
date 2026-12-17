@@ -38,6 +38,21 @@ describe("vitest", () => {
     expect(broken!.failures[0]!.message).toBeTruthy();
   });
 
+  it("names a listed case that failed by what it said, when the output ends before the runner's account of it", () => {
+    const output = [
+      " ✓ src/queue.test.ts > queue > drains in order 2ms",
+      " × src/queue.test.ts > queue > retries > stops after three 4ms",
+      "   → expected 4 to be 3",
+      " ✓ src/queue.test.ts > queue > pauses 1ms",
+    ].join("\n");
+    expect(testReport(output)).toMatchObject([
+      { path: "src/queue.test.ts", state: "failed", passed: 2, failed: 1, failures: [{ name: "stops after three", message: "expected 4 to be 3", detail: [], frames: [] }] },
+    ]);
+    // With the account there too, each case is told once, by the account.
+    const mailer = testReport(recorded("vitest-verbose-fail")).find((file) => file.path === "src/mailer.test.ts")!;
+    expect(mailer.failures.map((failure) => failure.message)).toEqual(['AssertionError: expected "send" to be called 1 times, but got 2 times', "Error: template missing: welcome.html"]);
+  });
+
   it("counts a listed file's cases and time, and reads a project's files past the project's name", () => {
     const output = [
       " RUN  v4.1.11 /repo",

@@ -51,7 +51,7 @@ function messageQueue({ error, rewinding = false, resolved = false }: { error?: 
       return () => void steps.push(`arrived ${threadId}`);
     },
   );
-  return { send: queue.sendToRun.bind(queue), steps, sent, queued };
+  return { send: queue.sendToRun.bind(queue), queueAutomatic: queue.queueAutomatic.bind(queue), steps, sent, queued };
 }
 
 it("holds a message in the queue when the running turn can't take one now, such as while it waits on an approval", async () => {
@@ -100,4 +100,14 @@ it("sends nothing while a rewind changes the run's conversation", async () => {
   const run = messageQueue({ rewinding: true, resolved: true });
   await expect(run.send("run-1", "Go on.")).rejects.toThrow(REWINDING);
   expect([run.steps, run.sent, run.queued]).toEqual([[], [], []]);
+});
+
+it("queues the app's own message under the key it is given, so the same one passed again is no second message, and under a fresh key otherwise", () => {
+  const { queueAutomatic, queued } = messageQueue();
+  queueAutomatic("thread-1", "Approve the plan", "team-answer:report-1");
+  queueAutomatic("thread-1", "Move it to Review");
+  expect(queued).toEqual([
+    { threadId: "thread-1", text: "Approve the plan", requestKey: "team-answer:report-1", origin: "automatic" },
+    { threadId: "thread-1", text: "Move it to Review", requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/), origin: "automatic" },
+  ]);
 });

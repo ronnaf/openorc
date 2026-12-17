@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 describe("treeHash", () => {
-  it.each(["--skip-worktree"])("sees changes the real index hides with %s", async (flag) => {
+  it.each(["--skip-worktree", "--assume-unchanged"])("sees changes the real index hides with %s", async (flag) => {
     await git(root, ["update-index", flag, "a.txt"]);
     await writeFile(path.join(root, "a.txt"), "hidden change\n");
     expect(await treeHash(root)).toBe(await referenceTree(root));

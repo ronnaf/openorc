@@ -48,11 +48,7 @@ export function useNewThread(project: ProjectChoice) {
     setDraft((current) => ({ ...current, ...patch }));
     setError(null);
   };
-  // A cloud project's images go to OpenOrc Cloud through the phone's own session, where the server takes files.
-  const files = useCloudFiles(project.cloud ? { projectKey: project.id, spaceId: project.cloud.spaceId } : null);
-  const attach = useImageAttach({ onImage: (image) => setDraft((current) => ({ ...current, images: [...current.images, image] })), onError: setError, cloud: files.scope });
-  const uploading = attach.uploading;
-  const chooseImages = project.cloud && !files.scope ? () => void (files.refusal && setError(files.refusal)) : attach.chooseImages;
+  const { uploading, chooseImages } = useSheetImages(project, setDraft, setError);
 
   const claudeAccountId = useNewThreadClaudeAccount(projectId, draft.claudeAccountId);
   const settings: ComposerSettings = {
@@ -68,7 +64,9 @@ export function useNewThread(project: ProjectChoice) {
     cloud: Boolean(project.cloud),
   };
   // A Mac project waits for the Mac: Start is held with why, rather than sent to fail.
-  const reach = projectReach(project, useMacReach());
+  const macReach = useMacReach();
+  const reach = projectReach(project, macReach);
+  useRecoveredStarts(macReach);
   const blocker = startBlocker(draft, { permissionReady: permission.ready }) ?? reach;
   const controls = startControls(draft, uploading, starting, blocker);
   const dim = useDimReason(controls.canSend ? null : blocker);
@@ -127,6 +125,21 @@ export function useNewThread(project: ProjectChoice) {
     explainDim: dim.ask,
     submit,
   };
+}
+
+/** The draft's images, and the way to add one. A cloud project's go to OpenOrc Cloud through the phone's own session, where the server takes files. */
+function useSheetImages(project: ProjectChoice, setDraft: ReturnType<typeof useSheetDraft>[1], setError: (message: string | null) => void) {
+  const files = useCloudFiles(project.cloud ? { projectKey: project.id, spaceId: project.cloud.spaceId } : null);
+  const attach = useImageAttach({ onImage: (image) => setDraft((current) => ({ ...current, images: [...current.images, image] })), onError: setError, cloud: files.scope });
+  const chooseImages = project.cloud && !files.scope ? () => void (files.refusal && setError(files.refusal)) : attach.chooseImages;
+  return { uploading: attach.uploading, chooseImages };
+}
+
+/** The words of starts a kill cut off come back to the sheet once the Mac, reached, says it holds no such thread, or one it never started. */
+function useRecoveredStarts(macReach: string | null) {
+  useEffect(() => {
+    if (!macReach) starts.recover(macHolds, giveBackToSheet);
+  }, [macReach]);
 }
 
 /** Start's state, as a thread's composer works out its send: what is written, the uploads, a start under way, what holds it. */
@@ -208,13 +221,17 @@ function startOnMac(projectId: string, draft: SheetDraft, sent: Sent, held: { ch
     draft: { text: taken.prompt, images: taken.images },
     line: {
       launch: async ({ id, messageId }) => client.mutate("threads.start", { ...macStart(draft, sent, await macPlace(projectId, preferred)), id, messageId }),
-      exists: async (id) => Boolean(await call("threads.get", { id })),
+      started: macHolds,
       forget: client.forgetThread,
     },
-    giveBack: (back) => returnToSheet(back.projectId, { prompt: back.draft.text, images: back.draft.images }),
+    giveBack: giveBackToSheet,
     reopen: reopenSheet,
   });
 }
+
+const macHolds = async (id: string) => Boolean((await call("threads.get", { id }))?.hasStarted);
+
+const giveBackToSheet = (back: TakenBack<Draft>) => returnToSheet(back.projectId, { prompt: back.draft.text, images: back.draft.images });
 
 /** Edit on a start the Mac refused: New thread opens on its project, holding what was given back. */
 function reopenSheet({ projectId }: TakenBack<Draft>): void {

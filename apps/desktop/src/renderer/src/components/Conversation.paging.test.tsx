@@ -20,7 +20,6 @@ vi.mock("../lib/client", async (original) => ({
   invalidateTags: () => undefined,
 }));
 vi.mock("./Composer", async (original) => ({ ...(await original<object>()), Composer: () => null }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 
 // The top of the transcript is always in reach here, so older turns load as far as there are any.
 class Near {

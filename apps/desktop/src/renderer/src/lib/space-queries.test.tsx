@@ -6,7 +6,7 @@ import { WORKSPACE_ID, type OrganizationAccess, type SpacesStatus } from "@openo
 import { queryClient } from "./client";
 import { organizationContentGate } from "./organization-content-gate";
 import { spaceNavigation, useSpaceNavigation } from "./space-navigation";
-import { useSpaceProjects, useSpaceRpc, useSpaceRpcs, useSpaceThread } from "./space-queries";
+import { useInSpace, useSpaceProjects, useSpaceRpc, useSpaceRpcs, useSpaceThread } from "./space-queries";
 
 const pending = vi.hoisted(() => new Map<string, (count: unknown) => void>());
 /** Thread lists that answer at once, by the filter they are read with. */
@@ -155,6 +155,25 @@ it("gives a frozen person no thread, title or project list of the organization",
   );
   await screen.findByText("No thread untitled no projects");
   expect([...pending.keys()]).toEqual([]);
+});
+
+/** Which of `ids` the space that shows holds. */
+function Holds({ ids }: { ids: string[] }) {
+  const inSpace = useInSpace();
+  return <p>Holds {ids.filter(inSpace).join(", ")}</p>;
+}
+
+it("holds the Workspace in the person's own space and in no organization's", async () => {
+  queryClient.setQueryData(["projects.list", {}], [{ id: "studio", name: "studio", rootPath: "/work/studio" }]);
+  queryClient.setQueryData(["spaces.projects", { spaceId: "birch" }], [{ key: "studio", name: "studio", repo: null, localProjectId: "studio", hostedProjectId: null, connected: true }]);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Holds ids={[WORKSPACE_ID, "studio", "atlas"]} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText(`Holds ${WORKSPACE_ID}, studio`);
+  act(() => inBirch());
+  await screen.findByText("Holds studio");
 });
 
 class Caught extends Component<{ children: ReactNode }, { error: string | null }> {

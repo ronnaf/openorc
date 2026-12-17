@@ -3,16 +3,21 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { stopProcessFromCallback } from "@openorc/agents";
 import { projects, triggerThread, type Db, type WatchedAutomation } from "@openorc/db";
-import { TriggerManifest, WORKSPACE_ID, type Project, type ThreadChoice, type TriggerState } from "@openorc/protocol";
+import { TriggerManifest, WORKSPACE_ID, type AgentKind, type Project, type TriggerState } from "@openorc/protocol";
 import { z } from "zod";
 import type { Logger } from "../transport.js";
+import { shellLaunch } from "./automation-sources.js";
 import { AppSettingsService } from "./settings.js";
 import type { ThreadService } from "./threads.js";
 import type { TriggerValues } from "./trigger-values.js";
 
 /** One thing a program printed, as an automation acts on it: told from the others by its key. */
 export type ProgramEvent = { key: string; title: string; detail: string };
+
+/** What a program's agent runs on: what the person chose, or the model of the thread that asked for the program. */
+type Writer = { agent: AgentKind; model: string | null; effort: string | null; claudeAccountId?: string | null | undefined };
 
 type Dependencies = {
   dataDir: string;
@@ -93,7 +98,7 @@ export class TriggerPrograms {
   }
 
   /** A thread where its agent writes the program, told what to watch for: in a new folder, or in its own to write it again. */
-  async write({ id = randomUUID(), projectId, what, choice }: { id?: string | undefined; projectId: string; what: string; choice: ThreadChoice }): Promise<{ id: string; threadId: string }> {
+  async write({ id = randomUUID(), projectId, what, choice }: { id?: string | undefined; projectId: string; what: string; choice: Writer }): Promise<{ id: string; threadId: string }> {
     const folder = this.folder(id);
     await mkdir(folder, { recursive: true });
     const settings = new AppSettingsService(this.db).get();
@@ -101,7 +106,7 @@ export class TriggerPrograms {
       projectId: WORKSPACE_ID,
       workingDirectory: folder,
       agent: choice.agent,
-      model: choice.model,
+      model: choice.model ?? undefined,
       effort: choice.effort ?? undefined,
       ...(choice.claudeAccountId ? { claudeAccountId: choice.claudeAccountId } : {}),
       mode: "act",
@@ -126,6 +131,7 @@ export class TriggerPrograms {
       env: (manifest?.env ?? []).map(({ name, about }) => ({ name, about, added: Boolean(values[name]) })),
       threadId: triggerThread(this.db, folder)?.id ?? null,
       state: watch?.state ?? "off",
+      since: watch?.child ? watch.startedAt : null,
       problem: watch?.problem ?? null,
       recent: this.printedLately.get(id) ?? [],
     };
@@ -200,8 +206,15 @@ export class TriggerPrograms {
   }
 
   private start(id: string, watch: Watch, ready: { run: string; env: Record<string, string> }): void {
-    // A login shell, as the person's terminal has, so the program finds the tools they installed. Its own process group, so it stops with everything it started.
-    const child = spawn("/bin/bash", ["-lc", ready.run], { cwd: this.folder(id), env: { ...process.env, ...ready.env, OPENORC_TRIGGER: id }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const { file, args, options } = shellLaunch(ready.run);
+    // Its own process group where the system has them, so it stops with everything it started.
+    const child = spawn(file, args, {
+      ...options,
+      cwd: this.folder(id),
+      env: { ...process.env, ...ready.env, OPENORC_TRIGGER: id },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
     watch.child = child;
     watch.startedAt = Date.now();
     this.changed(id, watch, null);
@@ -212,16 +225,21 @@ export class TriggerPrograms {
       said = line.trim().slice(0, 500);
       this.note(id, said, false);
     });
-    child.on("error", (error) => this.changed(id, watch, `It didn't start: ${error.message}`));
-    child.on("exit", (code, signal) => {
-      if (watch.child !== child) return;
-      watch.child = null;
-      if (this.watches.get(id) !== watch) return;
-      const why = said ?? (signal ? `It was stopped by ${signal}.` : `It exited with code ${code ?? 0}.`);
-      this.changed(id, watch, `It stopped. ${why}`);
-      this.deps.log.warn(`trigger ${id} stopped: ${why}`);
-      if (watch.automationId && !this.closing) this.restartLater(id, watch);
+    // One that never started has no exit to wait for.
+    child.on("error", (error) => {
+      if (child.pid === undefined) this.stopped(id, watch, child, `It didn't start: ${error.message}`);
     });
+    child.on("exit", (code, signal) => this.stopped(id, watch, child, `It stopped. ${said ?? (signal ? `It was stopped by ${signal}.` : `It exited with code ${code ?? 0}.`)}`));
+  }
+
+  /** It is no longer running: why, on its row too, and for an automation it starts again after a wait. */
+  private stopped(id: string, watch: Watch, child: ChildProcess, problem: string): void {
+    if (watch.child !== child) return;
+    watch.child = null;
+    if (this.watches.get(id) !== watch) return;
+    this.changed(id, watch, problem);
+    this.deps.log.warn(`trigger ${id}: ${problem}`);
+    if (watch.automationId && !this.closing) this.restartLater(id, watch);
   }
 
   private printed(id: string, watch: Watch, line: string): void {
@@ -249,6 +267,8 @@ export class TriggerPrograms {
     watch.stops = Date.now() - watch.startedAt > SETTLED ? 1 : watch.stops + 1;
     const wait = RESTARTS[Math.min(watch.stops, RESTARTS.length) - 1]!;
     watch.timer = setTimeout(() => {
+      // Rung, it waits no more: one that meets a problem now is started again at the next look, as any stopped one is.
+      watch.timer = null;
       if (this.watches.get(id) !== watch || this.closing) return;
       void this.ready(id)
         .catch((error: unknown) => ({ problem: `Its trigger.json can't be read: ${errorText(error)}` }))
@@ -276,20 +296,8 @@ export class TriggerPrograms {
     if (watch.timer) clearTimeout(watch.timer);
     const child = watch.child;
     watch.child = null;
-    if (child?.pid) {
-      try {
-        process.kill(-child.pid, "SIGTERM");
-      } catch {
-        // It had already ended.
-      }
-      setTimeout(() => {
-        try {
-          process.kill(-child.pid!, "SIGKILL");
-        } catch {
-          // It ended on SIGTERM.
-        }
-      }, 3_000).unref();
-    }
+    // With everything it started: its process group, or its whole tree on Windows.
+    if (child?.pid) stopProcessFromCallback(child);
     this.deps.invalidate([`trigger:${id}`]);
   }
 }

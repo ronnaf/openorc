@@ -11,13 +11,7 @@ describe("transcriptRows", () => {
   it("reads a turn as prompt, folded work, reply and its end", () => {
     const { frame } = runStore();
     const run = frame(...finishedTurn);
-    expect(outline(transcriptRows(run.blocks, activity(run), "r", emptyRowMemo()))).toEqual([
-      "prompt:ask-1",
-      expect.stringMatching(/^work:/),
-      "reply:reply-1:0",
-      expect.stringMatching(/^end:/),
-      "presence",
-    ]);
+    expect(outline(transcriptRows(run.blocks, activity(run), "r", emptyRowMemo()))).toEqual(["prompt:ask-1", expect.stringMatching(/^work:/), "reply:reply-1:0", expect.stringMatching(/^end:/)]);
   });
 
   it("stands a cloud thread's notes where the desktop does: after the prompt, after the work, after the turn's end, and before every turn", () => {
@@ -35,17 +29,7 @@ describe("transcriptRows", () => {
     });
     const memo = emptyRowMemo();
     const rows = transcriptRows(run.blocks, activity(run), "r", memo, undefined, places());
-    expect(outline(rows)).toEqual([
-      "note:n-top",
-      "prompt:ask-1",
-      "note:n-prompt",
-      expect.stringMatching(/^work:/),
-      "note:n-work",
-      "reply:reply-1:0",
-      expect.stringMatching(/^end:/),
-      "note:n-reply",
-      "presence",
-    ]);
+    expect(outline(rows)).toEqual(["note:n-top", "prompt:ask-1", "note:n-prompt", expect.stringMatching(/^work:/), "note:n-work", "reply:reply-1:0", expect.stringMatching(/^end:/), "note:n-reply"]);
     // A note read since changes its own row and leaves the others as they were.
     const again = transcriptRows(run.blocks, activity(run), "r", memo, undefined, places(true));
     expect(again.filter((row, index) => row !== rows[index]).map((row) => row.key)).toEqual(["note:n-work"]);
@@ -179,7 +163,7 @@ describe("transcriptRows", () => {
     );
     const memo = emptyRowMemo();
     const rows = transcriptRows(run.blocks, activity(run), "r", memo);
-    expect(outline(rows).slice(-4)).toEqual(["visualization:viz", "reply:reply-2:0", expect.stringMatching(/^end:/), "presence"]);
+    expect(outline(rows).slice(-3)).toEqual(["visualization:viz", "reply:reply-2:0", expect.stringMatching(/^end:/)]);
     const drawn = rows.find((row) => row.kind === "visualization");
     expect(drawn).toMatchObject({ kind: "visualization", runId: "r", visualization: input });
     run = frame({ type: "message.delta", messageId: "reply-2", role: "assistant", text: "above." });
@@ -331,7 +315,7 @@ describe("transcriptRows", () => {
     );
     const ended = transcriptRows(run.blocks, activity(run), "r", memo);
     expect(ended.slice(0, 4)).toEqual(progressed.slice(0, 4));
-    expect(ended.filter((row, i) => row !== progressed[i]).map((row) => row.kind)).toEqual(["work", "end", "presence"]);
+    expect(ended.filter((row, i) => row !== progressed[i]).map((row) => row.kind)).toEqual(["work", "end"]);
     expect(ended.map((row) => row.key)).toEqual(progressed.map((row) => row.key));
   });
 
@@ -353,7 +337,6 @@ describe("transcriptRows", () => {
       ["prompt", 24],
       ["reply", 28],
       ["end", 10],
-      ["presence", 14],
     ]);
   });
 
@@ -378,7 +361,6 @@ describe("transcriptRows", () => {
       ["prompt", 24],
       ["work", 14],
       ["end", 0],
-      ["presence", 14],
     ]);
   });
 
@@ -396,7 +378,7 @@ describe("transcriptRows", () => {
       { type: "turn.completed", turnId: "t2", status: "cancelled", durationMs: 26_000 },
     );
     const rows = transcriptRows(run.blocks, activity(run), "r", emptyRowMemo());
-    expect(outline(rows).slice(4)).toEqual(["prompt:ask-2", "prompt:steer", "reply:reply-2:0", "end:prompt/ask-2", "presence"]);
+    expect(outline(rows).slice(4)).toEqual(["prompt:ask-2", "prompt:steer", "reply:reply-2:0", "end:prompt/ask-2"]);
     expect(rows.find((row) => row.key === "end:prompt/ask-2")).toMatchObject({ outcome: "cancelled", durationMs: 26_000, text: "Sentence one. Sentence two." });
   });
 
@@ -416,13 +398,6 @@ describe("transcriptRows", () => {
       ["prompt", 24],
       ["reply", 28],
     ]);
-  });
-
-  it("keeps the agent's presence working while the thread is, after its turn ended on background work", () => {
-    const { frame } = runStore();
-    const run = frame(...finishedTurn);
-    expect(transcriptRows(run.blocks, { live: true, working: true }, "r", emptyRowMemo()).at(-1)).toMatchObject({ kind: "presence", working: true });
-    expect(transcriptRows(run.blocks, { live: true, working: false }, "r", emptyRowMemo()).at(-1)).toMatchObject({ kind: "presence", working: false });
   });
 
   it("sets a turn 28 below the lone prompt an older page ends in, once that page loads above it", () => {
@@ -447,7 +422,7 @@ describe("transcriptRows", () => {
     ]);
   });
 
-  it("ends a running turn on where it stands and a finished one on Copy for its reply, and keeps the agent's presence last, working while the turn runs", () => {
+  it("ends a running turn on where it stands and a finished one on Copy for its reply", () => {
     const { frame } = runStore();
     frame(...finishedTurn);
     const memo = emptyRowMemo();
@@ -461,11 +436,9 @@ describe("transcriptRows", () => {
       [false, false, "Done."],
       [true, true, null],
     ]);
-    expect(rows.at(-1)).toMatchObject({ kind: "presence", working: true });
     run = frame({ type: "message.completed", messageId: "reply-2", role: "assistant", text: "Working." }, { type: "turn.completed", turnId: "t2", status: "success", durationMs: 500 });
     rows = transcriptRows(run.blocks, activity(run), "r", memo);
     expect(rows.filter((row) => row.kind === "end").map((row) => row.kind === "end" && row.text)).toEqual(["Done.", "Working."]);
-    expect(rows.at(-1)).toMatchObject({ kind: "presence", working: false });
   });
 
   it("ends a turn that failed on the provider's error without Copy for the error, which reads as a card", () => {
@@ -477,11 +450,11 @@ describe("transcriptRows", () => {
       { type: "turn.completed", turnId: "t1", status: "error", durationMs: 48_000 },
     );
     const rows = transcriptRows(run.blocks, activity(run), "r", emptyRowMemo());
-    expect(rows.map((row) => row.kind)).toEqual(["prompt", "card", "end", "presence"]);
+    expect(rows.map((row) => row.kind)).toEqual(["prompt", "card", "end"]);
     expect(rows[2]).toMatchObject({ outcome: "error", durationMs: 48_000, text: null });
   });
 
-  it("names the newest row above the agent's presence and a running turn's end, so what lands while the reader is up is news", () => {
+  it("names the newest row above a running turn's end, so what lands while the reader is up is news", () => {
     const { frame } = runStore();
     frame(...finishedTurn);
     const memo = emptyRowMemo();
@@ -489,7 +462,7 @@ describe("transcriptRows", () => {
     expect(newestRow(transcriptRows(run.blocks, activity(run), "r", memo))?.key).toBe("prompt:ask-2");
     run = frame({ type: "message.delta", messageId: "reply-2", role: "assistant", text: "Wor" });
     const rows = transcriptRows(run.blocks, activity(run), "r", memo);
-    expect(rows.at(-1)?.kind).toBe("presence");
+    expect(rows.at(-1)).toMatchObject({ kind: "end", live: true });
     expect(newestRow(rows)?.key).toBe("reply:reply-2:0");
   });
 
@@ -522,7 +495,6 @@ describe("transcriptRows", () => {
       ["work", undefined],
       ["reply", undefined],
       ["end", 10 + 30],
-      ["presence", 14 + 36],
     ]);
   });
 
@@ -536,8 +508,8 @@ describe("transcriptRows", () => {
       { type: "approval.requested", approvalId: "ap", kind: "command", toolName: "Bash", input: { command: "rm -rf dist" }, reason: "Deletes files" },
     );
     const rows = transcriptRows(run.blocks, activity(run), "r", emptyRowMemo());
-    expect(rows.at(-3)).toMatchObject({ kind: "card", runId: "r", block: { kind: "approval", approvalId: "ap" } });
-    expect(rows.at(-2)).toMatchObject({ kind: "end", live: true, writing: false });
+    expect(rows.at(-2)).toMatchObject({ kind: "card", runId: "r", block: { kind: "approval", approvalId: "ap" } });
+    expect(rows.at(-1)).toMatchObject({ kind: "end", live: true, writing: false });
   });
 
   it("puts the work after an answered question below its card, where the newest step stays in view", () => {
@@ -553,7 +525,7 @@ describe("transcriptRows", () => {
       { type: "tool.started", toolCallId: "test", name: "shell", input: { command: "pnpm test" }, parentToolCallId: null },
     );
     const rows = transcriptRows(run.blocks, activity(run), "r", emptyRowMemo());
-    expect(outline(rows)).toEqual(["prompt", "work", "card:approval-q", ":1", "end", "presence"].map((key) => expect.stringContaining(key)));
+    expect(outline(rows)).toEqual(["prompt", "work", "card:approval-q", ":1", "end"].map((key) => expect.stringContaining(key)));
     const works = rows.filter((row) => row.kind === "work");
     expect(works.map((row) => [row.live, row.work.map((block) => block.id)])).toEqual([
       [false, [expect.stringContaining("ls")]],
@@ -598,7 +570,7 @@ describe("transcriptRows", () => {
       { type: "message.completed", messageId: "moved", role: "system", text: moved },
     );
     const rows = transcriptRows(run.blocks, activity(run), "r", emptyRowMemo());
-    expect(outline(rows).filter((key) => key !== "presence")).toEqual(["prompt:ask-1", "notice:moved"]);
+    expect(outline(rows)).toEqual(["prompt:ask-1", "notice:moved"]);
     expect(rows.some((row) => row.kind === "work")).toBe(false);
   });
 });
@@ -625,7 +597,7 @@ it("keeps the live end, tool completion and reply with the original prompt when 
   expect(end).toMatchObject({ key: "end:r:0/status-start", live: true });
   expect(outline(liveRows).indexOf("prompt:steer")).toBeGreaterThan(outline(liveRows).indexOf(end!.key));
   const completed = rows(frame(...finishedTurn.slice(4)));
-  expect(outline(completed)).toEqual(["prompt:ask-1", expect.stringMatching(/^work:/), "reply:reply-1:0", "end:r:0/status-start", "prompt:steer", "presence"]);
+  expect(outline(completed)).toEqual(["prompt:ask-1", expect.stringMatching(/^work:/), "reply:reply-1:0", "end:r:0/status-start", "prompt:steer"]);
 });
 
 it("keeps the running turn live when a message that did not go waits above the message it runs for", () => {
@@ -651,24 +623,14 @@ it("keeps the running turn live when a message that did not go waits above the m
     failedAt: 1_150,
   };
   const rows = transcriptRows(withOutgoing(run, [failed])!.blocks, activity(run), "r", emptyRowMemo());
-  expect(outline(rows)).toEqual([
-    "prompt:ask-1",
-    "work:r:0/status-start",
-    "reply:reply-1:0",
-    "end:r:0/status-start",
-    "prompt:user-failed",
-    "prompt:ask-2",
-    "work:prompt/ask-2",
-    "end:prompt/ask-2",
-    "presence",
-  ]);
+  expect(outline(rows)).toEqual(["prompt:ask-1", "work:r:0/status-start", "reply:reply-1:0", "end:r:0/status-start", "prompt:user-failed", "prompt:ask-2", "work:prompt/ask-2", "end:prompt/ask-2"]);
   expect(rows.filter((row) => "live" in row && row.live).map((row) => row.key)).toEqual(["work:prompt/ask-2", "end:prompt/ask-2"]);
 });
 
 describe("withWaitingApprovals", () => {
   const approval = (id: string) => ({ id, kind: "approval", approvalId: id, approvalKind: "command", input: { command: "ls" } }) as const;
 
-  it("adds a head and the cards of each waiting run after the conversation, before the agent's presence, keyed by run", () => {
+  it("adds a head and the cards of each waiting run after the conversation, keyed by run", () => {
     const { frame } = runStore();
     const run = frame(...finishedTurn);
     const conversation = transcriptRows(run.blocks, activity(run), "r", emptyRowMemo());
@@ -676,7 +638,7 @@ describe("withWaitingApprovals", () => {
       { runId: "fix", task: "Fix the flaky test", blocks: [approval("0"), approval("1")] },
       { runId: "lead", task: null, blocks: [approval("0")] },
     ]);
-    expect(outline(rows).slice(conversation.length - 1)).toEqual(["waiting:fix", "card:fix:0", "card:fix:1", "waiting:lead", "card:lead:0", "presence"]);
+    expect(outline(rows).slice(conversation.length)).toEqual(["waiting:fix", "card:fix:0", "card:fix:1", "waiting:lead", "card:lead:0"]);
     expect(rows.find((row) => row.key === "waiting:fix")).toMatchObject({ kind: "waiting", runId: "fix", title: "Fix the flaky test", gap: 24 });
     expect(rows.find((row) => row.key === "waiting:lead")).toMatchObject({ kind: "waiting", runId: "lead", title: null });
     expect(rows.find((row) => row.key === "card:lead:0")).toMatchObject({ kind: "card", runId: "lead", gap: 14 });

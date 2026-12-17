@@ -35,6 +35,10 @@ export type Route =
   | { view: "task"; taskId: string; taskRef?: OnlineTaskRef; tab: TaskTab; message?: MessageTarget }
   | { view: "memory" }
   | { view: "scheduled" }
+  /** One automation's page. */
+  | { view: "automation"; automationId: string }
+  /** A new automation, before it is turned on: empty, a ready-made one's, or one kept to a task. */
+  | { view: "newautomation"; projectId: string; made?: string; taskId?: string }
   /** The Orcling designer: a new Orcling, or one being changed. */
   | { view: "orcling"; orclingId?: string }
   /** A section, optionally with what to bring into view there: a provider's usage, or a project to add to OpenOrc Cloud. */
@@ -166,6 +170,7 @@ const idViews: Readonly<Record<string, (id: string, tab: string | undefined) => 
   people: (spaceId, section) => ({ view: "people", spaceId, ...(section === "invitations" || section === "seats" ? { section } : {}) }),
   project: (projectId) => ({ view: "project", projectId }),
   newsubthread: (parentId) => ({ view: "newsubthread", parentId }),
+  automation: (automationId) => ({ view: "automation", automationId }),
 };
 const scopedViews = new Map<string, (spec: string) => Route | null>([
   ["team-chat", chatRouteFromSpec],
@@ -177,14 +182,10 @@ export function routeFromSpec(spec: string): Route | null {
   const scoped = scopedViews.get(spec.slice(0, spec.indexOf(":")));
   if (scoped) return scoped(spec);
   const [view, id, tab] = spec.split(":");
-  if (view === "onboarding")
-    return {
-      view,
-      ...(id === "recovery" ? { mode: "recovery" as const } : {}),
-      ...(id === "preview" || tab === "preview" ? { preview: true } : {}),
-    };
+  if (view === "onboarding") return onboardingFromSpec(id, tab);
   if (view && id && Object.hasOwn(idViews, view)) return idViews[view]!(id, tab);
   if (view === "newtask") return { view: "newtask", ...(id ? { projectId: id } : {}) };
+  if (view === "newautomation" && id) return { view: "newautomation", projectId: id, ...(tab ? { made: tab } : {}) };
   if (view === "task" && id)
     return {
       view: "task",
@@ -196,6 +197,15 @@ export function routeFromSpec(spec: string): Route | null {
   if (view === "settings") return settingsFromSpec(id, tab);
   if (isPlainView(view)) return { view };
   return null;
+}
+
+/** "onboarding", with "recovery" for its mode and "preview" after either. */
+function onboardingFromSpec(mode: string | undefined, detail: string | undefined): Route {
+  return {
+    view: "onboarding",
+    ...(mode === "recovery" ? { mode: "recovery" as const } : {}),
+    ...(mode === "preview" || detail === "preview" ? { preview: true } : {}),
+  };
 }
 
 function isSettingsSection(value: string | undefined): value is SettingsSection {
@@ -218,6 +228,11 @@ function onboardingSpec(route: Extract<Route, { view: "onboarding" }>): string {
   return ["onboarding", route.mode === "recovery" ? "recovery" : null, route.preview ? "preview" : null].filter(Boolean).join(":");
 }
 
+/** A task by its id on this Mac, or by its reference where it is kept online. */
+function taskSpec(route: Extract<Route, { view: "task" }>): string {
+  return route.taskRef ? onlineTaskRouteSpec(route.taskRef, route.tab) : `task:${route.taskId}:${route.tab}`;
+}
+
 export function specFromRoute(route: Route): string {
   switch (route.view) {
     case "team-chat":
@@ -229,7 +244,7 @@ export function specFromRoute(route: Route): string {
     case "thread":
       return `thread:${route.threadId}`;
     case "task":
-      return route.taskRef ? onlineTaskRouteSpec(route.taskRef, route.tab) : `task:${route.taskId}:${route.tab}`;
+      return taskSpec(route);
     case "project":
       return `project:${route.projectId}`;
     case "people":
@@ -240,6 +255,10 @@ export function specFromRoute(route: Route): string {
       return `newtask${route.projectId ? `:${route.projectId}` : ""}`;
     case "newsubthread":
       return `newsubthread:${route.parentId}`;
+    case "automation":
+      return `automation:${route.automationId}`;
+    case "newautomation":
+      return ["newautomation", route.projectId, route.made].filter(Boolean).join(":");
     default:
       return route.view;
   }

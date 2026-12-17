@@ -1,41 +1,29 @@
 import { readFileSync } from "node:fs";
-import type { AppUpdater } from "electron-updater";
-import { GitHubProvider } from "electron-updater/out/providers/GitHubProvider.js";
 import { load } from "js-yaml";
 
-type CustomOptions = Extract<Parameters<AppUpdater["setFeedURL"]>[0], { provider: "custom" }>;
-type RuntimeOptions = ConstructorParameters<typeof GitHubProvider>[2];
+/** The packaged GitHub feed electron-builder writes to app-update.yml, with its signing and cache settings. */
+export type ReleaseFeedConfig = Record<string, unknown> & { owner: string; repo: string; channel: string };
 
-/** Release eligibility follows GitHub; metadata always follows the installed architecture. */
-export class ReleaseFeed extends GitHubProvider {
-  private readonly metadataChannel: string;
-
-  constructor(options: CustomOptions, updater: AppUpdater, runtime: RuntimeOptions) {
-    const { owner, repo, channel } = options;
-    if (typeof owner !== "string" || typeof repo !== "string" || typeof channel !== "string" || !/^latest-(arm64|x64)$/.test(channel)) {
-      throw new Error("Invalid packaged GitHub update feed.");
-    }
-    super({ provider: "github", owner, repo, channel }, updater, runtime);
-    this.metadataChannel = channel;
+/** Release eligibility follows GitHub; metadata always follows the installed architecture, so the channel names it. */
+export function releaseFeedConfig(options: Record<string, unknown>): ReleaseFeedConfig {
+  const { owner, repo, channel } = options;
+  if (typeof owner !== "string" || typeof repo !== "string" || typeof channel !== "string" || !/^latest-(arm64|x64)$/.test(channel)) {
+    throw new Error("Invalid packaged GitHub update feed.");
   }
-
-  // electron-updater otherwise replaces latest-arm64 with beta for prereleases,
-  // then falls back to latest. Neither filename identifies the Mac architecture.
-  protected override getCustomChannelName(): string {
-    return super.getCustomChannelName(this.metadataChannel);
-  }
-
-  protected override getDefaultChannelName(): string {
-    return this.getCustomChannelName();
-  }
+  return { ...options, owner, repo, channel };
 }
 
-/** Retain electron-builder's repository, signing metadata and cache configuration on disk. */
-export function configureReleaseFeed(updater: Pick<AppUpdater, "setFeedURL">, configPath: string): string | null {
+/** The feed in app-update.yml. Throws why updates cannot use it. */
+export function readReleaseFeed(configPath: string): ReleaseFeedConfig {
+  const config = load(readFileSync(configPath, "utf8"));
+  if (!config || typeof config !== "object" || !("provider" in config) || config.provider !== "github") throw new Error("Expected a packaged GitHub update feed.");
+  return releaseFeedConfig(config as Record<string, unknown>);
+}
+
+/** Why the packaged feed cannot be used, or null when it can. */
+export function releaseFeedProblem(configPath: string): string | null {
   try {
-    const config = load(readFileSync(configPath, "utf8"));
-    if (!config || typeof config !== "object" || !("provider" in config) || config.provider !== "github") throw new Error("Expected a packaged GitHub update feed.");
-    updater.setFeedURL({ ...config, provider: "custom", updateProvider: ReleaseFeed });
+    readReleaseFeed(configPath);
     return null;
   } catch (error) {
     return `Updates are unavailable: ${error instanceof Error ? error.message : String(error)}`;

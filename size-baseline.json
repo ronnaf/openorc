@@ -115,12 +115,6 @@
     "apps/desktop/src/renderer/src/components/mascot-runtime.ts::createMascotAnimation": {
       "lines": 102
     },
-    "apps/desktop/src/renderer/src/components/orbs/renderer.ts::createOrbScene": {
-      "lines": 138
-    },
-    "apps/desktop/src/renderer/src/components/orbs/renderer.ts::createOrbRenderer": {
-      "lines": 107
-    },
     "apps/desktop/src/renderer/src/lib/onboarding.ts::decodeOnboardingState": {
       "complexity": 19
     },

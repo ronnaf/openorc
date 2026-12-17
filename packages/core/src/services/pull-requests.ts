@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { audit, claudeAccounts, orclings, projects, pullReviews, runs, threads, type Db, type PullReviewKey } from "@openorc/db";
+import { audit, automationFirings, claudeAccounts, orclings, projects, pullReviews, runs, threads, type Db, type PullReviewKey } from "@openorc/db";
 import { GitHubPulls, git, remoteRepository, worktree, type OpenIssue, type PullsAt } from "@openorc/git";
 import type { Hosted } from "@openorc/hosted";
 import type { PullReviewTools } from "@openorc/mcp";
 import {
   PULL_REVIEW_NEEDS_FOLDER,
+  REVIEWER_APP_NEEDED,
   WORKSPACE_ID,
   executionModeAvailable,
   executionModeSettings,
@@ -13,6 +14,7 @@ import {
   patchFiles,
   reviewCommentPlace,
   reviewDrafted,
+  verdictBlocked,
   type ModelExecutionSettings,
   type Orcling,
   type Project,
@@ -43,6 +45,7 @@ import { againPrompt, reviewBrief, reviewPrompt } from "./pull-request-brief.js"
 import { addReviewCheckout, fetchPullRequestHead, moveReviewCheckout } from "./pull-request-checkout.js";
 import { REVIEW_DIFF, agentAnchor, agentDiff, agentDraft, changedSince } from "./pull-request-diff.js";
 import type { ReviewerAppService } from "./reviewer-app.js";
+import type { Notification } from "./run-types.js";
 import type { RunService } from "./runs.js";
 import { AppSettingsService } from "./settings.js";
 import type { SystemService } from "./system.js";
@@ -63,19 +66,25 @@ export interface PullRequestServiceOptions {
   writers: Pick<WorkspaceWriters, "withLease">;
   /** Readies a review's copy to run, as a new worktree of the project is. */
   workspaces: Pick<WorkspaceService, "readyCheckout">;
-  /** Posts reviews as the user's GitHub App instead of their gh account. */
-  reviewerApp: Pick<ReviewerAppService, "submitReview">;
+  /** Posts reviews as the user's GitHub App instead of their gh account, approving only once the user lets it. A review that posts by itself posts as it. */
+  reviewerApp: Pick<ReviewerAppService, "submitReview" | "status">;
   /** A project only OpenOrc Cloud has, with no folder on this Mac: its pull requests are read on GitHub by name. */
   cloudProject?(projectId: string): Project | null;
   /** OpenOrc Cloud's reviews, which keep the draft of a project only it has; null while signed out. */
   cloudReviews?(): Hosted["pullReviews"] | null;
   invalidate(keys: string[]): void;
+  /** Tells the user a review that was to post by itself didn't. */
+  notify(n: Omit<Notification, "type">): void;
 }
 
 /** Who wrote a draft, by agent and model. */
 type DraftAuthor = NonNullable<PullRequestDraftComment["author"]>;
+/** The model a review is asked of. An automation's review may leave the model to its agent. */
+export type ReviewerModel = Omit<ModelExecutionSettings, "model"> & { model: string | null };
 /** Who reviews: a model, or an Orcling with the model it uses. */
-type Reviewer = ModelExecutionSettings & { orclingId: string | null };
+type Reviewer = ReviewerModel & { orclingId: string | null };
+/** What a review is started with besides its model: the Orcling who reviews, the Claude account, and whether it posts by itself. */
+type ReviewAsked = { orclingId?: string | undefined; claudeAccountId?: string | undefined; postsItself?: boolean };
 /** The model a review was asked of, with the Claude account it was given. */
 type ReviewModel = Pick<ModelExecutionSettings, "agent"> & { claudeAccountId?: string | undefined };
 
@@ -102,6 +111,9 @@ export function reviewRound(db: Db, conversation: Thread | null, orcling: Pick<O
   if (reviewGoesOn(conversation) && (!asked || threadAccount(conversation) === asked)) return { goesOn: conversation, claudeAccountId: threadAccount(conversation) };
   return { goesOn: null, claudeAccountId: asked };
 }
+
+/** Why a later round reads its new commits without running them. */
+const UNTRUSTED_ROUND = "GitHub doesn't show that everyone who pushed the new commits can write to the repository, so this round reads the code without running it.";
 
 /**
  * How a fresh review conversation works. It acts, with the permission new work starts with, so it can run the code it
@@ -291,6 +303,26 @@ export class PullRequestService {
   async start(key: PullReviewKey, chosen: ModelExecutionSettings, orclingId?: string, claudeAccountId?: string): Promise<{ threadId: string }> {
     const cloud = this.drafts(key.projectId);
     if (cloud) return this.startInCloud(cloud, key, chosen, orclingId);
+    return this.startHere(key, chosen, { orclingId, claudeAccountId });
+  }
+
+  /**
+   * A review an automation starts: on the model its step names, or its agent's own when it names none, and posted by
+   * itself once the model has finished, as the reviewer app and never as the user. With no app to post it, none starts.
+   * Automations run in projects with a folder on this Mac.
+   */
+  async startPosting(key: PullReviewKey, chosen: ReviewerModel, claudeAccountId?: string): Promise<{ threadId: string }> {
+    const problem = this.postingProblem();
+    if (problem) throw new Error(problem);
+    return this.startHere(key, chosen, { claudeAccountId, postsItself: true });
+  }
+
+  /** Why a review cannot post by itself now, or null when it can: it needs the reviewer app it posts as. */
+  postingProblem(): string | null {
+    return this.options.reviewerApp.status().app ? null : REVIEWER_APP_NEEDED;
+  }
+
+  private async startHere(key: PullReviewKey, chosen: ReviewerModel, { orclingId, claudeAccountId, postsItself = false }: ReviewAsked): Promise<{ threadId: string }> {
     const project = this.project(key.projectId);
     const orcling = orclingId ? orclings.get(this.db, orclingId) : null;
     if (orclingId && !orcling) throw new Error("That Orcling no longer exists. Choose another reviewer.");
@@ -306,8 +338,8 @@ export class PullRequestService {
     const round = reviewRound(this.db, conversation, orcling, { agent: chosen.agent, claudeAccountId });
     assertDraftStays(this.db, current, conversation, round, orcling?.name ?? "a model");
     try {
-      if (round.goesOn) return await this.reviewAgain(key, project, detail, round.goesOn, reviewer);
-      return await this.reviewAnew(key, project, detail, reviewer, round.claudeAccountId);
+      if (round.goesOn) return await this.reviewAgain(key, project, detail, round.goesOn, reviewer, postsItself);
+      return await this.reviewAnew(key, project, detail, reviewer, round.claudeAccountId, postsItself);
     } finally {
       this.changed();
     }
@@ -324,12 +356,11 @@ export class PullRequestService {
     }
   }
 
-  private async reviewAnew(key: PullReviewKey, project: Project, detail: PullRequestDetail, reviewer: Reviewer, account: string | undefined): Promise<{ threadId: string }> {
+  private async reviewAnew(key: PullReviewKey, project: Project, detail: PullRequestDetail, reviewer: Reviewer, account: string | undefined, postsItself: boolean): Promise<{ threadId: string }> {
     const startsOn = freshAccount(this.db, project.id, reviewer, account);
     const mergeBase = await fetchPullRequestHead(project, detail);
     const checkoutPath = await addReviewCheckout(this.options.dataDir, project, detail);
-    // A branch in the repository was pushed by someone who can write to it; a fork's is its owner's to push.
-    const fromWriter = detail.forkOwner === null || (await this.github.canWrite(project.rootPath, detail.forkOwner));
+    const fromWriter = await this.github.fromWriters(project.rootPath, detail);
     const access = reviewAccess(this.db, fromWriter, reviewer.agent);
     const id = randomUUID();
     let admitted = false;
@@ -342,7 +373,7 @@ export class PullRequestService {
           id,
           projectId: project.id,
           agent: reviewer.agent,
-          model: reviewer.model,
+          model: reviewer.model ?? undefined,
           effort: reviewer.effort ?? undefined,
           fastMode: reviewer.fastMode,
           // The conversation's own changes count from the head it checked out; the pull request's start from the merge base.
@@ -353,10 +384,10 @@ export class PullRequestService {
         },
         {
           assertCanAdmit: () => undefined,
-          // Linked before the agent starts, so its first request already sees the review tools.
+          // Linked before the agent starts, so its first request already sees the review tools and how its review posts.
           onAdmitted: (thread) => {
             this.draftAt(key, detail.headSha);
-            pullReviews.update(this.db, key, { threadId: thread.id, baseCommit: mergeBase });
+            pullReviews.update(this.db, key, { threadId: thread.id, baseCommit: mergeBase, postsItself });
             // The conversation names the pull request it reviews, as one that opened a pull request does.
             threads.update(this.db, thread.id, { prUrl: detail.url, prState: detail.state, orclingId: reviewer.orclingId });
             admitted = true;
@@ -371,19 +402,26 @@ export class PullRequestService {
     }
   }
 
-  /** Another round in the same conversation: its copy moves to the new head, and the reviewer the user chose now asks. */
-  private async reviewAgain(key: PullReviewKey, project: Project, detail: PullRequestDetail, conversation: Thread, reviewer: Reviewer): Promise<{ threadId: string }> {
+  /**
+   * Another round in the same conversation: its copy moves to the new head, and the reviewer the user chose now asks.
+   * Whether it posts by itself is this round's to say: one the user starts waits for them, whoever started the last.
+   */
+  private async reviewAgain(key: PullReviewKey, project: Project, detail: PullRequestDetail, conversation: Thread, reviewer: Reviewer, postsItself: boolean): Promise<{ threadId: string }> {
     const previous = conversation.baseSha;
+    // New commits are checked as round 1's were. The same head keeps the mode the person left it in.
+    const toPlan = previous !== detail.headSha && conversation.mode !== "plan" && !(await this.github.fromWriters(project.rootPath, detail));
     const mergeBase = await fetchPullRequestHead(project, detail);
     await moveReviewCheckout({ db: this.db, writers: this.options.writers }, project, conversation, detail);
     this.db.transaction(() => {
       this.draftAt(key, detail.headSha);
-      pullReviews.update(this.db, key, { baseCommit: mergeBase });
+      pullReviews.update(this.db, key, { baseCommit: mergeBase, postsItself });
     });
     const same = conversation.agent === reviewer.agent && conversation.model === reviewer.model && conversation.effort === reviewer.effort && conversation.fastMode === reviewer.fastMode;
     if (!same) this.options.threads.update(conversation.id, { agent: reviewer.agent, model: reviewer.model, effort: reviewer.effort, fastMode: reviewer.fastMode });
+    if (toPlan) this.options.threads.update(conversation.id, executionModeSettings("plan"));
     if ((conversation.orclingId ?? null) !== reviewer.orclingId) threads.update(this.db, conversation.id, { orclingId: reviewer.orclingId });
-    this.options.threads.queueFollowUp({ threadId: conversation.id, text: againPrompt(detail, previous), requestKey: randomUUID(), origin: "person" });
+    const text = toPlan ? `${againPrompt(detail, previous)}\n\n${UNTRUSTED_ROUND}` : againPrompt(detail, previous);
+    this.options.threads.queueFollowUp({ threadId: conversation.id, text, requestKey: randomUUID(), origin: "person" });
     this.options.invalidate(["threads", `thread:${conversation.id}`, `checkpoints:${conversation.id}`, `threaddiff:${conversation.id}`, "workspace-diff"]);
     return { threadId: conversation.id };
   }
@@ -392,28 +430,31 @@ export class PullRequestService {
    * Posts the draft as one review, as the user through gh or as their reviewer app, then removes what it carried.
    * Edits made while it posted stay in the draft. The conversation stays for the next round.
    */
-  async submit(key: PullReviewKey, input: { event: PullRequestReviewEvent; summary: string; as: PullRequestReviewAuthor }): Promise<{ url: string | null }> {
-    const { event, summary } = input;
+  async submit(
+    key: PullReviewKey,
+    input: { event: PullRequestReviewEvent; summary: string; as: PullRequestReviewAuthor },
+    by: "user" | "app" = "user",
+  ): Promise<{ url: string | null; event: PullRequestReviewEvent }> {
+    const { summary } = input;
     const at = await this.repository(key.projectId);
     const cloud = this.drafts(key.projectId);
     const review = cloud ? await cloud.get(key) : pullReviews.get(this.db, key);
     if (review?.threadId && this.options.runs.threadActivity(review.threadId) !== "idle") throw new Error("A model is still reviewing. Wait for it to finish, or stop it, before posting.");
     const comments = review?.comments ?? [];
-    if (event !== "approve" && !summary.trim() && comments.length === 0) throw new Error("Write a summary or add a comment before posting.");
     const detail = await this.github.get(at, key.number);
-    // Comments post against the commit they were written on; a review without any is about the head as it is now.
-    const commitId = review && comments.length > 0 ? review.commitId : detail.headSha;
+    const { commitId, event, behind } = this.posting(input.event, by, review, detail);
+    if (event !== "approve" && !summary.trim() && comments.length === 0) throw new Error("Write a summary or add a comment before posting.");
     const submission = { commitId, event, body: summary, comments };
     const posted =
       input.as === "app"
-        ? await this.options.reviewerApp.submitReview(detail.url, { ...submission, body: await this.signed(review, summary) })
+        ? await this.options.reviewerApp.submitReview(detail.url, { ...submission, body: await this.signed(review, summary, behind) })
         : await this.github.submitReview(typeof at === "string" ? at : this.options.dataDir, detail.url, submission);
     // What was posted leaves the draft, wherever it is kept; an edit made while it posted stays.
     if (cloud && review) await cloud.posted(key, review);
     this.db.transaction(() => {
       if (review && !cloud) pullReviews.clearPosted(this.db, key, review);
       audit.record(this.db, {
-        actor: "user",
+        actor: by,
         action: "pull_request.review",
         resourceType: "project",
         resourceId: key.projectId,
@@ -421,23 +462,74 @@ export class PullRequestService {
       });
     });
     this.changed();
-    return posted;
+    return { ...posted, event };
+  }
+
+  /**
+   * The commit a review posts on and the verdict it posts with. One the user posts carries the verdict they chose: its
+   * comments post on the commit they were written on, and without any it is about the head as it is now. One the app
+   * posts by itself is its model's word on the commit that model read, so it posts there: `behind` is that commit once
+   * the pull request has newer ones, where a verdict would no longer be about the head and it comments. It also
+   * comments in place of an approval the user has not let the reviewer app give.
+   */
+  private posting(
+    asked: PullRequestReviewEvent,
+    by: "user" | "app",
+    review: PullRequestReview | null,
+    detail: PullRequestDetail,
+  ): { commitId: string; event: PullRequestReviewEvent; behind: string | null } {
+    if (by === "user") return { commitId: review && review.comments.length > 0 ? review.commitId : detail.headSha, event: asked, behind: null };
+    const read = review?.commitId ?? detail.headSha;
+    if (read !== detail.headSha) return { commitId: read, event: "comment", behind: read };
+    const refused = verdictBlocked(asked, "app", false, this.options.reviewerApp.status().app?.allowApprove ?? false);
+    return { commitId: read, event: refused ? "comment" : asked, behind: null };
+  }
+
+  /**
+   * Posts a review an automation started once its model has finished a turn, as the reviewer app, with the summary,
+   * comments and verdict the model left. A model asked to go on meanwhile posts it when it finishes again; a review that
+   * could not post is told to the user, and tried again when its model next finishes.
+   */
+  async postWhenDone(threadId: string): Promise<void> {
+    const review = pullReviews.forThread(this.db, threadId);
+    if (!review?.postsItself || this.options.runs.threadActivity(threadId) !== "idle") return;
+    try {
+      const { event } = await this.submit(review, { event: review.modelVerdict ?? "comment", summary: review.summary, as: "app" }, "app");
+      this.settleRun(threadId, { verdict: event, problem: null });
+    } catch (error) {
+      if (this.options.runs.threadActivity(threadId) !== "idle") return;
+      const body = `The review wasn't posted: ${error instanceof Error ? error.message : String(error)}`;
+      this.settleRun(threadId, { verdict: null, problem: body });
+      const title = threads.get(this.db, threadId)?.title ?? `Review #${review.number}`;
+      this.options.notify({ kind: "error", threadId, taskId: null, title, body });
+    }
+  }
+
+  /** How the automation's run that started this review went, on its page. */
+  private settleRun(threadId: string, outcome: Parameters<typeof automationFirings.settle>[2]): void {
+    if (automationFirings.settle(this.db, threadId, outcome)) this.options.invalidate(["automations"]);
   }
 
   /**
    * The body a review posted by the app carries: which models and Orclings drafted it, then
-   * the summary. The app is one name on GitHub, so the reviewers are named here.
+   * the summary. The app is one name on GitHub, so the reviewers are named here. One that
+   * read `behind`, a commit the head has moved past, ends by saying so.
    */
-  private async signed(review: PullRequestReview | null, summary: string): Promise<string> {
+  private async signed(review: PullRequestReview | null, summary: string, behind: string | null): Promise<string> {
+    const parts = [await this.reviewers(review), summary.trim() ? summary : null, behind ? `This review read commit ${behind.slice(0, 7)}. The commits pushed since are not reviewed.` : null];
+    return parts.filter((part) => part !== null).join("\n\n");
+  }
+
+  /** Who drafted a review, in a line; null when no model did. */
+  private async reviewers(review: PullRequestReview | null): Promise<string | null> {
     const authors = new Map<string, DraftAuthor>();
     const conversation = review?.threadId ? threads.get(this.db, review.threadId) : null;
     const add = (author: DraftAuthor) => authors.set(`${author.agent}:${author.model}:${author.orclingId ?? ""}`, author);
     if (conversation) add({ agent: conversation.agent, model: conversation.model, orclingId: conversation.orclingId ?? null });
     for (const comment of review?.comments ?? []) if (comment.author) add(comment.author);
-    if (authors.size === 0) return summary;
+    if (authors.size === 0) return null;
     const names = new Set(await Promise.all([...authors.values()].map((author) => this.reviewerName(author))));
-    const line = `Review by ${new Intl.ListFormat("en", { type: "conjunction" }).format([...names])}.`;
-    return summary.trim() ? `${line}\n\n${summary}` : line;
+    return `Review by ${new Intl.ListFormat("en", { type: "conjunction" }).format([...names])}.`;
   }
 
   /** A model by the name the model picker shows, falling back to its ID or harness, after the Orcling that ran it. */
@@ -490,13 +582,14 @@ export class PullRequestService {
         this.changed();
         return "Draft comment removed.";
       },
-      summary: async (runId, body) => {
+      summary: async (runId, body, verdict) => {
         const { review } = this.requireCurrent(runId);
         // A summary the user wrote stays; the model's waits beside it for the user to add.
         const theirs = review.summary.trim() !== "" && review.summary !== review.modelSummary;
-        pullReviews.update(this.db, review, { modelSummary: body, ...(theirs ? {} : { summary: body }) });
+        pullReviews.update(this.db, review, { modelSummary: body, modelVerdict: verdict, ...(theirs ? {} : { summary: body }) });
         this.changed();
-        return theirs ? "Summary saved beside the one the user wrote, which stays. The user decides what to post." : "Summary saved. The user reviews the draft and decides what to post.";
+        if (review.postsItself) return "Summary and verdict saved. The review posts to GitHub when your turn ends.";
+        return theirs ? "Summary saved beside the one the user wrote, which stays. The user decides what to post." : "Summary and verdict saved. The user reviews the draft and decides what to post.";
       },
     };
   }
@@ -554,13 +647,15 @@ export class PullRequestService {
    * The draft for `commitId`, opened if needed. An empty draft follows the pull
    * request to a new commit. Its conversation stays linked; until its copy is
    * moved too, the agent's drafting tools refuse lines that may have moved.
+   * What the model said was about the commit it read, so its summary and verdict
+   * stay behind; a summary the user wrote goes with the draft.
    */
   private draftAt(key: PullReviewKey, commitId: string): void {
     const review = pullReviews.get(this.db, key);
     const stale = this.staleReason(review, commitId);
     if (stale) throw new Error(stale);
     if (!review) pullReviews.open(this.db, key, commitId);
-    else if (review.commitId !== commitId) pullReviews.update(this.db, key, { commitId });
+    else if (review.commitId !== commitId) pullReviews.update(this.db, key, { commitId, modelSummary: null, modelVerdict: null, ...(review.summary === review.modelSummary ? { summary: "" } : {}) });
   }
 
   /** The project's folder on this Mac, which a review drafts on. */

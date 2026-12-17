@@ -4,6 +4,7 @@ import type { OpenOrcOptions } from "../options.js";
 import { liveAutomationSources } from "./automation-sources.js";
 import { AutomationService } from "./automations.js";
 import { BoardJobs } from "./board-jobs.js";
+import type { PullRequestService } from "./pull-requests.js";
 import type { Notification } from "./run-types.js";
 import { TaskAgents } from "./task-agents.js";
 import { TaskReports } from "./task-reports.js";
@@ -40,20 +41,24 @@ type Dependencies = {
    */
   options: Pick<OpenOrcOptions, "dataDir" | "automationSources" | "automationSecrets">;
   threads: ThreadService;
+  /** Where a review step's model reviews a pull request. */
+  reviews: Pick<PullRequestService, "startPosting" | "postingProblem">;
   /** The signed-in OpenOrc account, whose team boards' column agents may wait for this computer. */
   account: () => Pick<Hosted, "taskRuns" | "taskAnswers" | "tasks" | "spaces"> | null;
+  /** What a thread's agent is doing right now. */
+  activity: (threadId: string) => "idle" | "running" | "waiting";
   invalidate: (keys: string[]) => void;
   notify: (n: Omit<Notification, "type">) => void;
   log: Logger;
 };
 
-export function createTaskAutomation({ db, options, threads, account, invalidate, notify, log }: Dependencies): TaskAutomation {
+export function createTaskAutomation({ db, options, threads, reviews, account, activity, invalidate, notify, log }: Dependencies): TaskAutomation {
   const { dataDir, automationSources: sources = liveAutomationSources } = options;
   const reports = new TaskReports(db, threads, invalidate, notify);
   const agents = new TaskAgents(db, dataDir, threads);
   const board = new BoardJobs(db, agents, reports, invalidate, notify, log);
-  const rules = new AutomationService(db, { agents, threads, board, sources, programs: { dataDir, values: new TriggerValues(options.automationSecrets) }, invalidate, notify, log });
-  const team = new TeamColumnRuns({ db, account, threads, log });
+  const rules = new AutomationService(db, { agents, threads, board, reviews, sources, programs: { dataDir, values: new TriggerValues(options.automationSecrets) }, invalidate, notify, log });
+  const team = new TeamColumnRuns({ db, account, threads, activity, log });
   const answers = new TeamTaskAnswers({ db, account, threads, log });
   return {
     reports,

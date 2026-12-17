@@ -27,13 +27,18 @@ export async function isGitRepo(dir: string): Promise<boolean> {
  * repository stays plain, so nothing OpenOrc does there reaches the outer repository.
  */
 export async function gitState(dir: string): Promise<ProjectGit> {
+  if (!(await isRepositoryTop(dir))) return "none";
+  return (await headCommit(dir)) ? "ready" : "no_commits";
+}
+
+/** Whether gitState would say the folder has git, without the second run it takes to read HEAD. */
+export async function isRepositoryTop(dir: string): Promise<boolean> {
   const prefix = await git(dir, ["rev-parse", "--show-prefix"]).catch((error: unknown) => {
     // Anything else, such as a missing folder, is a real failure for the caller to report.
     if (error instanceof GitError && error.stderr.includes("not a git repository")) return null;
     throw error;
   });
-  if (prefix?.stdout.trim() !== "") return "none";
-  return (await headCommit(dir)) ? "ready" : "no_commits";
+  return prefix?.stdout.trim() === "";
 }
 
 /** HEAD's commit, or null while the repository has no commits yet. */
@@ -60,11 +65,15 @@ export async function originUrl(root: string): Promise<string | null> {
   }
 }
 
+/** The branch HEAD names, before its first commit too; null on a detached HEAD. */
+export async function headBranch(root: string): Promise<string | null> {
+  return (await git(root, ["symbolic-ref", "--short", "--quiet", "HEAD"], { okCodes: [0, 1] })).stdout.trim() || null;
+}
+
 export async function repoInfo(dir: string): Promise<RepoInfo> {
   const root = (await git(dir, ["rev-parse", "--show-toplevel"])).stdout.trim();
   const headSha = await headCommit(root);
-  // Names the branch before its first commit too; a detached HEAD has none.
-  const branch = (await git(root, ["symbolic-ref", "--short", "--quiet", "HEAD"], { okCodes: [0, 1] })).stdout.trim() || null;
+  const branch = await headBranch(root);
   return { root, remoteUrl: await originUrl(root), defaultBranch: await defaultBranch(root), headSha, branch };
 }
 

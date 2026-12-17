@@ -1,7 +1,7 @@
 import { ClaudeAdapter, type RewindCut } from "@openorc/agents";
 import type { Thread } from "@openorc/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { claudeThreads, conversation, core, cutPoint, live, nextMessage, pushes, transcript, turn } from "./test-fixtures/claude-threads.js";
+import { claudeThreads, conversation, core, cutPoint, live, nextMessage, pushes, rpc, transcript, turn } from "./test-fixtures/claude-threads.js";
 
 claudeThreads();
 
@@ -178,6 +178,66 @@ describe("a fork made while Claude is idle", () => {
     cutPoint.mockImplementation(cuts);
     expect(await nextMessage(fork, "From the fork", "f1")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-above" });
     expect(cutPoint).toHaveBeenCalledWith({ folder: expect.any(String), sessionId: "original-session", messageId: "m4", text: "Fourth" });
+  });
+});
+
+/** Sends with `agent` as the composer does: it resumes that agent's session only when the conversation shows a run of it. */
+async function send(thread: Thread, agent: "claude" | "codex", prompt: string, messageId: string) {
+  const resume = core.threads.conversationRuns(thread.id).some((run) => run.agent === agent);
+  await rpc("runs.start", { threadId: thread.id, agent, mode: "act", permissionMode: "trusted", prompt, messageId, resume });
+  return live().spec;
+}
+
+describe("a fork whose Claude starts afresh", () => {
+  it("hands its Claude what it shows of another agent's turns in its parent, once the parent's Claude turn was rewound", async () => {
+    const { thread } = await conversation("codex");
+    await send(thread, "claude", "Reply with just OK.", "c1");
+    await turn(thread, "ok\n", "claude-session");
+    cutPoint.mockResolvedValueOnce({ fresh: true });
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "c1", restore: "conversation" });
+
+    const fork = core.threads.fork(thread.id);
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n", "Second", "Wrote two\n"]);
+    const spec = await send(fork, "claude", "Which code word?", "f1");
+
+    expect(spec.resumeSessionId).toBeUndefined();
+    expect(spec.systemPromptAppendix).toContain("- First");
+    expect(spec.systemPromptAppendix).toContain("- Second");
+    expect(spec.systemPromptAppendix).toContain("Wrote two");
+  });
+
+  it("hands its Claude what it still shows of its parent after a rewind to its own first message", async () => {
+    const { thread } = await conversation();
+    cutPoint.mockResolvedValueOnce({ fresh: true });
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const fork = core.threads.fork(thread.id);
+    expect((await send(fork, "claude", "From the fork", "f1")).systemPromptAppendix).toContain("- First");
+    await turn(fork, "fork\n", "fork-session");
+    cutPoint.mockResolvedValueOnce({ fresh: true });
+
+    await core.threads.rewinds.rewind({ id: fork.id, messageId: "f1", restore: "conversation" });
+    expect(await transcript(fork.id)).toEqual(["First", "Wrote one\n"]);
+    const spec = await send(fork, "claude", "From the fork, again", "f2");
+
+    expect(spec.resumeSessionId).toBeUndefined();
+    expect(spec.systemPromptAppendix).toContain("- First");
+    expect(spec.systemPromptAppendix).toContain("Wrote one");
+    expect(spec.systemPromptAppendix).not.toContain("From the fork");
+  });
+});
+
+describe("a fork compacted with no process to compact in", () => {
+  it("hands the fresh session what the fork shows of its parent too", async () => {
+    const { thread } = await conversation();
+    const fork = core.threads.fork(thread.id);
+    await nextMessage(fork, "From the fork", "f1");
+    await turn(fork, "fork\n", "fork-session");
+    await core.runs.closeAndWait(live().spec.runId);
+
+    await core.threads.compact(fork.id);
+
+    expect(live().spec.resumeSessionId).toBeUndefined();
+    expect(live().spec.systemPromptAppendix).toContain("- First\n- Second\n- From the fork");
   });
 });
 

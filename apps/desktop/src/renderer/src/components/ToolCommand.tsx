@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { readStep, type CommandStep } from "@openorc/client";
 import { Folder as FolderIcon } from "./icons";
+import { MoreLines } from "./MoreLines";
 import { Code } from "./ToolPrinted";
 
 /** Steps shown before the rest fold behind a count; a fold that would hide only a couple shows them instead. */
@@ -32,9 +33,9 @@ export function CommandSteps({ steps, cwd }: { steps: CommandStep[]; cwd: string
         ))}
       </ol>
       {folds ? (
-        <button type="button" className="tool-view-more" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-          {all ? "Show less" : `${steps.length - STEPS} more steps`}
-        </button>
+        <MoreLines expanded={all} opened="Show less" onPress={() => setAll((value) => !value)}>
+          {steps.length - STEPS} more steps
+        </MoreLines>
       ) : null}
     </div>
   );
@@ -95,7 +96,7 @@ function Step({ step }: { step: CommandStep }) {
 }
 
 /** The script a step feeds in, set under it; a long one shows its first lines and fades. */
-function Script({ code, language }: { code: string; language: string }) {
+export function Script({ code, language }: { code: string; language: string }) {
   const [all, setAll] = useState(false);
   const lines = useMemo(() => code.split("\n"), [code]);
   const folds = lines.length > SCRIPT_LINES + SLACK;
@@ -103,9 +104,9 @@ function Script({ code, language }: { code: string; language: string }) {
     <div className="tool-view-script" data-folded={(folds && !all) || undefined}>
       <Code code={folds && !all ? lines.slice(0, SCRIPT_LINES).join("\n") : code} language={language} startLine={null} script />
       {folds ? (
-        <button type="button" className="tool-view-more" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-          {all ? "Show less" : `Show all ${lines.length} lines`}
-        </button>
+        <MoreLines expanded={all} opened="Show less" onPress={() => setAll((value) => !value)}>
+          {lines.length - SCRIPT_LINES} more lines
+        </MoreLines>
       ) : null}
     </div>
   );

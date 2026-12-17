@@ -5,6 +5,7 @@ import type { Block } from "./transcript.js";
 import { patchStat } from "./diff-stat.js";
 import { toolCallPresentation } from "./tool-presentation.js";
 import { urlHost } from "./url-host.js";
+import { imageViewPath, isImageView } from "./image-activity.js";
 
 /** What a chip stands for, which decides its icon and whether it opens anything. */
 export type ChipKind = "file" | "edit" | "folder" | "query" | "command" | "intent" | "web" | "tool" | "agent" | "memory";
@@ -73,7 +74,8 @@ export function toolIntent(block: ToolBlock): string | null {
   return typeof description === "string" && description.trim() ? description.trim() : null;
 }
 
-const lines = (value: string) => (value ? value.split("\n").length : 0);
+/** The lines a file's whole text has: a newline ends its last line rather than starting another. */
+const lines = (value: string) => (value ? value.replace(/\n$/, "").split("\n").length : 0);
 
 /** Lines an edit added and removed: the old and new text without the lines they share at either end. */
 function lineDelta(before: string, after: string): { added: number; removed: number } {
@@ -216,11 +218,19 @@ function presentedParts(block: ToolBlock): CallPart[] {
   return [{ section: known?.section ?? verb, chip: { key: label, label, title: object, kind: known?.kind ?? "tool" } }];
 }
 
+/** A picture the agent looked at, by its file's name. */
+export function imageChip(block: Block): Omit<WorkChip, "blocks"> {
+  const path = imageViewPath(block);
+  const label = path.split(/[\\/]/).pop() || "an image";
+  return { key: path || block.id, label, title: path || label, kind: "file", ...(path && { path }) };
+}
+
 /**
  * Which sections a call belongs to and what it adds to each. Every call lands in at least one section. A shell call
  * reads as what its command did, so a `sed -n` lands under Read even when the agent described it.
  */
 export function callParts(block: Block): CallPart[] {
+  if (isImageView(block)) return [{ section: "Viewed", chip: imageChip(block) }];
   if (block.kind === "activity") return [{ section: block.label, chip: null }];
   if (block.kind !== "tool") return [{ section: block.kind, chip: null }];
   const intent = toolIntent(block);

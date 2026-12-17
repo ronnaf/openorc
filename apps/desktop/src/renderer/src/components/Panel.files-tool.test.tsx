@@ -443,7 +443,7 @@ it("searches a git project's checkout from a new thread's panel, and a Workspace
   const view = render(
     <QueryClientProvider client={queryClient}>
       <Shortcuts />
-      <Panel context={{ kind: "newthread", project, workingDirectory: project.rootPath, changes: true }} />
+      <Panel context={{ kind: "newthread", project, workingDirectory: project.rootPath, changes: true, worktree: false, agent: null, claudeAccountId: "claude-cli" }} />
     </QueryClientProvider>,
   );
   press("p");
@@ -454,7 +454,7 @@ it("searches a git project's checkout from a new thread's panel, and a Workspace
   render(
     <QueryClientProvider client={queryClient}>
       <Shortcuts />
-      <Panel context={{ kind: "newthread", project: workspace, workingDirectory: "/notes", changes: false }} />
+      <Panel context={{ kind: "newthread", project: workspace, workingDirectory: "/notes", changes: false, worktree: false, agent: null, claudeAccountId: "claude-cli" }} />
     </QueryClientProvider>,
   );
   press("p");

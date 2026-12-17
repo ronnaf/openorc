@@ -64,6 +64,61 @@ it("acts on a short ref from a look and reports what changed in the window", asy
   expect((await work.run({ action: "do", steps: [{ step: "click", ref: "b2" }] })).text).toContain('Nothing changed in Notes "Draft".');
 });
 
+/** A window of buttons, read whole or cut short after the first `limit` of them. */
+function buttons(names: () => string[], limit: () => number) {
+  let reads = 0;
+  return (call: ComputerEngineCall) => {
+    if (call.tool !== "snapshot") return undefined;
+    const id = `s${++reads}`;
+    const shown = names().slice(0, limit());
+    const children = shown.map((name, index) => ({ role: "button", name, ref_id: `@${id}:e${index + 1}` }));
+    return ok({ snapshot_id: id, complete: shown.length === names().length, window: { id: "w-1", title: "Draft" }, tree: { role: "window", name: "Draft", children } });
+  };
+}
+const clicked: Answer = (call) => (call.tool === "click" ? ok({ disposition: { delivery: "delivered_unverified" } }) : undefined);
+const CUT_SHORT = "This was cut short. Look under one part for the rest.";
+
+it("shows the part read now, never a comparison, when the read after the steps was cut short", async () => {
+  let names = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"];
+  let limit = Infinity;
+  const { work } = engine(
+    buttons(
+      () => names,
+      () => limit,
+    ),
+    clicked,
+  );
+  await work.run({ action: "look", app: "Notes" });
+  names = ["New", ...names];
+  limit = 8;
+  const added = await work.run({ action: "do", steps: [{ step: "click", ref: "a1" }] });
+  expect(added.text).toContain(`Notes "Draft" now:\nwindow "Draft"\n  [b1] button "New"`);
+  expect(added.text).not.toContain("- button");
+  expect(added.text).toContain(`\n\n${CUT_SHORT}`);
+  const same = await work.run({ action: "do", steps: [{ step: "click", ref: "b1" }] });
+  expect(same.text).not.toContain("Nothing changed");
+  expect(same.text).toContain(`Notes "Draft" now:`);
+  expect(same.text).toContain(`\n\n${CUT_SHORT}`);
+});
+
+it("shows the whole window, not its unread end as added, after a read cut short", async () => {
+  let limit = 4;
+  const { work } = engine(
+    buttons(
+      () => ["B1", "B2", "B3", "B4", "B5", "B6"],
+      () => limit,
+    ),
+    clicked,
+  );
+  expect((await work.run({ action: "look", app: "Notes" })).text).toContain(CUT_SHORT);
+  limit = Infinity;
+  const done = await work.run({ action: "do", steps: [{ step: "click", ref: "a1" }] });
+  expect(done.text).toContain(`Notes "Draft" now:`);
+  expect(done.text).toContain(`[b6] button "B6"`);
+  expect(done.text).not.toContain("+ ");
+  expect(done.text).not.toContain(CUT_SHORT);
+});
+
 it("keeps the report on the window the steps changed when a later step fails elsewhere", async () => {
   let value = "";
   const { work, calls } = engine(

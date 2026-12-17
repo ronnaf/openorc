@@ -25,12 +25,6 @@ export interface MatchShape {
   context: boolean;
 }
 
-export interface TestTally {
-  passed: number;
-  failed: number;
-  skipped: number;
-}
-
 export type ChangeStatus = "added" | "untracked" | "modified" | "deleted" | "renamed" | "conflict";
 
 export interface ChangedFile {
@@ -147,19 +141,6 @@ export function fileList(text: string): string[] | null {
     .filter((line) => line && !/^Found \d+ files?/.test(line));
   const paths = lines.filter((line) => line.length < 300 && !/\s{2,}|\t/.test(line) && /[/.]/.test(line));
   return lines.length && paths.length / lines.length >= 0.8 ? paths : null;
-}
-
-const SUMMARIES = [/^\s*Tests\s+(.+?)\s*\(\d+\)\s*$/gm, /^Tests:\s+(.+)$/gm, /^=+\s*(.+?) in [\d.]+s\s*=+\s*$/gm, /^test result: \w+\. (.+)$/gm];
-
-/**
- * The pass and fail counts a test runner prints at the end: vitest, jest, pytest or cargo. A command that ran the
- * tests twice printed two summaries; the last is the newest, as the work view reads it.
- */
-export function testTally(text: string): TestTally | null {
-  const summary = SUMMARIES.map((pattern) => [...text.matchAll(pattern)].at(-1)?.[1]).find((found) => found !== undefined);
-  if (!summary) return null;
-  const count = (pattern: RegExp) => Number(pattern.exec(summary)?.[1] ?? 0);
-  return { passed: count(/(\d+) passed/), failed: count(/(\d+) failed/), skipped: count(/(\d+) (?:skipped|ignored|todo)/) };
 }
 
 /** What a `git status` code says happened to a file: `??` is new, `M` changed, `R` renamed, `U` in conflict. */

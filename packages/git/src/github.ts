@@ -17,10 +17,11 @@ import type {
 } from "@openorc/protocol";
 import { PullRequestProjectRef, SearchName } from "@openorc/protocol";
 import os from "node:os";
-import { git, GitError } from "./exec.js";
+import { GitError } from "./exec.js";
 import { GhError, githubErrorReason, hostname, runGh, type GhRunner } from "./gh.js";
 import { directApi, orThroughGh, type GitHubApi } from "./github-api.js";
 import { openPullsQuery, openPullsVariables, repositoryOpenPulls, type RawOpenPulls, type RepositoryOpenPulls } from "./open-pulls.js";
+import { pullRequestRepository } from "./pull-request-source.js";
 import { ACTIVITY_LISTS, ACTIVITY_QUERY, pullRequestActivity, type PagedLists, type RawActivity } from "./pull-request-activity.js";
 import { STATES, isNarrowed, searchQuery } from "./pull-request-search.js";
 import { THREAD_LISTS, THREADS_QUERY, pullRequestThreads, type RawThreads } from "./pull-request-threads.js";
@@ -153,7 +154,7 @@ const COUNTS_QUERY = `query(${STATES.map((state) => `$${state}: String!`).join("
 const DETAIL_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) { ${LIST_FIELDS} body isCrossRepository headRepositoryOwner { login } }
+    pullRequest(number: $number) { ${LIST_FIELDS} body isCrossRepository headRepository { nameWithOwner } }
   }
 }`;
 
@@ -169,8 +170,18 @@ type RawListNode = Omit<RawPullRequest, "author" | "labels"> & {
 
 interface RawDetail {
   viewer: { login: string } | null;
-  repository: { pullRequest: RawListNode & { body: string | null; isCrossRepository: boolean; headRepositoryOwner: { login: string } | null } };
+  repository: { pullRequest: RawListNode & { body: string | null; isCrossRepository: boolean; headRepository: { nameWithOwner: string } | null } };
 }
+
+/** One change GitHub recorded to a branch: who made it, if they still have an account, and the commits it moved the branch between. */
+interface BranchChange {
+  actor: string | null;
+  before: string;
+  after: string;
+}
+
+/** Where a branch stood before GitHub's record of its creation. */
+const NO_COMMIT = "0".repeat(40);
 
 /** The two commits a pull request's changes run between. */
 interface Ends {
@@ -283,30 +294,19 @@ export function pullRequestSummary(raw: RawPullRequest): Omit<PullRequestSummary
   };
 }
 
-/** Where a pull request lives, read from its URL: `https://<host>/<owner>/<repo>/pull/<number>`. */
-export function pullRequestRepository(url: string): { host: string; owner: string; repo: string } {
-  const match = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/\d+/.exec(url);
-  if (!match) throw new Error(`Not a pull request URL: ${url}`);
-  return { host: match[1]!.toLowerCase(), owner: match[2]!, repo: match[3]! };
-}
-
-/** A remote URL reduced to host and owner/repo, whichever of the https, ssh or scp forms it uses. Null for a local path. */
-export function remoteRepository(url: string): { host: string; path: string } | null {
-  const trimmed = url
-    .trim()
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "");
-  const scp = /^(?:[^@/]+@)?([^:/]+):(?!\/)(.+)$/.exec(trimmed);
-  const standard = /^[a-z+]+:\/\/(?:[^@/]+@)?([^:/]+)(?::\d+)?\/(.+)$/i.exec(trimmed);
-  const match = standard ?? scp;
-  if (!match) return null;
-  return { host: match[1]!.toLowerCase(), path: match[2]!.toLowerCase() };
-}
-
-/** A commit's page on GitHub, for a remote that is there. Null for a remote anywhere else. */
-export function commitPage(remote: string, sha: string): string | null {
-  const repository = remoteRepository(remote);
-  return repository?.host === "github.com" ? `https://github.com/${repository.path}/commit/${sha}` : null;
+/**
+ * The data of a GraphQL answer, which may come with errors about part of it. An answer with none, such as GitHub's
+ * refusal of the token or of a spent rate limit, rejects with `failure`.
+ */
+function graphqlData<T>(answer: string, failure: unknown): T {
+  let data: T | null | undefined;
+  try {
+    data = (JSON.parse(answer) as { data?: T | null }).data;
+  } catch {
+    data = null;
+  }
+  if (!data) throw failure;
+  return data;
 }
 
 /** gh's words for a folder that is no checkout of a GitHub repository. */
@@ -526,12 +526,15 @@ export class GitHubPulls {
     const answers = await Promise.allSettled(
       [...hosts].map(async ([host, asked]) => {
         const names = [...asked];
-        // GitHub answers for the repositories it can show and names the rest as errors, which gh reports as a failure.
-        const answer = await this.askListing({ host, path: "graphql", body: { query: openPullsQuery(names.length), variables: openPullsVariables(names) } }).catch((error: unknown) => {
-          if (error instanceof GhError && error.stdout) return error.stdout;
-          throw ghFailure(error, "Pull requests");
-        });
-        const { data } = JSON.parse(answer) as { data?: RawOpenPulls | null };
+        const data = await this.askListing({ host, path: "graphql", body: { query: openPullsQuery(names.length), variables: openPullsVariables(names) } })
+          .then(
+            (answer) => graphqlData<RawOpenPulls>(answer, new GhError("", answer)),
+            // GitHub answers for the repositories it can show and names the rest as errors, which gh reports as a failure.
+            (error: unknown) => graphqlData<RawOpenPulls>(error instanceof GhError ? error.stdout : "", error),
+          )
+          .catch((error: unknown) => {
+            throw ghFailure(error, "Pull requests");
+          });
         repositoryOpenPulls(data, names.length).forEach((open, index) => read.set(`${host}/${names[index]}`, open));
       }),
     );
@@ -598,11 +601,10 @@ export class GitHubPulls {
     const read = this.graphql<RawDetail>(at, DETAIL_QUERY, (repository) => ({ ...named(repository), number }))
       .then(({ viewer, repository }) => {
         const raw = repository.pullRequest;
-        // A fork deleted since reads as the ghost's, as a deleted author does.
-        const forkOwner = raw.isCrossRepository ? (raw.headRepositoryOwner?.login ?? "ghost") : null;
+        const fork = raw.isCrossRepository ? { repository: raw.headRepository?.nameWithOwner ?? null } : null;
         const { comments: _comments, ...summary } = listedPullRequest(raw);
         this.ends.set(key, { baseSha: raw.baseRefOid, headSha: raw.headRefOid });
-        return { ...summary, body: raw.body ?? "", headSha: raw.headRefOid, baseSha: raw.baseRefOid, forkOwner, viewer: viewer?.login ?? null };
+        return { ...summary, body: raw.body ?? "", headSha: raw.headRefOid, baseSha: raw.baseRefOid, fork, viewer: viewer?.login ?? null };
       })
       .catch((error: unknown) => {
         throw ghFailure(error, `Pull request #${number}`);
@@ -730,6 +732,32 @@ export class GitHubPulls {
     }
   }
 
+  /**
+   * Whether everyone who put the pull request's head where it is can write to the repository, so running its code
+   * trusts nobody new. Only they can push to a branch in the repository. A fork's branch takes pushes from whoever the
+   * fork's owner lets, whom GitHub won't list, so its record of the branch is read instead: every change to it, from
+   * its creation to the head, by someone who can write here. A record that shows less, or none, is a no.
+   */
+  async fromWriters(at: PullsAt, pull: Pick<PullRequestDetail, "fork" | "headRefName" | "headSha">): Promise<boolean> {
+    if (!pull.fork) return true;
+    if (!pull.fork.repository) return false;
+    const changes = await this.branchChanges(at, pull.fork.repository, pull.headRefName).catch(() => []);
+    if (changes[0]?.after !== pull.headSha || changes.at(-1)?.before !== NO_COMMIT) return false;
+    const actors = new Set(changes.map((change) => change.actor));
+    const writers = await Promise.all([...actors].map((login) => login !== null && this.canWrite(at, login)));
+    return writers.every(Boolean);
+  }
+
+  /** Every change GitHub recorded to a branch of `repository`, the newest first. */
+  private async branchChanges(at: PullsAt, repository: string, branch: string): Promise<BranchChange[]> {
+    const path = `repos/${repository}/activity?ref=${encodeURIComponent(branch)}&direction=desc&per_page=100`;
+    const out = await this.api(at, ["--paginate", path, "--jq", ".[] | {actor: .actor.login, before, after}"]);
+    return out
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as BranchChange);
+  }
+
   /** The signed-in account's login on the checkout's host, or null when gh cannot say. Outside a checkout, gh's own host. */
   async viewer(at: PullsAt): Promise<string | null> {
     const host = await this.repository(at).then(
@@ -753,37 +781,5 @@ export class GitHubPulls {
     });
     const posted = JSON.parse(out) as { html_url?: string };
     return { url: posted.html_url ?? null };
-  }
-}
-
-/**
- * Where to fetch a pull request from: the local remote that points at its
- * repository, so the user's own transport and credentials apply, or else the
- * repository's URL. An ssh host alias matches on owner/repo alone.
- */
-export async function pullRequestSource(cwd: string, url: string): Promise<string> {
-  const target = pullRequestRepository(url);
-  const path = `${target.owner}/${target.repo}`.toLowerCase();
-  // The URLs as configured: `git remote -v` would show them after any insteadOf rewrite.
-  const configured = await git(cwd, ["config", "--get-regexp", "^remote\\..*\\.url$"], { okCodes: [0, 1] });
-  const remotes = configured.stdout.split("\n").flatMap((line) => {
-    const [key, remoteUrl] = line.split(/\s+/);
-    const parsed = key && remoteUrl ? remoteRepository(remoteUrl) : null;
-    return parsed && parsed.path === path ? [{ name: key!.slice("remote.".length, -".url".length), host: parsed.host }] : [];
-  });
-  const remote = remotes.find((candidate) => candidate.host === target.host) ?? remotes[0];
-  return remote?.name ?? `https://${target.host}/${target.owner}/${target.repo}.git`;
-}
-
-/**
- * Brings a pull request's head and its base branch into the repository. No
- * branch, checkout or FETCH_HEAD changes; a named remote may refresh its own
- * tracking ref for the base branch, as any fetch does.
- */
-export async function fetchPullRequest(cwd: string, options: { source: string; number: number; baseRefName: string; commits: string[] }): Promise<void> {
-  await git(cwd, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", options.source, `refs/pull/${options.number}/head`, `refs/heads/${options.baseRefName}`], { timeoutMs: 180_000 });
-  for (const commit of options.commits) {
-    const found = await git(cwd, ["cat-file", "-e", `${commit}^{commit}`], { okCodes: [0, 1, 128] });
-    if (found.code !== 0) throw new Error("The pull request changed while it was loading. Try again.");
   }
 }

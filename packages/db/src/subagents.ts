@@ -2,6 +2,7 @@ import { SubagentStatus } from "@openorc/protocol";
 import { z } from "zod";
 import type { Db } from "./database.js";
 import { redact } from "./redact.js";
+import { rewoundSubagentIds } from "./rewinds.js";
 
 const SubagentRecord = z.object({
   threadId: z.string(),
@@ -33,9 +34,10 @@ export const subagents = {
     )`,
     ).run(threadId);
   },
+  /** The conversation's subagents, at any depth, less those a rewind took out. */
   forRoot(db: Db, rootThreadId: string): SubagentRecord[] {
     return db
-      .stmt(`SELECT ${columns} FROM subagents WHERE root_thread_id = ?`)
+      .stmt(`SELECT ${columns} FROM subagents WHERE root_thread_id = ? AND thread_id NOT IN (${rewoundSubagentIds})`)
       .all(rootThreadId)
       .map((row) => SubagentRecord.parse(row));
   },

@@ -17,6 +17,7 @@ export const useFrameCallback = () => undefined;
 /** A reaction runs once its view has mounted, as on the UI thread, with nothing before it. */
 export const useAnimatedReaction = <T,>(prepare: () => T, react: (now: T, before: T | null) => void) => useEffect(() => react(prepare(), null));
 export const withTiming = <T,>(value: T) => value;
+export const withDelay = <T,>(_delay: number, value: T) => value;
 export const withSpring = <T,>(value: T) => value;
 /** A scroll view's ref, and its offset, which stays at the top as nothing scrolls here; a test passes its own offset instead. */
 export const useAnimatedRef = () => useRef(null);

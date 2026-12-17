@@ -20,6 +20,12 @@ function editedObject(input: unknown, filePath: string, patch: string): string {
 
 type ToolPresentation = { icon: ToolIconName; verb: string; object: string; tone: Tone; summary?: string };
 
+/** Claude's call for tools it keeps in reserve, whose answer is only their definitions. */
+const TOOL_LOOKUP = /^toolsearch$/i;
+
+/** Whether a call only fetched tools to use: its line says all there is, with nothing to open. */
+export const looksUpTools = (name: string) => TOOL_LOOKUP.test(name);
+
 /** Tools by the names Claude Code, Codex and OpenOrc's own server give them, tried in order. */
 const namedTools: [RegExp, (str: (key: string) => string, input: unknown) => ToolPresentation][] = [
   [/^(read|read_file|view|cat|notebookread)$/i, (str) => ({ icon: "WorkRead", verb: "Read", object: str("file_path") || str("path"), tone: "read" })],
@@ -63,17 +69,19 @@ const namedTools: [RegExp, (str: (key: string) => string, input: unknown) => Too
   [/task_context$/, () => ({ icon: "FileText", verb: "Read the task brief", object: "", tone: "task" })],
   [/^(task|agent|subagent)$/i, (str) => ({ icon: "WorkDelegate", verb: "Delegated", object: str("description"), tone: "task" })],
   [/^todowrite$/i, () => ({ icon: "Check", verb: "Updated the plan", object: "", tone: "plan" })],
-  [/^toolsearch$/i, (str) => ({ icon: "Search", verb: "Looked up tools", object: lookedUpTools(str("query")), tone: "neutral" })],
+  [TOOL_LOOKUP, (str) => toolLookup(str("query"))],
   [/^skill$/i, (str) => ({ icon: "FileText", verb: "Used skill", object: str("skill"), tone: "context" })],
 ];
 
 /** A file by its name alone, as a line has room for. */
 const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
 
-/** A message's first line, short enough for a row. */
+/** A message's first line, short enough for a row. A cut inside inline code closes it, so the row still draws it as code. */
 function firstLine(text: string): string {
   const line = text.trim().split("\n")[0] ?? "";
-  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+  if (line.length <= 80) return line;
+  const cut = `${line.slice(0, 79).trimEnd()}…`;
+  return (cut.match(/`/g)?.length ?? 0) % 2 ? `${cut}\`` : cut;
 }
 
 /** What each thing the browser was asked to do reads as; opening a page names the page. */
@@ -92,14 +100,15 @@ function browsed(action: string, url: string): ToolPresentation {
   return { icon: "Globe", verb: BROWSED[action] ?? "Used the browser", object: "", tone: "web" };
 }
 
-/** What a tool lookup asked for, in words: the tools it named without their server's prefix, or the query as typed. */
-function lookedUpTools(query: string): string {
+/** Claude fetching tools it keeps in reserve: "Loaded WebFetch" for tools it names, "Searched tools for slack" otherwise. */
+function toolLookup(query: string): ToolPresentation {
   const named = /^select:(.+)$/.exec(query.trim())?.[1];
-  if (!named) return query.replace(/^\+/, "").trim();
-  return named
+  if (!named) return { icon: "Search", verb: "Searched tools for", object: query.replace(/^\+/, "").trim(), tone: "neutral" };
+  const tools = named
     .split(",")
     .map((name) => (mcpCall(name.trim())?.tool ?? name.trim()).replace(/[_-]+/g, " "))
     .join(", ");
+  return { icon: "Hammer", verb: "Loaded", object: tools, tone: "neutral" };
 }
 
 /** Verb and object for a tool call, from the names Claude Code and Codex use. */

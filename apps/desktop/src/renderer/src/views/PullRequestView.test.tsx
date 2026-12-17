@@ -213,3 +213,22 @@ it("opens every file and hands GitHub's conversations to the changes: under thei
   expect(apart.textContent).toContain("Said in gone.");
   expect(screen.queryByText("Said in current.")).toBeNull();
 });
+
+it("lists GitHub's conversations apart, each under its file's name, when the changes couldn't load", async () => {
+  threads = { threads: [conversation("current", { line: 1 }), conversation("gone", { path: "removed.ts" })], faces: {} };
+  const answer = vi.mocked(core.call).getMockImplementation()!;
+  vi.mocked(core.call).mockImplementation(async (method, ...rest) => {
+    if (method === "pulls.diff") throw new Error("GitHub refused the request (HTTP 404)");
+    return answer(method, ...rest);
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <PullRequestView projectId="project" number={7} />
+    </QueryClientProvider>,
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain("The changes couldn’t load.");
+  const apart = await screen.findByRole("region", { name: "Conversations" });
+  expect(apart.textContent).toContain("Said in current.");
+  expect(apart.textContent).toContain("Said in gone.");
+  expect(screen.getByText("app.ts")).toBeTruthy();
+});

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FileKey } from "../lib/file-drafts";
 import type { FileSelection } from "../lib/layout";
-import { currentPage, sessionTabs, type PanelSession } from "../lib/panel-tabs";
+import { currentPage, sessionTabs, type PanelSession, type WorkTab } from "../lib/panel-tabs";
 import { discardFile, saveFile, unsavedFileOf } from "../lib/use-file-buffer";
 import { Button, Dialog } from "./ui";
 
@@ -12,19 +12,25 @@ interface Closing {
 }
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const fileOf = (tab: WorkTab): FileSelection | null => {
+  const page = currentPage(tab);
+  return page.kind === "file" ? page.selection : null;
+};
 
 /**
- * Closing a file tab that holds unsaved edits asks first, so typing is never lost without a choice. `close` closes a
- * tab, `show` brings one forward: a save that meets a conflict leaves its tab open on the banner.
+ * Closing a file tab that holds unsaved edits asks first, so typing is never lost without a choice. It closes at once
+ * while another tab shows the same file, which keeps the edits. `close` closes a tab, `show` brings one forward: a
+ * save that meets a conflict leaves its tab open on the banner.
  */
 export function useFileTabClosing(session: PanelSession, actions: { close: (id: string) => void; show: (id: string) => void }) {
   const [closing, setClosing] = useState<Closing | null>(null);
   const requestClose = (id: string) => {
-    const tab = sessionTabs(session).find((candidate) => candidate.id === id);
-    const page = tab ? currentPage(tab) : null;
-    const selection = page?.kind === "file" ? page.selection : null;
+    const tabs = sessionTabs(session);
+    const tab = tabs.find((candidate) => candidate.id === id);
+    const selection = tab ? fileOf(tab) : null;
     const key = selection ? unsavedFileOf(selection) : null;
-    if (selection && key) setClosing({ tabId: id, selection, key });
+    const elsewhere = tabs.filter((other) => other.id !== id).flatMap((other) => fileOf(other) ?? []);
+    if (selection && key && !elsewhere.some((other) => unsavedFileOf(other) === key)) setClosing({ tabId: id, selection, key });
     else actions.close(id);
   };
   const finish = (action: (id: string) => void) => {

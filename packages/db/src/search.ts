@@ -1,7 +1,7 @@
 import type { ThreadSearchHit } from "@openorc/protocol";
 import type { Db } from "./database.js";
 import { retiredTaskIds, retiredThreadIds } from "./retired-teams.js";
-import { shownEvent } from "./rewinds.js";
+import { rewoundSubagentIds, shownEvent } from "./rewinds.js";
 
 interface HitRow {
   thread_id: string;
@@ -27,8 +27,9 @@ function messageQuery(text: string): string {
   return words.map((w) => `"${w}"*`).join(" ");
 }
 
-/** The event a search row was indexed from: its run's message at the same moment. */
-const INDEXED_EVENT = "(SELECT d.id FROM events d WHERE d.run_id = f.run_id AND d.kind = 'message.completed' AND d.ts = f.ts ORDER BY d.seq LIMIT 1)";
+/** The event a search row was indexed from: its run's message at the same moment, by its id, as another can share the moment. */
+const INDEXED_EVENT = `(SELECT d.id FROM events d LEFT JOIN artifacts da ON da.event_id = d.id AND da.kind = 'payload'
+  WHERE d.run_id = f.run_id AND d.kind = 'message.completed' AND d.ts = f.ts AND json_extract(COALESCE(da.content, d.payload), '$.messageId') = f.message_id ORDER BY d.seq LIMIT 1)`;
 
 /** Full-text search over what the user and the agents said, joined back to their threads. What a rewind took out stays indexed but isn't found. */
 export const messages = {
@@ -63,7 +64,7 @@ export const messages = {
          LEFT JOIN tasks k ON k.id = r.task_id
          JOIN threads t ON t.id = COALESCE(r.thread_id, k.thread_id)
          WHERE messages_fts MATCH ? ${where}
-           AND t.id NOT IN (${retiredThreadIds})
+           AND t.id NOT IN (${retiredThreadIds}) AND t.id NOT IN (${rewoundSubagentIds})
            AND (k.id IS NULL OR k.id NOT IN (${retiredTaskIds}))
            AND ${shownEvent(INDEXED_EVENT, "f.run_id")}
          ORDER BY bm25(messages_fts), f.ts DESC

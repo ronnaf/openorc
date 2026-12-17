@@ -21,7 +21,7 @@ export function NewThreadStarting({ start }: { start: CloudStart }) {
     { id: "start-message", kind: "message", role: "user", text: start.text, streaming: false, pending: true, at: start.at, ...(start.attachments.length ? { attachments: start.attachments } : {}) },
     { id: "start-thread", kind: "activity", label: "Starting the thread", status: "running", text: "", at: start.at },
   ];
-  const rows = transcriptRows(blocks, { live: true, working: true }, "new-thread", emptyRowMemo());
+  const rows = transcriptRows(blocks, { live: true }, "new-thread", emptyRowMemo());
   return (
     <ScrollView accessibilityState={{ busy: true }} className="flex-1 bg-bg" contentContainerClassName="gap-4 px-3 pt-4">
       {rows.map((row) => {

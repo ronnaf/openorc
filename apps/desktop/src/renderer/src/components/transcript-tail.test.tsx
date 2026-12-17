@@ -1,110 +1,102 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useFollowTail } from "./transcript-tail";
+import { afterEach, expect, it } from "vitest";
+import { useReaderHold } from "./transcript-tail";
 
-let resize = () => {};
+afterEach(cleanup);
 
-beforeEach(() => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(notify: () => void) {
-        resize = notify;
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-  // Reduced motion, so following lands at once instead of over frames.
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
-
-/** A scroller 200 tall whose content is as tall as `grow` last made it. */
+/** A conversation 200 tall holding 500 of content, at its newest turn and following it. */
 function chat() {
   const scroller = document.createElement("div");
-  const content = document.createElement("div");
-  scroller.append(content);
-  let height = 0;
-  let top = 0;
-  Object.defineProperty(scroller, "scrollTop", {
-    get: () => top,
-    set: (value: number) => {
-      top = Math.max(0, Math.min(value, height - 200));
-    },
-  });
+  document.body.append(scroller);
+  let top = 300;
+  Object.defineProperty(scroller, "scrollTop", { get: () => top, set: (value: number) => void (top = value) });
   Object.defineProperty(scroller, "clientHeight", { get: () => 200 });
-  Object.defineProperty(scroller, "scrollHeight", { get: () => height });
-  Object.defineProperty(content, "offsetHeight", { get: () => height });
-  const hook = renderHook(() => useFollowTail({ current: scroller }, { current: content }));
-  return {
-    scroller,
-    toNewest: () => hook.result.current(),
-    grow(to: number) {
-      height = to;
-      resize();
-    },
+  Object.defineProperty(scroller, "scrollHeight", { get: () => 500 });
+  const pinned = { current: true };
+  renderHook(() => useReaderHold({ current: scroller }, pinned, { current: top }));
+  /** A closed control in the conversation that says whether it is open. */
+  const control = (attributes: Record<string, string> = {}) => {
+    const button = document.createElement("button");
+    button.setAttribute("aria-expanded", "false");
+    for (const [name, value] of Object.entries(attributes)) button.setAttribute(name, value);
+    scroller.append(button);
+    return button;
   };
+  return { scroller, control, following: () => pinned.current };
 }
 
-it("keeps the newest content in view however it grows, with no new message to say so", () => {
-  const { scroller, grow } = chat();
-  grow(500);
-  expect(scroller.scrollTop).toBe(300);
-  // A reply's next bubble lands after its turn has ended: the same messages, only taller.
-  grow(640);
-  expect(scroller.scrollTop).toBe(440);
+/** A press, which the control answers by opening or closing once the conversation has heard it, as a rendered one does. */
+function press(control: HTMLElement, init: MouseEventInit = {}) {
+  fireEvent.click(control, init);
+  control.setAttribute("aria-expanded", String(control.getAttribute("aria-expanded") === "false"));
+}
+
+it("lets go of the newest turn while a row is open to read, and takes it back when the row closes", () => {
+  const { control, following } = chat();
+  const steps = control();
+  press(steps);
+  expect(following()).toBe(false);
+  press(steps);
+  expect(following()).toBe(true);
 });
 
-const readUp = [
-  { name: "wheel", move: (el: HTMLElement) => fireEvent.wheel(el, { deltaY: -40 }) },
-  ...["ArrowUp", "PageUp", "Home", " "].map((key) => ({
-    name: key === " " ? "Shift+Space" : key,
-    move: (el: HTMLElement) => fireEvent.keyDown(el, { key, shiftKey: key === " " }),
-  })),
-  {
-    name: "touch",
-    move(el: HTMLElement) {
-      fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
-      fireEvent.touchMove(el, { touches: [{ clientY: 140 }] });
-    },
-  },
-];
-
-it.each(readUp)("leaves the reader where $name took them until they send", ({ move }) => {
-  const { scroller, grow, toNewest } = chat();
-  grow(500);
-  move(scroller);
-  scroller.scrollTop = 120;
-  grow(640);
-  expect(scroller.scrollTop).toBe(120);
-  toNewest();
-  expect(scroller.scrollTop).toBe(440);
-  grow(700);
-  expect(scroller.scrollTop).toBe(500);
+it("waits for the last open row to close", () => {
+  const { control, following } = chat();
+  const [steps, thought] = [control(), control()];
+  press(steps);
+  press(thought);
+  press(steps);
+  expect(following()).toBe(false);
+  press(thought);
+  expect(following()).toBe(true);
 });
 
-it.each(readUp)("keeps following after $name when the chat fits", ({ move }) => {
-  const { scroller, grow } = chat();
-  grow(150);
-  move(scroller);
-  grow(500);
-  expect(scroller.scrollTop).toBe(300);
+it("counts a row that left the conversation while open as closed", () => {
+  const { control, following } = chat();
+  const [steps, thought] = [control(), control()];
+  press(steps);
+  press(thought);
+  // A turn folds its work as it ends, taking the open row with it.
+  thought.remove();
+  press(steps);
+  expect(following()).toBe(true);
 });
 
-it("keeps following when Shift+Space opens a disclosure", () => {
-  const { scroller, grow } = chat();
-  const details = document.createElement("details");
-  const summary = document.createElement("summary");
-  details.append(summary);
-  scroller.append(details);
-  grow(500);
-  fireEvent.keyDown(summary, { key: " ", shiftKey: true });
-  grow(640);
-  expect(scroller.scrollTop).toBe(440);
+it("stays with a reader who moved away while the row was open", () => {
+  const { scroller, control, following } = chat();
+  const steps = control();
+  press(steps);
+  fireEvent.wheel(scroller, { deltaY: -40 });
+  press(steps);
+  expect(following()).toBe(false);
+});
+
+it("stays with a reader who had already left when they opened the row", () => {
+  const { scroller, control, following } = chat();
+  fireEvent.wheel(scroller, { deltaY: -40 });
+  const steps = control();
+  press(steps);
+  press(steps);
+  expect(following()).toBe(false);
+});
+
+it("keeps following when a menu or popover opens over the conversation", () => {
+  const { control, following } = chat();
+  press(control({ "aria-haspopup": "menu" }));
+  press(control({ "aria-haspopup": "dialog" }));
+  expect(following()).toBe(true);
+});
+
+it.each([" ", "Enter"])("treats the %j key on a row as the press it sends, the same as the pointer's", (key) => {
+  const { control, following } = chat();
+  const steps = control();
+  // Shift+Space pages up anywhere else in the conversation. On a row it only presses the row.
+  fireEvent.keyDown(steps, { key, shiftKey: true });
+  expect(following()).toBe(true);
+  press(steps, { detail: 0 });
+  expect(following()).toBe(false);
+  fireEvent.keyDown(steps, { key });
+  press(steps, { detail: 0 });
+  expect(following()).toBe(true);
 });

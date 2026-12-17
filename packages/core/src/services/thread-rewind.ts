@@ -1,8 +1,23 @@
 import { MESSAGE_NOT_IN_SESSION } from "@openorc/agents";
 import { checkpoints, listEvents, rewinds, runs as runRepo, threadQueue, type Db } from "@openorc/db";
-import { DEFAULT_CLAUDE_ACCOUNT, isHarnessId, rewindableRun, rewindUnavailable, type RewindPreview, type RpcParams, type RpcResults, type Thread, type ThreadCheckpoint } from "@openorc/protocol";
+import { workspaceTransfer } from "@openorc/git";
+import {
+  DEFAULT_CLAUDE_ACCOUNT,
+  isHarnessId,
+  rewindableRun,
+  rewindUnavailable,
+  unredact,
+  type RewindPreview,
+  type RpcParams,
+  type RpcResults,
+  type Thread,
+  type ThreadCheckpoint,
+} from "@openorc/protocol";
+import { executionFolder } from "./conversation-folder.js";
+import { outsideChanges, outsideFilesBefore, readOutside, writeOutside, type OutsideFiles } from "./rewind-outside-files.js";
 import type { RunService } from "./runs.js";
 import { shownBranchSession, type ClaudeFolder } from "./thread-session.js";
+import { executionProject } from "./workspace-home.js";
 import { WorkspaceInUseError } from "./workspace-writers.js";
 
 const NO_CHECKPOINT = "There's no checkpoint from just before this message.";
@@ -19,15 +34,16 @@ type SessionCut = { fresh: true } | { sessionId: string; at: string };
 
 export interface ThreadRewindDependencies {
   db: Db;
-  runs: Pick<RunService, "rewindCut" | "liveRunForThread" | "threadActivity" | "threadBackgroundCommands" | "stopBackgroundCommand" | "closeAndWait">;
+  runs: Pick<RunService, "rewindCut" | "rewindFiles" | "sentText" | "liveRunForThread" | "threadActivity" | "threadBackgroundCommands" | "stopBackgroundCommand" | "closeAndWait">;
   flush(): void;
   /** The conversation, or an error when it is gone. */
   thread(id: string): Thread;
   /** Refuses a conversation no one may change, as a subagent's is. */
   rejectRetiredThread(id: string): void;
-  /** The files restoring a checkpoint changes, with their line counts, or why they can't go back. */
-  restoreChanges(id: string, checkpointId: string): Promise<{ files: RewindPreview["files"]; blocked: string | null }>;
-  restore(id: string, checkpointId: string): Promise<void>;
+  /** What restoring `only` these files from a checkpoint changes in each, in lines, or why they can't go back. */
+  restoreChanges(id: string, checkpointId: string, only: readonly string[]): Promise<{ files: RewindPreview["files"]; blocked: string | null }>;
+  /** Puts `only` these files back as a checkpoint has them, and leaves every other file as it is. */
+  restore(id: string, checkpointId: string, only: readonly string[]): Promise<void>;
   invalidate(keys: string[]): void;
   /** These runs show something else now: windows and phones that hold them load them again. */
   reload(runIds: string[]): void;
@@ -48,11 +64,11 @@ export class ThreadRewinds {
 
   async preview({ id, messageId }: RpcParams<"threads.rewindPreview">): Promise<RewindPreview> {
     const thread = this.rewindable(id);
-    const message = this.message(thread, messageId);
+    const message = await this.message(thread, messageId);
     const checkpoint = checkpointBefore(this.deps.db, thread.id, message, messageId);
     return {
       message: { text: message.text, attachments: message.attachments },
-      ...(await this.files(thread, checkpoint)),
+      ...(await this.files(thread, message, messageId, checkpoint)),
       commands: this.deps.runs.threadBackgroundCommands(id),
     };
   }
@@ -67,8 +83,10 @@ export class ThreadRewinds {
   }
 
   /**
-   * All or nothing: the conversation's cut is found before anything changes, and the files go back before the
-   * conversation does, so a failure in either leaves both as they were. Commands the agent left running stop first.
+   * All or nothing: the conversation's cut is found, and the backups of files outside the folder are read and each of
+   * those files checked to be writable, before anything changes. Every check that can refuse runs before the files go
+   * back, and the files go back before the conversation does, so a failure in either leaves both as they were.
+   * Commands the agent left running stop first.
    */
   rewind(params: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
     return this.alone(params.id, BUSY, () => this.rewindNow(params));
@@ -77,14 +95,17 @@ export class ThreadRewinds {
   private async rewindNow({ id, messageId, restore }: RpcParams<"threads.rewind">): Promise<RpcResults["threads.rewind"]> {
     const thread = this.changeable(id);
     const said = this.idleSince(id);
-    const message = this.message(thread, messageId);
+    const message = await this.message(thread, messageId);
     const conversation = restore === "files" ? null : await this.cut(thread, message, messageId);
     const checkpoint = restore === "conversation" ? null : checkpointBefore(this.deps.db, id, message, messageId);
-    if (restore !== "conversation" && !checkpoint) throw new Error(NO_CHECKPOINT);
+    const own = checkpoint ? await ownFiles(this.deps.db, thread, checkpoint) : [];
+    const outside = restore === "conversation" ? [] : await readOutside((await this.outsideFiles(thread, this.folder(thread), message, messageId)).files);
+    if (restore !== "conversation" && !checkpoint && !outside.length) throw new Error(NO_CHECKPOINT);
     await this.stopAgent(id, said);
-    if (checkpoint) await this.restoreFiles(id, checkpoint.id);
+    if (conversation) this.assertUntouched(id, said);
+    if (checkpoint) await this.restoreFiles(id, checkpoint.id, own);
+    await writeOutside(outside);
     if (!conversation) return { draft: null };
-    this.assertUntouched(id, said);
     const fork = "fresh" in conversation ? null : conversation;
     const queued = this.deps.db.transaction(() => {
       rewinds.rewind(this.deps.db, {
@@ -137,6 +158,16 @@ export class ThreadRewinds {
     };
   }
 
+  /** Does `work`, which puts something into the conversation, as a message on its way in: see `arrive`. */
+  async arrival<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const arrived = this.arrive(id);
+    try {
+      return await work();
+    } finally {
+      arrived();
+    }
+  }
+
   /** Resolves once no rewind, undo or redo is changing the conversation: news Claude would otherwise lose, such as a task's report, waits for it. */
   async settled(id: string): Promise<void> {
     for (let change = this.changing.get(id); change; change = this.changing.get(id)) await change;
@@ -157,9 +188,9 @@ export class ThreadRewinds {
   }
 
   /** The files go back through the checkpoint restore; another conversation holding the folder is said in the rewind's words. */
-  private async restoreFiles(id: string, checkpointId: string): Promise<void> {
+  private async restoreFiles(id: string, checkpointId: string, own: readonly string[]): Promise<void> {
     try {
-      await this.deps.restore(id, checkpointId);
+      await this.deps.restore(id, checkpointId, own);
     } catch (error) {
       if (error instanceof WorkspaceInUseError) throw new Error(FOLDER_BUSY, { cause: error });
       throw error;
@@ -195,13 +226,21 @@ export class ThreadRewinds {
     if (this.idleSince(id, busy) !== said) throw new Error(busy);
   }
 
-  /** A message the conversation still shows, said to its own Claude: not to an @-mentioned Orcling, nor to an agent it had before. */
-  private message(thread: Thread, messageId: string): ShownMessage {
+  /**
+   * A message the conversation still shows, said to its own Claude: not to an @-mentioned Orcling, nor to an agent it had
+   * before. Its text is as the user wrote it: the ledger keeps the message with its secrets redacted, and Claude's session
+   * keeps it whole.
+   */
+  private async message(thread: Thread, messageId: string): Promise<ShownMessage> {
     const message = rewinds.userMessage(this.deps.db, thread.id, messageId);
     if (!message) throw new Error("This message is no longer in the conversation.");
     const run = runRepo.get(this.deps.db, message.runId);
     if (!run || !rewindableRun(thread, run)) throw new Error(NOT_OWN);
-    return message;
+    if (!message.redacted || !run.externalSessionId || !isHarnessId(run.agent)) return message;
+    const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT, run.externalSessionId);
+    const sent = folder ? await this.deps.runs.sentText(run.agent, { folder, sessionId: run.externalSessionId, messageId }) : null;
+    const text = sent ? unredact(message.text, sent) : null;
+    return text === null ? message : { ...message, text };
   }
 
   /**
@@ -213,7 +252,7 @@ export class ThreadRewinds {
     const run = runRepo.get(this.deps.db, message.runId);
     const sessionId = run?.externalSessionId ?? null;
     if (!run || !sessionId) return { fresh: true };
-    const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
+    const folder = this.deps.claudeFolder?.(run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT, sessionId);
     const cut = folder && isHarnessId(run.agent) ? this.deps.runs.rewindCut(run.agent, { folder, sessionId, messageId, text: message.text }) : undefined;
     if (!cut) throw new Error(rewindUnavailable(run.agent) ?? MESSAGE_NOT_IN_SESSION);
     const point = await cut;
@@ -231,14 +270,44 @@ export class ThreadRewinds {
     if (live) await this.deps.runs.closeAndWait(live.id);
   }
 
-  private async files(thread: Thread, checkpoint: ThreadCheckpoint | null): Promise<Pick<RewindPreview, "files" | "filesBlocked">> {
-    if (!checkpoint) return { files: [], filesBlocked: NO_CHECKPOINT };
-    const { files, blocked } = await this.deps.restoreChanges(thread.id, checkpoint.id);
-    return { files, filesBlocked: blocked };
+  /**
+   * What putting the files back changes: inside the folder those the conversation's own turns changed, from the
+   * checkpoint, outside it from Claude's backups, and which files outside it stay as they are. Files outside the folder
+   * can go back though the message has no checkpoint, but not when the checkpoint can't be restored.
+   */
+  private async files(
+    thread: Thread,
+    message: ShownMessage,
+    messageId: string,
+    checkpoint: ThreadCheckpoint | null,
+  ): Promise<Pick<RewindPreview, "files" | "outside" | "outsideStays" | "filesBlocked">> {
+    const blocked = (why: string) => ({ files: [], outside: [], outsideStays: [], filesBlocked: why });
+    try {
+      const inside = checkpoint ? await this.deps.restoreChanges(thread.id, checkpoint.id, await ownFiles(this.deps.db, thread, checkpoint)) : { files: [], blocked: null };
+      if (inside.blocked) return blocked(inside.blocked);
+      const folder = this.folder(thread);
+      const before = await this.outsideFiles(thread, folder, message, messageId);
+      const outside = await outsideChanges(before.files, folder);
+      if (!checkpoint && !outside.length) return blocked(NO_CHECKPOINT);
+      return { files: inside.files, outside, outsideStays: before.stays, filesBlocked: null };
+    } catch (error) {
+      return blocked(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** The files Claude's own tools changed outside the conversation's folder from the message on, as they were before it, and those that stay as they are. */
+  private outsideFiles(thread: Thread, folder: string, message: ShownMessage, messageId: string): Promise<OutsideFiles> {
+    const { db, runs, claudeFolder } = this.deps;
+    return outsideFilesBefore({ db, runs, claudeFolder, thread, folder, message: { eventId: message.eventId, runId: message.runId, messageId } });
+  }
+
+  /** The conversation's folder, whose files its checkpoints put back. */
+  private folder(thread: Thread): string {
+    return executionFolder({ thread, task: null }, executionProject(this.deps.db, thread));
   }
 
   private changed(id: string): void {
-    this.deps.invalidate(["threads", `thread:${id}`, `runs:thread:${id}`, `checkpoints:${id}`]);
+    this.deps.invalidate(["threads", `thread:${id}`, `runs:thread:${id}`, `checkpoints:${id}`, `plans:${id}`]);
     this.deps.reload(runRepo.listForThread(this.deps.db, id).map((run) => run.id));
   }
 }
@@ -258,6 +327,19 @@ function checkpointBefore(db: Db, threadId: string, message: ShownMessage, messa
   if (!turn) return null;
   const history = checkpoints.listForThread(db, threadId).filter((row) => row.createdAt <= turn.endedAt && !(row.runId === message.runId && row.turn === turn.index + 1));
   return history.at(-1) ?? null;
+}
+
+/**
+ * The files in the folder the conversation's own turns changed from a checkpoint on: what each turn's checkpoint changed
+ * from the one before it, as the turn's card lists them. Changes saved between turns, the user's or another agent's,
+ * and restores don't count.
+ */
+async function ownFiles(db: Db, thread: Thread, from: ThreadCheckpoint): Promise<string[]> {
+  const rootPath = executionProject(db, thread).rootPath;
+  const history = checkpoints.listForThread(db, thread.id);
+  const start = history.findIndex((row) => row.id === from.id);
+  const turns = history.flatMap((row, at) => (at > start && row.runId ? [workspaceTransfer.treeDelta(rootPath, history[at - 1]!.treeSha, row.treeSha)] : []));
+  return [...new Set((await Promise.all(turns)).flat().map((entry) => entry.path))];
 }
 
 /**

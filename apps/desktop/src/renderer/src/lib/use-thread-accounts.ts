@@ -1,4 +1,5 @@
-import { cloudAccountChoices, KEPT_SEPARATE, projectAccountChoice } from "@openorc/client";
+import { useMemo } from "react";
+import { cloudAccountChoices, KEPT_SEPARATE, projectAccountChoice, type ConversationClaudeAccounts } from "@openorc/client";
 import { isHarnessId, type AccountStatus, type Project, type ThreadSummary, type TurnAccountSettings } from "@openorc/protocol";
 import type { PickerAccounts } from "../components/ModelPickerAccounts";
 import { useAccountsSeparate } from "./accounts-separate";
@@ -16,6 +17,13 @@ export function useThreadAccounts(thread: ThreadSummary | null, project: Pick<Pr
   const mac = useMacThreadAccounts(thread, project, queueClaudeAccount);
   const cloud = useCloudThreadAccounts(thread);
   return thread?.owner?.brain === "hosted" ? cloud : mac;
+}
+
+/** This Mac's Claude accounts, as a conversation whose next message goes to Claude checks its own against them; none until listed. */
+export function useConversationClaudeAccounts(claude: boolean): ConversationClaudeAccounts | undefined {
+  const separate = useAccountsSeparate();
+  const list = useRpc("claude.accounts.list", {}, { enabled: claude }).data;
+  return useMemo(() => (claude && list ? { listed: list.accounts, separate } : undefined), [claude, list, separate]);
 }
 
 function useMacThreadAccounts(thread: ThreadSummary | null, project: Pick<Project, "id" | "name" | "settings"> | null, queueClaudeAccount?: QueueClaudeAccount): PickerAccounts | undefined {

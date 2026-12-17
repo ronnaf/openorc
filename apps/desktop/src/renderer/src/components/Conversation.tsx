@@ -3,6 +3,7 @@ import { useHostedComposerChanges } from "../lib/hosted-composer-changes";
 import { useProjectGit } from "../lib/project-git";
 import {
   CONTINUE_PROMPT,
+  conversationAccountRemoved,
   conversationActivity,
   composerPlaceholder,
   heardTranscript,
@@ -25,6 +26,8 @@ import {
   harnessShortName,
   isSubagentThread,
   placeOf,
+  type AgentKind,
+  type FileScope,
   type Project,
   type Run,
   type Task,
@@ -34,7 +37,7 @@ import {
 } from "@openorc/protocol";
 import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useConversationSettings, useConversationTranscript, useRpc, useRpcMutation, useSubmit } from "../lib/client";
-import { useThreadAccounts } from "../lib/use-thread-accounts";
+import { useConversationClaudeAccounts, useThreadAccounts } from "../lib/use-thread-accounts";
 import { useThreadMutationPending } from "../lib/thread-mutations";
 import { MessageMarks, useMessageMarks } from "./MarkedText";
 import { useConversationDraft } from "../lib/conversation-draft";
@@ -164,6 +167,40 @@ function useFork(thread: ThreadSummary | null, working: boolean, fork: () => voi
   return thread.owner?.brain === "hosted" || !placeOf(thread).elsewhere ? fork : undefined;
 }
 
+/** Forks the thread and opens the fork, unless the fork was refused. */
+function useForkThread(threadId: string | undefined) {
+  const fork = useRpcMutation("threads.fork");
+  const forkThread = fork.mutate;
+  const run = useCallback(() => {
+    if (threadId) forkThread({ id: threadId }, { onSuccess: (t) => void (!("rejected" in t) && openThread(t.id)) });
+  }, [threadId, forkThread]);
+  return { run, error: fork.error };
+}
+
+/**
+ * The skills the composer offers as commands. A cloud thread's turns get the person's own skills from this Mac where
+ * its server serves them, and no project's from here. Claude's skills are read as the conversation's account, so not
+ * before that account is known, nor once it was removed.
+ */
+function useConversationSkills({
+  conversation,
+  thread,
+  agent,
+  hosted,
+  claudeAccounts,
+}: {
+  conversation: FileScope;
+  thread: ThreadSummary | null;
+  agent: AgentKind | undefined;
+  hosted: boolean;
+  claudeAccounts: ReturnType<typeof useConversationClaudeAccounts>;
+}) {
+  const ownSkillsScope = useHostedSkills(thread) ? OWN_SKILLS_SCOPE : null;
+  const accountless = agent === "claude" && (!claudeAccounts || conversationAccountRemoved(thread, claudeAccounts.listed));
+  const skillsAsked: Parameters<typeof useSkillCommands> = hosted ? [ownSkillsScope, agent, undefined, { only: "user" }] : [conversation, accountless ? null : agent];
+  return useSkillCommands(...skillsAsked);
+}
+
 /** A thread's own `/` commands; compacting waits for the turn to finish. */
 function threadCommands({ thread, working, compact, fork }: { thread: ThreadSummary | null; working: boolean; compact: (() => void) | undefined; fork: (() => void) | undefined }): SlashCommand[] {
   if (!thread) return [];
@@ -285,19 +322,24 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   const submitter = useSubmit();
   const [sends, setSends] = useState(0);
   const compact = useCompact(thread);
-  const fork = useRpcMutation("threads.fork");
-  const forkThread = fork.mutate;
   const threadId = thread?.id;
-  const forkConversation = useCallback(() => {
-    if (threadId) forkThread({ id: threadId }, { onSuccess: (t) => void (!("rejected" in t) && openThread(t.id)) });
-  }, [threadId, forkThread]);
+  const fork = useForkThread(threadId);
 
   const { live, working, generatingImage } = conversationActivity({ thread, activeRun, liveTranscript, compacting: compact.pending });
   const { sameAgent, settingsPending, canSteer } = processFit({ live, activeRun, choice, mode, permission, compacting: compact.pending });
   const steerReason = conversationSteerReason({ canSteer, compacting: compact.pending, settingsPending, sameAgent, agent: activeRun?.agent });
   const composer = useRef<ComposerHandle>(null);
   const cloud = useHostedComposer(thread, { choice, mode, permission }, composer, prompt);
-  const sendDisabledReason = conversationSendDisabledReason({ permissionReady, historyLoading: runsQuery.isLoading, historyFailed: Boolean(runsQuery.error), hasModel: Boolean(choice), thread });
+  const claudeAccounts = useConversationClaudeAccounts(choice?.agent === "claude" && !cloud.hosted);
+  const sendDisabledReason = conversationSendDisabledReason({
+    permissionReady,
+    historyLoading: runsQuery.isLoading,
+    historyFailed: Boolean(runsQuery.error),
+    hasModel: Boolean(choice),
+    thread,
+    agent: choice?.agent,
+    claudeAccounts,
+  });
   const turnFooter = useTurnFooter({ footers, threadId, working });
   const switching = Boolean(thread && choice && runs.length > 0 && !runs.some((r) => r.agent === choice.agent));
 
@@ -335,12 +377,9 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
   const continueWith = (claudeAccountId: string) => submitter.submit({ ...request, now: false, claudeAccountId }, { text: CONTINUE_PROMPT, attachments: [] }).then(clearDraft);
 
   const suggestScope = cloud.hosted ? null : conversation;
-  // A cloud thread's turns get the person's own skills from this Mac where its server serves them, and no project's from here.
-  const ownSkillsScope = useHostedSkills(thread) ? OWN_SKILLS_SCOPE : null;
-  const skillsAsked: Parameters<typeof useSkillCommands> = cloud.hosted ? [ownSkillsScope, choice?.agent, undefined, { only: "user" }] : [conversation, choice?.agent];
-  const skills = useSkillCommands(...skillsAsked);
+  const skills = useConversationSkills({ conversation, thread, agent: choice?.agent, hosted: cloud.hosted, claudeAccounts });
   const connectorMentions = useConnectorMentions(suggestScope, choice?.agent, executionMode(mode, permission));
-  const onFork = useFork(thread, working, forkConversation);
+  const onFork = useFork(thread, working, fork.run);
   const commands: SlashCommand[] = [...threadCommands({ thread, working, compact: compact.run, fork: onFork }), ...skills.commands];
   const marks = useMessageMarks(skills.commands, connectorMentions);
 
@@ -457,11 +496,7 @@ function IndividualConversation({ scope, project, draftKey: capturedKey, hostedF
           {firstTaskRun ? (
             <TaskDestination destination={workspaceDestination({ mode: workspaceMode, rootPath: project.rootPath, taskPath: scope.kind === "task" ? scope.task.worktreePath : null })} />
           ) : null}
-          {runsQuery.error ? (
-            <Button size="sm" variant="ghost" onClick={() => void runsQuery.refetch()}>
-              Retry loading agent history
-            </Button>
-          ) : null}
+          {runsQuery.error ? <HistoryRetry onRetry={() => void runsQuery.refetch()} /> : null}
         </div>
       </div>
     </div>
@@ -480,6 +515,15 @@ function TaskWorkspaceChoice({ task, project, value, onChange, busy }: { task: T
       onChange={onChange}
       disabled={busy || Boolean(task.worktreePath)}
     />
+  );
+}
+
+/** Under the composer when the agent's history could not be read: another try. */
+function HistoryRetry({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Button size="sm" variant="ghost" onClick={onRetry}>
+      Retry loading agent history
+    </Button>
   );
 }
 

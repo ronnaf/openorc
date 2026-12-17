@@ -66,6 +66,8 @@ const WINDOW_HEIGHT = 200;
 const MAIN_SCREEN = 0;
 /** What can be open over a window that a read of the window does not hold. A sheet is part of its window. */
 const OVERLAYS = new Set(["menu", "popover", "alert"]);
+/** Said of a read the engine stopped before the end of the window. */
+const CUT_SHORT = "This was cut short. Look under one part for the rest.";
 
 const failure = (code: string, message: string): ComputerEngineReply => ({ ok: false, error: { code, message, disposition: { delivery: "not_delivered" } } });
 const windowArgs = (target: Target): Record<string, unknown> => ({ app: target.app, ...(target.window ? { window_id: target.window } : {}) });
@@ -162,10 +164,10 @@ export class ComputerWork {
   private async lookAtWindow(command: CommandOf<"look">): Promise<ComputerResult> {
     const seen = await this.read({ app: command.app, window: command.window });
     if (typeof seen === "string") throw new Error(seen);
-    this.desk.keepOutline(seen.target, seen.lines);
+    this.desk.keepRead(seen.target, seen);
     const lines = command.all ? seen.lines : actionableLines(seen.lines);
     if (!lines.length) return { text: `${nameOf(seen)} shows no controls that can be read. Take a screenshot to see it.` };
-    const notes = [seen.complete ? "" : "This was cut short. Look under one part for the rest.", seen.others].filter(Boolean).join("\n");
+    const notes = [seen.complete ? "" : CUT_SHORT, seen.others].filter(Boolean).join("\n");
     return { text: `${nameOf(seen)} (${seen.target.window ?? "window"}):\n${renderOutline(lines)}${notes ? `\n\n${notes}` : ""}` };
   }
 
@@ -316,8 +318,8 @@ export class ComputerWork {
     if (typeof seen === "string") return { seen, expectation: "not checked, since the window could not be read." };
     const present = holdsText(seen.lines, expect);
     if (!present && !(await this.appears(seen.target, expect))) return { seen, expectation: `not seen within ${EXPECT_MS / 1000} seconds.` };
-    const before = this.desk.lastOutline(seen.target);
-    return { seen: present ? seen : await this.read(seen.target), expectation: before && holdsText(before, expect) ? "seen now and in the last read of this window." : "seen." };
+    const before = this.desk.lastRead(seen.target);
+    return { seen: present ? seen : await this.read(seen.target), expectation: before && holdsText(before.lines, expect) ? "seen now and in the last read of this window." : "seen." };
   }
 
   private async appears(target: Target, text: string): Promise<boolean> {
@@ -330,14 +332,18 @@ export class ComputerWork {
     return false;
   }
 
-  /** What a window shows now, against the last read of it: the differences, or all of it when there was none. */
+  /**
+   * What a window shows now, against the last read of it: the differences, or all of it when there was none. Lines
+   * past the end of a read cut short were not seen, not added or removed, so such a read is never compared.
+   */
   private changes(seen: Seen | string): string {
     if (typeof seen === "string") return `The window could not be read after the steps: ${seen}`;
-    const before = this.desk.lastOutline(seen.target);
-    this.desk.keepOutline(seen.target, seen.lines);
+    const before = this.desk.lastRead(seen.target);
+    this.desk.keepRead(seen.target, seen);
     const whole = `${nameOf(seen)} now:\n${renderOutline(actionableLines(seen.lines))}`;
-    const text = before ? describeChanges(nameOf(seen), before, seen.lines, whole) : whole;
-    return seen.others ? `${text}\n\n${seen.others}` : text;
+    const text = before?.complete && seen.complete ? describeChanges(nameOf(seen), before.lines, seen.lines, whole) : whole;
+    const notes = [seen.complete ? "" : CUT_SHORT, seen.others].filter(Boolean).join("\n");
+    return notes ? `${text}\n\n${notes}` : text;
   }
 
   /** A menu or popover left open by the last step sits over the window, outside what a read of the window holds. */

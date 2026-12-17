@@ -102,16 +102,18 @@
   background: var(--surface-3);
   color: var(--ink);
 }
+/* The agents on a piece of their own, as the plan is: marks 17px in from either edge, where an opened run's words
+   start, and the heading over them. */
 .subagent-cards {
-  background: var(--surface);
-  border-radius: var(--radius-2xl);
-  padding: 4px 12px 6px;
+  border-radius: var(--radius-xl);
+  padding: 4px 8px 6px;
 }
+/* Its tally ends where the lanes' chevrons do. */
 .subagent-group-label {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 4px 4px;
+  padding: 10px 9px 4px;
   color: var(--ink-3);
   font-size: var(--text-xs);
 }
@@ -127,41 +129,8 @@
   padding: 0;
   list-style: none;
 }
-/* Several agents hang off one trunk: it runs down the left, and each lane leaves it on an elbow to its mark. */
-.subagent-lanes[data-trunk] {
-  padding-left: 14px;
-}
-.subagent-lanes[data-trunk] > .subagent-card {
-  position: relative;
-}
-.subagent-lanes[data-trunk] > .subagent-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -8px;
-  border-left: 1.5px solid var(--line-strong);
-}
-/* The last lane's trunk ends where its elbow turns, so the line runs on into the turn. */
-.subagent-lanes[data-trunk] > .subagent-card:last-child::before {
-  bottom: auto;
-  height: 15px;
-}
-/* The elbow is the turn alone, leaving the trunk at its radius and ending where the mark's glyph begins, so each lane
-   reads as one line from the trunk into its mark and no line lies over another. */
-.subagent-lanes[data-trunk] > .subagent-card::after {
-  content: "";
-  position: absolute;
-  top: 15px;
-  left: -8px;
-  width: 11px;
-  height: 7px;
-  border-bottom: 1.5px solid var(--line-strong);
-  border-left: 1.5px solid var(--line-strong);
-  border-bottom-left-radius: 7px;
-}
-/* A lane is 44px, its title on the middle of that, where the trunk's elbow meets its mark. The lane's line sits under
-   the title inside the same link, so the pair is one fill under the pointer and one thing to press. */
+/* A lane is 44px, its title on the middle of that. The lane's line sits under the title inside the same link, so
+   the pair is one fill under the pointer and one thing to press. */
 .subagent-card-heading {
   display: flex;
   align-items: flex-start;
@@ -173,13 +142,13 @@
   flex: 1;
   min-width: 0;
   margin-block: 3.5px;
-  padding: 0 4px;
+  padding: 0 6px 0 9px;
   text-align: left;
   border-radius: var(--radius-lg);
   transition: background var(--duration-leave) var(--ease-out);
 }
 .subagent-card-link:hover {
-  background: var(--surface-2);
+  background: var(--control-fill);
 }
 .subagent-card-row {
   display: flex;
@@ -194,20 +163,18 @@
   flex-shrink: 0;
   align-items: center;
   height: 44px;
+  color: var(--ink-4);
 }
+.subagent-card-toggle > button[aria-expanded="true"] {
+  background: none;
+}
+/* The title sits 12px past its mark, as a plan's step does. */
 .subagent-card-mark {
   display: grid;
   flex-shrink: 0;
   place-items: center;
   width: 16px;
-  color: var(--ink-3);
-}
-.subagent-card-mark [data-tone="bad"] {
-  color: var(--bad);
-}
-.subagent-check {
-  width: 15px;
-  height: 15px;
+  margin-right: 4px;
 }
 .subagent-card-name {
   flex: 0 1 auto;
@@ -223,6 +190,10 @@
   color: var(--ink-3);
   font-size: var(--text-xs);
 }
+/* How long it ran sits at the row's end in the quiet ink every row end takes, under its title. */
+.subagent-card-meta.tabular {
+  color: var(--ink-4);
+}
 .subagent-card-kind {
   flex: 1 1 0;
   min-width: 0;
@@ -231,22 +202,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subagent-card-open {
-  flex-shrink: 0;
-  color: var(--ink-4);
-  opacity: 0;
-  transition: opacity var(--duration-leave) var(--ease-out);
-}
-.subagent-card-link:hover .subagent-card-open,
-.subagent-card-link:focus-visible .subagent-card-open {
-  opacity: 1;
-}
 /* The line is its title's: 6px under it and four times that from the next lane, so it reads with the title over it
    and not as a row between two. It starts where the title does, past the mark. */
 .subagent-card-progress {
   overflow: hidden;
   margin-top: -4px;
-  padding: 0 0 8px 24px;
+  padding: 0 0 8px 28px;
   color: var(--ink-3);
   font-size: var(--text-xs);
   line-height: var(--leading-18);
@@ -268,7 +229,7 @@
   column-gap: 16px;
   row-gap: 14px;
   margin: 0;
-  padding: 2px 8px 14px 28px;
+  padding: 2px 8px 14px 37px;
 }
 .subagent-detail > dt {
   min-width: 56px;
@@ -284,7 +245,7 @@
   margin: 0;
 }
 .subagent-detail-empty {
-  padding: 2px 8px 14px 28px;
+  padding: 2px 8px 14px 37px;
   font-size: var(--text-xs);
   color: var(--ink-3);
 }

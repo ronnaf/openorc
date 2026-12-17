@@ -1,5 +1,6 @@
 import type { TextEmbedder } from "@openorc/memory";
 import type { BrowserHost, ComputerEngine, PreviewHost } from "@openorc/protocol";
+import type { CanvasPicture } from "./canvas/pictures.js";
 import type { DeviceSystem } from "./devices/system.js";
 import type { AutomationSources } from "./services/automation-sources.js";
 import type { RemoteNetwork } from "./remote/remote-access.js";
@@ -38,6 +39,8 @@ export interface OpenOrcOptions {
   presence?: () => Promise<boolean>;
   /** Moves a file or folder to the system Trash. Without it, nothing the user asks to remove is removed. */
   trash?: (file: string) => Promise<void>;
+  /** Draws a canvas offscreen as a PNG, for agents to see their work. Without it, agents' canvas pictures are refused. */
+  canvasPicture?: CanvasPicture;
   /** Asks the native Save As dialog for a destination. The renderer never supplies a filesystem path. */
   chooseDownload?: (name: string) => Promise<string | null>;
   /** Opens a web page in the person's browser, as a GitHub sign-in the core waits on needs. Absent where nothing can. */

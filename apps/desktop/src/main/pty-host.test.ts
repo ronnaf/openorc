@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMMAND_SETTLE_MS } from "../shared/command-settle";
-import { PtyHost, Scrollback, clampSize, distroPtyEnv, ptyEnv, shellLaunch, terminalShell, validateCwd, type PtyProcess, type SpawnPty } from "./pty-host";
+import { PtyHost, Scrollback, clampSize, distroPtyEnv, holdsTerminal, ptyEnv, shellLaunch, terminalShell, validateCwd, type PtyProcess, type SpawnPty } from "./pty-host";
 import { wslDistro } from "./wsl/distro";
 
 /** A shell that never existed. Every test here asserts on the host's bookkeeping, which is the half that has to be right before a real one is worth spawning. */
 class FakePty implements PtyProcess {
   constructor(readonly cwd = "") {}
+  readonly pid = 4242;
   readonly written: string[] = [];
   readonly sizes: { cols: number; rows: number }[] = [];
   killed = false;
@@ -438,6 +439,36 @@ describe("pty host", () => {
     expect(first(spawned).written).toEqual([]);
     expect(spawned[1]?.written).toEqual(["ls\r"]);
     expect(spawned[1]?.sizes.at(-1)).toEqual({ cols: 1, rows: 40 });
+  });
+
+  it("types a request at the shell's own prompt, and not into a program that holds its terminal", async () => {
+    let foreground = 4242;
+    const pty = new FakePty(dir);
+    const gated = new PtyHost(
+      async () => pty,
+      { data: () => {}, exit: () => {}, settled: () => {} },
+      16,
+      undefined,
+      undefined,
+      "zsh",
+      async (pid) => pid === foreground,
+    );
+    await gated.open({ id: "thread-a", cwd: dir, cols: 80, rows: 24 });
+    // ssh took the terminal: its process group is in front, not the shell's.
+    foreground = 5151;
+    await expect(gated.type("thread-a", "claude auth login\r")).resolves.toBe(false);
+    expect(pty.written).toEqual([]);
+    foreground = pty.pid;
+    await expect(gated.type("thread-a", "claude auth login\r")).resolves.toBe(true);
+    expect(pty.written).toEqual(["claude auth login\r"]);
+    await expect(gated.type("nobody", "x")).resolves.toBe(false);
+    gated.killAll();
+  });
+
+  it("takes a shell to hold its terminal where no foreground group can be read", async () => {
+    await expect(holdsTerminal(4242, "win32")).resolves.toBe(true);
+    // No such process: ps says nothing of it.
+    await expect(holdsTerminal(2 ** 30)).resolves.toBe(true);
   });
 
   it("ignores an unknown id rather than throwing at the renderer", () => {

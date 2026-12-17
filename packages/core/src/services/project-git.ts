@@ -1,4 +1,4 @@
-import { gitState } from "@openorc/git";
+import { gitState, isRepositoryTop } from "@openorc/git";
 import { WORKSPACE_ID, type Project, type ProjectGit } from "@openorc/protocol";
 
 type ProjectFolder = Pick<Project, "id" | "name" | "rootPath">;
@@ -11,9 +11,14 @@ export function projectGit(project: Pick<Project, "id" | "rootPath">): Promise<P
   return project.id === WORKSPACE_ID ? Promise.resolve("none") : gitState(project.rootPath);
 }
 
+/** Whether projectGit is anything but "none", read with one git run instead of two. */
+export function hasGit(project: Pick<Project, "id" | "rootPath">): Promise<boolean> {
+  return project.id === WORKSPACE_ID ? Promise.resolve(false) : isRepositoryTop(project.rootPath);
+}
+
 /** Change tracking, checkpoints and review need a repository; its first commit can come later. */
 export async function assertRepository(project: ProjectFolder): Promise<void> {
-  if ((await projectGit(project)) === "none") throw new Error(`${project.name} isn't a git repository yet, so OpenOrc can't track or review its changes.`);
+  if (!(await hasGit(project))) throw new Error(`${project.name} isn't a git repository yet, so OpenOrc can't track or review its changes.`);
 }
 
 /** Worktrees branch from a commit. Null once the project has one, otherwise what it still needs. */

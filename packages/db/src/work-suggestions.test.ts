@@ -70,13 +70,13 @@ it("takes out the suggestions a thread's first words hold the brief of, without 
   const [demo, other] = [project("demo"), project("other")];
   for (const projectId of [demo, other]) workSuggestions.replace(db, { projectId, generatedAt: 100, signature: "first", items: [work("Fix the retry"), work("Add a test")] });
 
-  expect(workSuggestions.takeUp(db, demo, "Do fix the retry, in other words.")).toBe(false);
-  expect(workSuggestions.takeUp(db, demo, "Check the outbox first.\n\nDo Fix the retry.")).toBe(true);
+  expect(workSuggestions.takeUp(db, demo, "Do fix the retry, in other words.")).toEqual([]);
+  expect(workSuggestions.takeUp(db, demo, "Check the outbox first.\n\nDo Fix the retry.")).toEqual(["Fix the retry"]);
 
   expect(titles(db, demo)).toEqual(["Add a test"]);
   expect(titles(db, other)).toEqual(["Fix the retry", "Add a test"]);
   expect(workSuggestions.turnedDown(db, demo)).toEqual([]);
-  expect(workSuggestions.takeUp(db, project("bare"), "Do Fix the retry.")).toBe(false);
+  expect(workSuggestions.takeUp(db, project("bare"), "Do Fix the retry.")).toEqual([]);
 });
 
 it("takes a dismissed suggestion out and keeps its title turned down through the sets that follow", () => {

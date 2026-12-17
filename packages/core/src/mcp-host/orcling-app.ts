@@ -1,6 +1,6 @@
 import { audit, redactValue, runs, tasks, threads, type Db } from "@openorc/db";
 import type { OrclingTools } from "@openorc/mcp";
-import { REMOTE_METHODS, rpcParams, type Orcling, type RemoteMethod, type RpcMethod, type RpcParams } from "@openorc/protocol";
+import { PullRequestReviewAuthor, REMOTE_METHODS, rpcParams, type Orcling, type RemoteMethod, type RpcMethod, type RpcParams } from "@openorc/protocol";
 import { z } from "zod";
 import { admitRemoteRequest, type GuardContext } from "../remote/policy.js";
 import type { RunService } from "../services/runs.js";
@@ -124,6 +124,17 @@ const ACCESS: { [M in AppMethod]: "reads" | "changes" } = {
 const isAppMethod = (method: string): method is AppMethod => Object.hasOwn(ACCESS, method);
 const isRemote = (method: AppMethod): method is Exclude<AppMethod, (typeof ORCLING_EXTRAS)[number]> => (REMOTE_METHODS as readonly string[]).includes(method);
 
+/**
+ * What a call takes when an Orcling makes it, where that differs from a window's. A review an Orcling posts is the
+ * reviewer app's: it goes out under the person's own GitHub account only when they said so.
+ */
+const OWN_PARAMS: { [M in AppMethod]?: z.ZodType } = {
+  "pulls.review.submit": rpcParams["pulls.review.submit"].extend({
+    as: PullRequestReviewAuthor.default("app").describe("Who it posts as on GitHub: app, the person's reviewer app, unless they told you to post it as them, which is you"),
+  }),
+};
+const paramsOf = (method: AppMethod): z.ZodType => OWN_PARAMS[method] ?? rpcParams[method];
+
 /** The most of a result the Orcling reads at once; a narrower call reads the rest. */
 const RESULT_CHARS = 20_000;
 
@@ -188,7 +199,7 @@ function keptResolvedRefusal(db: Db, deps: Pick<AppDependencies, "threads">, met
 
 function schemaOf(method: AppMethod): unknown {
   try {
-    return z.toJSONSchema(rpcParams[method], { unrepresentable: "any" });
+    return z.toJSONSchema(paramsOf(method), { unrepresentable: "any" });
   } catch {
     return "Parameters could not be described; read errors for what is expected.";
   }
@@ -214,7 +225,7 @@ export function appTools(deps: AppDependencies, speaker: (runId: string) => Orcl
     app: async (runId, method, params) => {
       const self = speaker(runId);
       if (!isAppMethod(method)) throw new Error(`${method} is not something you can do for the person. orcling_app_methods lists what you can.`);
-      const parsed = rpcParams[method].safeParse(params ?? {});
+      const parsed = paramsOf(method).safeParse(params ?? {});
       if (!parsed.success) throw new Error(`${method} takes other parameters: ${parsed.error.message}`);
       const data = onOwnAccount(db, self, method, parsed.data);
       const mentioned = await mentionedRecipients(db, deps.runs, method, data as Record<string, unknown>);

@@ -1,4 +1,5 @@
 import type { PlanLimits } from "@openorc/protocol";
+import { useRpc } from "../client";
 import { useCloudLimits, useUsage } from "../settings/use-usage";
 import { useClaudeAccountChoice } from "./claude-account";
 import { useCloudAccountChoice } from "./cloud-account";
@@ -17,17 +18,19 @@ export interface ComposerUsage {
 /**
  * The usage a composer's model pill measures: the account its thread runs on, or, where no thread is open, the one the
  * pill's choice would run on. `agent` asks for another agent's instead, as the model sheet does for the one it shows.
- * Null for an agent with no limits to read, and until the Mac answers.
+ * Null for an agent with no limits to read, until the Mac answers, and for a thread whose Claude account was removed
+ * until another is chosen.
  */
 export function useComposerUsage(settings: ModelSettings | undefined, agent = settings?.choice?.agent): ComposerUsage | null {
   const cloud = Boolean(settings?.cloud);
   const mac = useUsage(Boolean(settings) && !cloud);
   const hosted = useCloudLimits(mac.live && cloud);
   const claude = useClaudeAccountChoice(settings);
+  const listed = useRpc("claude.accounts.list", {}, { enabled: Boolean(settings) && !cloud && agent === "claude" }).data?.accounts;
   const chosen = useCloudAccountChoice(settings);
   if (!settings || !agent) return null;
   const limits = cloud
     ? cloudAccount(hosted, agent, chosen?.id ?? settings.cloudAccount?.accountId)
-    : macAccount(mac.accounts, agent, settings.claudeAccountId ?? claude?.id ?? settings.claudeAccount?.chosen);
+    : macAccount(mac.accounts, agent, settings.claudeAccountId ?? claude?.id ?? settings.claudeAccount?.chosen, listed);
   return limits ? { limits, turnRead: cloud, now: mac.now } : null;
 }

@@ -1,6 +1,8 @@
+import { CodexAdapter, RunHandle } from "@openorc/agents";
 import { Db, orclingGroups, orclings, projects, threads } from "@openorc/db";
-import { DEFAULT_CLAUDE_ACCOUNT, defaultOrclingLook, type Project, type Thread, type ThreadActivity } from "@openorc/protocol";
-import { mkdtemp, rm } from "node:fs/promises";
+import { commitAll, git } from "@openorc/git";
+import { DEFAULT_CLAUDE_ACCOUNT, defaultOrclingLook, type ModelOption, type Project, type RunSpec, type Thread, type ThreadActivity } from "@openorc/protocol";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -212,6 +214,62 @@ describe("from a window", () => {
     expect(threads.get(core.db, quiet.id)?.archivedAt).toBe(result.archivedAt);
     expect(threads.get(core.db, working.id)?.archivedAt).toBeNull();
     expect(pushes).toContainEqual({ type: "invalidate", keys: ["threads", `thread:${quiet.id}`] });
+  });
+
+  it.skipIf(process.platform === "win32")("leaves a thread whose start is still setting up its worktree or launching its agent", async () => {
+    const repo = path.join(dataDir, "repo");
+    await mkdir(repo);
+    await git(repo, ["init", "-q", "-b", "main"]);
+    await git(repo, ["config", "user.name", "Fixture"]);
+    await git(repo, ["config", "user.email", "fixture@example.com"]);
+    await writeFile(path.join(repo, "README.md"), "# Starting\n");
+    await commitAll(repo, "Fixture");
+    const owner = await core.projects.import(repo);
+    // The setup script runs until the test lets it finish.
+    const began = path.join(dataDir, "setup-began");
+    const go = path.join(dataDir, "setup-go");
+    const script = path.join(dataDir, "setup.cjs");
+    await writeFile(
+      script,
+      `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(began)}, ""); const wait = setInterval(() => fs.existsSync(${JSON.stringify(go)}) && clearInterval(wait), 20);`,
+    );
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+    projects.updateSettings(core.db, owner.id, { setupScript: `exec ${quote(process.execPath)} ${quote(script)}` });
+    // The agent's launch waits on its models until the test lets it go on.
+    let launch!: () => void;
+    const fixture: ModelOption = { id: "fixture", label: "Fixture", agent: "codex", isDefault: true, efforts: ["high"], defaultEffort: "high", fastMode: { supported: false } };
+    const models = vi.spyOn(core.runs, "models").mockReturnValue(new Promise((resolve) => (launch = () => resolve([fixture]))));
+    vi.spyOn(CodexAdapter.prototype, "start").mockImplementation((spec: RunSpec) => {
+      let finish!: (code: number) => void;
+      const done = new Promise<number>((resolve) => (finish = resolve));
+      return new RunHandle(spec.runId, { send: async () => {}, interrupt() {}, close: () => finish(0), done });
+    });
+    const start = core.threads.start({
+      agent: "codex",
+      model: undefined,
+      effort: undefined,
+      attachments: undefined,
+      title: undefined,
+      projectId: owner.id,
+      prompt: "Build it",
+      mode: "act",
+      permissionMode: "trusted",
+      workspaceMode: "worktree",
+    });
+    const stays = async () => {
+      const [id] = threads.listedRoots(core.db, owner.id, Date.now());
+      expect(await call("threads.resolveAllPreview", { projectId: owner.id })).toEqual({ ids: [], aged: [], staying: 1 });
+      expect(await call("threads.resolveAll", { projectId: owner.id, ids: [id!] })).toEqual({ resolved: [], subagents: [], archivedAt: null });
+    };
+
+    await vi.waitFor(() => access(began), { timeout: 5000 });
+    await stays();
+    await writeFile(go, "");
+    await vi.waitFor(() => expect(models).toHaveBeenCalled(), { timeout: 5000 });
+    await stays();
+    launch();
+    const { thread } = await start;
+    expect(threads.get(core.db, thread.id)?.archivedAt).toBeNull();
   });
 
   it("refuses a call that names no project or carries more than its ids", async () => {

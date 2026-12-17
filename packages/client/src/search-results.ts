@@ -46,7 +46,7 @@ export function hitTerms(chip: Pick<WorkChip, "label" | "detail">): string[] {
   const terms = [...quoted(chip.label), ...quoted(chip.detail)];
   if (terms.length) return terms;
   return chip.label
-    .replace(/^["'/]+|["'/]+$/g, "")
+    .replace(/^(["'/])(.*)\1$/, "$2")
     .split("|")
     .map((term) => term.replace(/\\(.)/g, "$1"))
     .filter(Boolean);

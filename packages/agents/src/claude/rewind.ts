@@ -18,6 +18,9 @@ export interface RewindCutInput {
   keep?: true;
 }
 
+/** A message OpenOrc sent into one of a Claude account's sessions. */
+export type SessionMessage = Pick<RewindCutInput, "folder" | "sessionId" | "messageId">;
+
 const SESSION_GONE = "Claude's session for this conversation is gone, so it can't go back to this message.";
 const COMPACTED = "Claude compacted this conversation after this message, so it can't go back to it.";
 export const MESSAGE_NOT_IN_SESSION = "OpenOrc can't find this message in Claude's session.";
@@ -66,6 +69,15 @@ export async function claudeCutPoint(input: RewindCutInput): Promise<RewindCut> 
 }
 
 /**
+ * What Claude was sent as the message OpenOrc named `messageId`, read from any line of its session, off the current
+ * chain or before a compaction too. Null when the session, or a line sent under that name, is gone.
+ */
+export async function claudeSentText(input: SessionMessage): Promise<string | null> {
+  const uuid = claudeMessageUuid(input.messageId);
+  return (await sessionLines(input.folder, input.sessionId))?.find((line) => line.sentAs === uuid)?.userText ?? null;
+}
+
+/**
  * The message by the uuid OpenOrc sent it under, else, for one sent before OpenOrc named its messages, the one line on
  * the chain where the user wrote its text. A named message off the chain is gone from it, and a compaction's summary,
  * which quotes the user's messages, never stands in for one.
@@ -92,6 +104,11 @@ function currentChain(lines: SessionLine[]): SessionLine[] {
 
 /** The session's conversation lines in file order, or null when no folder holds the session. */
 async function sessionLines(folder: string, sessionId: string): Promise<SessionLine[] | null> {
+  return (await sessionText(folder, sessionId))?.split("\n").flatMap(sessionLine) ?? null;
+}
+
+/** The session's file, kept under whichever folder it ran in, or null when no folder holds it. */
+export async function sessionText(folder: string, sessionId: string): Promise<string | null> {
   if (!SESSION_ID.test(sessionId)) return null;
   const projects = path.join(folder, "projects");
   for (const project of await readdir(projects).catch(() => [] as string[])) {
@@ -99,7 +116,7 @@ async function sessionLines(folder: string, sessionId: string): Promise<SessionL
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
       throw error;
     });
-    if (text !== null) return text.split("\n").flatMap(sessionLine);
+    if (text !== null) return text;
   }
   return null;
 }

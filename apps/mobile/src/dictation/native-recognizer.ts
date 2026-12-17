@@ -1,5 +1,5 @@
 import { ExpoSpeechRecognitionModule } from "expo-speech-recognition";
-import type { Recognizer } from "./dictation";
+import type { Recognizer, RecognizerEvents } from "./dictation";
 import { pickLanguage } from "./spoken";
 
 /** The module as this app patches it: it also tells which languages the device recognizes by itself. */
@@ -12,6 +12,31 @@ const deviceLanguage = () => Intl.DateTimeFormat().resolvedOptions().locale;
 
 /** What iOS says when the language's speech model is not on the device after all. */
 const NO_MODEL = /initialize recognizer/i;
+
+/** The recording the person still wants, which is told what iOS hears. */
+let wanted: RecognizerEvents | null = null;
+let hearing = false;
+
+/**
+ * Hears iOS for as long as the app runs, whichever recording is on. A stop that reaches iOS while its start is still
+ * checking the language and the microphone is answered with `end` at once, and the start opens the microphone
+ * afterwards all the same: with nobody left to hear that, it would stay open and end every later recording as it
+ * began. So a recording that begins with nobody wanting it is stopped there.
+ */
+function hearDevice(): void {
+  if (hearing) return;
+  hearing = true;
+  speech.addListener("start", () => (wanted ? wanted.start() : speech.abort()));
+  speech.addListener("result", (event) => wanted?.words(event.results[0]?.transcript ?? "", event.isFinal));
+  speech.addListener("volumechange", (event) => wanted?.level(Math.min(1, Math.max(0, event.value / LOUDEST))));
+  // A device that names a language as its own but holds no model for it fails as the recorder would.
+  speech.addListener("error", (event) => wanted?.error(event.error === "audio-capture" && NO_MODEL.test(event.message) ? "service-not-allowed" : event.error));
+  speech.addListener("end", () => {
+    const ended = wanted;
+    wanted = null;
+    ended?.end();
+  });
+}
 
 /**
  * iOS's own speech recognition, held to the device: a recording starts only in a language the device has a model
@@ -29,17 +54,8 @@ export const nativeRecognizer: Recognizer = {
     return pickLanguage(deviceLanguage(), await speech.getOnDeviceLocales());
   },
   start(language, events) {
-    const listening = [
-      speech.addListener("start", events.start),
-      speech.addListener("result", (event) => events.words(event.results[0]?.transcript ?? "", event.isFinal)),
-      speech.addListener("volumechange", (event) => events.level(Math.min(1, Math.max(0, event.value / LOUDEST)))),
-      // A device that names a language as its own but holds no model for it fails as the recorder would.
-      speech.addListener("error", (event) => events.error(event.error === "audio-capture" && NO_MODEL.test(event.message) ? "service-not-allowed" : event.error)),
-      speech.addListener("end", () => {
-        listening.forEach((listener) => listener.remove());
-        events.end();
-      }),
-    ];
+    hearDevice();
+    wanted = events;
     speech.start({
       lang: language,
       requiresOnDeviceRecognition: true,

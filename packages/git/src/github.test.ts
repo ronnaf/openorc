@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { git } from "./exec.js";
-import { GhError, GitHubPulls, fetchPullRequest, pullRequestSource, pullRequestSummary, remoteRepository, reviewPayload, type GhRunner } from "./github.js";
+import { GhError, GitHubPulls, pullRequestSummary, reviewPayload, type GhRunner } from "./github.js";
+import { fetchPullRequest, pullRequestSource, remoteRepository } from "./pull-request-source.js";
 import { GitHubUnreachable, type GitHubApi, type GitHubRequest } from "./github-api.js";
 import { searchQuery } from "./pull-request-search.js";
 import { commitAll } from "./publish.js";
@@ -40,7 +41,7 @@ const node = { ...raw, author: { __typename: "User", login: "ada" }, labels: { n
 
 /** GitHub's answer to the read of one pull request. */
 const detail = (pull: object = {}) => ({
-  data: { viewer: { login: "ada" }, repository: { pullRequest: { ...node, body: null, isCrossRepository: false, headRepositoryOwner: { login: "acme" }, ...pull } } },
+  data: { viewer: { login: "ada" }, repository: { pullRequest: { ...node, body: null, isCrossRepository: false, headRepository: { nameWithOwner: "acme/app" }, ...pull } } },
 });
 
 /** Records each request made of GitHub directly and answers it, at once or in time: an object as GitHub's JSON, an error by rejecting. */
@@ -332,12 +333,53 @@ describe("GitHubPulls choices", () => {
     expect(asked(requests[0]!).variables).toEqual({ owner: "acme", repo: "app", number: 7 });
   });
 
-  it("names the owner of the fork a pull request comes from", async () => {
+  it("names the fork a pull request comes from", async () => {
     const from = (head: object) => new GitHubPulls(inRepo(), fakeApi(() => detail(head)).api).get("/repo", 7);
-    expect(await from({ isCrossRepository: false, headRepositoryOwner: { login: "acme" } })).toMatchObject({ forkOwner: null });
-    expect(await from({ isCrossRepository: true, headRepositoryOwner: { login: "grace" } })).toMatchObject({ forkOwner: "grace" });
+    expect(await from({ isCrossRepository: false, headRepository: { nameWithOwner: "acme/app" } })).toMatchObject({ fork: null });
+    expect(await from({ isCrossRepository: true, headRepository: { nameWithOwner: "grace/app-fork" } })).toMatchObject({ fork: { repository: "grace/app-fork" } });
     // The fork was deleted after the pull request opened.
-    expect(await from({ isCrossRepository: true, headRepositoryOwner: null })).toMatchObject({ forkOwner: "ghost" });
+    expect(await from({ isCrossRepository: true, headRepository: null })).toMatchObject({ fork: { repository: null } });
+  });
+
+  it("trusts a fork's branch only as far as GitHub's record shows everyone who changed it can write to the repository", async () => {
+    const NONE = "0".repeat(40);
+    const MIDDLE = "m".repeat(40);
+    const change = (actor: string | null, before: string, after: string) => JSON.stringify({ actor, before, after });
+    const fork = { fork: { repository: "grace/app-fork" }, headRefName: "feat/retries", headSha: HEAD };
+    const permissions: Record<string, string> = { grace: "write", ada: "admin" };
+    const pulls = (record: string[] | GhError) => {
+      const calls: string[][] = [];
+      const gh: GhRunner = async (_cwd, args) => {
+        calls.push(args);
+        if (args[0] === "repo") return REPO_URL;
+        if (args[1] === "--paginate") {
+          if (record instanceof GhError) throw record;
+          return record.map((line) => `${line}\n`).join("");
+        }
+        const login = /collaborators\/(.+)\/permission$/.exec(args[1] ?? "")?.[1];
+        if (login) return `${permissions[login] ?? "read"}\n`;
+        throw new GhError(`unexpected gh ${args.join(" ")}`);
+      };
+      return { pulls: new GitHubPulls(gh), calls };
+    };
+    // A branch in the repository itself only takes pushes from those who can write to it.
+    expect(await pulls([]).pulls.fromWriters("/repo", { ...fork, fork: null })).toBe(true);
+    const owned = pulls([change("grace", MIDDLE, HEAD), change("grace", NONE, MIDDLE)]);
+    expect(await owned.pulls.fromWriters("/repo", fork)).toBe(true);
+    expect(owned.calls).toContainEqual(["api", "--paginate", "repos/grace/app-fork/activity?ref=feat%2Fretries&direction=desc&per_page=100", "--jq", ".[] | {actor: .actor.login, before, after}"]);
+    // A maintainer may push to a fork's branch, and is someone who can write.
+    expect(await pulls([change("ada", MIDDLE, HEAD), change("grace", NONE, MIDDLE)]).pulls.fromWriters("/repo", fork)).toBe(true);
+    // Someone the fork's owner let push there, a bot or a deleted account changed it.
+    expect(await pulls([change("mallory", MIDDLE, HEAD), change("grace", NONE, MIDDLE)]).pulls.fromWriters("/repo", fork)).toBe(false);
+    expect(await pulls([change("grace", MIDDLE, HEAD), change("mallory", NONE, MIDDLE)]).pulls.fromWriters("/repo", fork)).toBe(false);
+    expect(await pulls([change(null, NONE, HEAD)]).pulls.fromWriters("/repo", fork)).toBe(false);
+    // The record doesn't reach the head under review yet, or doesn't go back to the branch's creation.
+    expect(await pulls([change("grace", NONE, MIDDLE)]).pulls.fromWriters("/repo", fork)).toBe(false);
+    expect(await pulls([change("grace", MIDDLE, HEAD)]).pulls.fromWriters("/repo", fork)).toBe(false);
+    // GitHub keeps no record to show, or the fork is gone.
+    expect(await pulls([]).pulls.fromWriters("/repo", fork)).toBe(false);
+    expect(await pulls(new GhError("gh: Not Found (HTTP 404)")).pulls.fromWriters("/repo", fork)).toBe(false);
+    expect(await pulls([]).pulls.fromWriters("/repo", { ...fork, fork: { repository: null } })).toBe(false);
   });
 
   it("says a pull request GitHub doesn't have was not found", async () => {

@@ -22,6 +22,16 @@ export class ClaudeAccountChecks {
     return this.system.shown(id ? this.inspection(id) : this.environment.current());
   }
 
+  /**
+   * What `shown` will answer once the login shell has, told while it is still answering, from the kept reading of the
+   * environment the shell is foreseen to give (ShellEnvironment.foreseen). Undefined where only the shell can tell.
+   */
+  async foreseen(id?: string) {
+    const snapshot = await this.environment.foreseen();
+    if (!snapshot) return undefined;
+    return this.system.kept(id ? this.accounts.inspectionEnvironment(snapshot, id) : snapshot);
+  }
+
   /** The default account's kept reading. */
   shownDefault() {
     return this.system.shown(this.inspection());

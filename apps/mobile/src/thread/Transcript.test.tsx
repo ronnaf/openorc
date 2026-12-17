@@ -10,12 +10,13 @@ import { activity, finishedTurn, type runStore } from "./test-fixtures/run-store
 import { Transcript } from "./Transcript";
 import { VoicesContext } from "./voices";
 
-const transcript = vi.hoisted(() => ({ store: null as ReturnType<typeof runStore> | null, rows: [] as Row[] }));
+const transcript = vi.hoisted(() => ({ store: null as ReturnType<typeof runStore> | null, rows: [] as Row[], place: undefined as unknown }));
 
-// The list draws every row it is handed, in order.
+// The list draws every row it is handed, in order, and keeps how it was told to hold its place.
 vi.mock("@legendapp/list/keyboard", () => ({
-  KeyboardAwareLegendList: ({ data, renderItem }: { data: Row[]; renderItem: (info: { item: Row }) => ReactElement }) => {
+  KeyboardAwareLegendList: ({ data, renderItem, maintainVisibleContentPosition }: { data: Row[]; renderItem: (info: { item: Row }) => ReactElement; maintainVisibleContentPosition: unknown }) => {
     transcript.rows = data;
+    transcript.place = maintainVisibleContentPosition;
     return data.map((item) => <Fragment key={item.key}>{renderItem({ item })}</Fragment>);
   },
 }));
@@ -111,5 +112,48 @@ it("shows what waits outside the loaded conversation after it, under its task's 
   expect(screen.getByLabelText("Which runner?")).toBeTruthy();
   expect(screen.getByLabelText("Which environment?")).toBeTruthy();
   expect(screen.getAllByText("Codex")).toHaveLength(1);
-  expect(transcript.rows.map((row) => row.key).slice(-5)).toEqual(["waiting:fix", "card:fix:q", "waiting:lead", "card:lead:a", "presence"]);
+  expect(transcript.rows.map((row) => row.key).slice(-4)).toEqual(["waiting:fix", "card:fix:q", "waiting:lead", "card:lead:a"]);
+});
+
+it("lets go of the end when the reader opens something, and keeps rows from holding their place while it moves", () => {
+  const { client, frame } = transcript.store!;
+  const run = frame(...finishedTurn);
+  const onFollow = vi.fn();
+  const listRef = { current: { scrollToIndex: () => undefined, scrollToEnd: () => undefined, getState: () => ({ contentLength: 0, scrollLength: 1 }) } as unknown as LegendListRef };
+  render(
+    <QueryClientProvider client={client.queryClient}>
+      <Transcript
+        blocks={run.blocks}
+        {...activity(run)}
+        runId="r"
+        hasOlder={false}
+        loadOlder={() => undefined}
+        filled
+        composerInset={{ value: 0 } as never}
+        listRef={listRef}
+        onFollow={onFollow}
+        following
+        followKey={0}
+      />
+    </QueryClientProvider>,
+  );
+  expect(transcript.place).toEqual({ data: true });
+  // The turn's work, folded under its receipt.
+  const receipt = screen.getAllByRole("button").find((button) => button.getAttribute("aria-expanded") === "false")!;
+  act(() => receipt.click());
+  expect(onFollow).toHaveBeenCalledWith(false);
+  // A row's new size moves only what follows it, so what opened grows down from the receipt.
+  expect(transcript.place).toEqual({ data: true, size: false });
+  act(() => void vi.advanceTimersByTime(700));
+  expect(transcript.place).toEqual({ data: true });
+  // Closing holds the rows too, without following the end again.
+  onFollow.mockClear();
+  act(() =>
+    screen
+      .getAllByRole("button")
+      .find((button) => button.getAttribute("aria-expanded") === "true")!
+      .click(),
+  );
+  expect(transcript.place).toEqual({ data: true, size: false });
+  expect(onFollow).not.toHaveBeenCalled();
 });

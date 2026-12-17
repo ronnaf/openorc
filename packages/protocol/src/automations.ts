@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BoardStage, ThreadChoice } from "./domain.js";
 import { AgentKind } from "./events.js";
+import { PullRequestReviewEvent } from "./pull-requests.js";
 
 /** How often a check of the person's or an agent's own may run, in minutes: from every minute to once a week. */
 export const AUTOMATION_CHECK_MINUTES = { min: 1, max: 10_080 } as const;
@@ -30,8 +31,10 @@ const CheckTrigger = z.object({
 const ProgramTrigger = z.object({ kind: z.literal("program"), id: z.uuid(), what: z.string().trim().min(1).max(200) });
 export const AutomationTrigger = z.discriminatedUnion("kind", [PullTrigger, TaskCreatedTrigger, CheckTrigger, ProgramTrigger]);
 export type AutomationTrigger = z.infer<typeof AutomationTrigger>;
-/** What an agent writing an automation in its thread may set it off with: anything but a program, which is written in a thread of its own. */
-export const ProposedTrigger = z.discriminatedUnion("kind", [PullTrigger, TaskCreatedTrigger, CheckTrigger]);
+/** A program an agent asks for by what it should watch: OpenOrc has another agent write it, in a thread of its own. */
+const ProgramWanted = z.object({ kind: z.literal("program"), what: z.string().trim().min(1).max(200).describe("What the program watches for, in plain words") });
+/** What an agent writing an automation in its thread may set it off with. */
+export const ProposedTrigger = z.discriminatedUnion("kind", [PullTrigger, TaskCreatedTrigger, CheckTrigger, ProgramWanted]);
 
 /** The name of a value a trigger program reads from its environment, such as a token. */
 export const TRIGGER_VALUE_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
@@ -61,6 +64,8 @@ export type TriggerState = {
   env: { name: string; about: string; added: boolean }[];
   threadId: string | null;
   state: "listening" | "trying" | "stopped" | "off";
+  /** When it started, while it runs. */
+  since: number | null;
   problem: string | null;
   recent: { at: number; text: string; event: boolean }[];
 };
@@ -71,16 +76,40 @@ const Place = { stage: BoardStage, columnId: z.string().nullable() };
 /**
  * One thing an automation does, in the order its steps are listed. An agent works on the task of what happened when
  * there is one, in a thread of its own under the automation's name; with no task it starts a thread in the project. A
- * task made by one step is the task of the steps after it.
+ * task made by one step is the task of the steps after it. A review is the pull request's own, as one started from it:
+ * once its model finishes, it posts to GitHub by itself as the person's reviewer app, with the verdict the model gave.
  */
 export const AutomationAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), prompt: z.string().trim().min(1).max(8000), choice: ThreadChoice.nullable() }),
   z.object({ kind: z.literal("move"), ...Place }),
   z.object({ kind: z.literal("task"), ...Place }),
+  z.object({ kind: z.literal("review"), choice: ThreadChoice.nullable() }),
 ]);
 export type AutomationAction = z.infer<typeof AutomationAction>;
 
 export const AutomationActions = z.array(AutomationAction).min(1).max(4);
+
+/**
+ * One time an automation acted, or tried to: what happened, the thread its step works in, why acting failed, and the
+ * verdict a review it started posted with once posted.
+ */
+export const AutomationRun = z.object({
+  key: z.string(),
+  at: z.number(),
+  title: z.string().nullable(),
+  threadId: z.string().nullable(),
+  /** The pull request it acted on, for a pull request's trigger. */
+  pull: z.number().nullable(),
+  problem: z.string().nullable(),
+  verdict: PullRequestReviewEvent.nullable(),
+});
+export type AutomationRun = z.infer<typeof AutomationRun>;
+
+/** An automation's runs: the newest, and when each in the last 30 days was, for the days they fall on. */
+export type AutomationRuns = { runs: AutomationRun[]; history: { at: number; failed: boolean }[] };
+
+/** An automation a person described, while the thread drafting it has written none. */
+export type DescribedAutomation = { threadId: string; projectId: string; words: string; createdAt: number };
 
 /** A rule of a project: when something happens, do these steps. */
 export const Automation = z.object({
@@ -96,8 +125,10 @@ export const Automation = z.object({
   proposed: z.boolean(),
   /** The agent that wrote it and the thread it wrote it in, while that thread is there. */
   madeBy: z.object({ agent: AgentKind, threadId: z.string().nullable(), threadTitle: z.string().nullable() }).nullable(),
-  /** When it last acted on something. */
-  lastFiredAt: z.number().nullable(),
+  /** Its newest run. */
+  lastRun: AutomationRun.nullable(),
+  /** Since when it acts, while it is switched on. */
+  watchingSince: z.number().nullable(),
   /** Why its last look or its last steps did not work, until they do. */
   problem: z.string().nullable(),
   createdAt: z.number(),
@@ -118,14 +149,18 @@ export type AutomationDraft = z.infer<typeof AutomationDraft>;
 export const triggerHasTask = (trigger: AutomationTrigger, taskId: string | null | undefined): boolean =>
   trigger.kind === "task_created" || Boolean(taskId) || (trigger.kind === "pull_request" && trigger.scope === "ours");
 
+/** Whether what a trigger reports is a pull request still open, which a review step can review. */
+export const triggerHasOpenPull = (trigger: AutomationTrigger): boolean => trigger.kind === "pull_request" && trigger.on !== "merged";
+
 /**
- * Why a draft cannot be saved, or null when it can. A card can be moved only where there is a task to move, and an
- * automation that makes a task for every new task would never stop.
+ * Why a draft cannot be saved, or null when it can. A card can be moved only where there is a task to move, an
+ * automation that makes a task for every new task would never stop, and only an open pull request can be reviewed.
  */
 export function automationProblem(draft: Pick<AutomationDraft, "trigger" | "actions" | "taskId">): string | null {
   if (draft.taskId && draft.trigger.kind === "task_created") return "An automation on one task cannot wait for a task to be created.";
   let task = triggerHasTask(draft.trigger, draft.taskId);
   for (const action of draft.actions) {
+    if (action.kind === "review" && !triggerHasOpenPull(draft.trigger)) return "Only an open pull request can be reviewed: choose when one opens or its checks fail.";
     if (action.kind === "task" && draft.trigger.kind === "task_created") return "An automation that starts when a task is created cannot create a task.";
     if (action.kind === "move" && !task) return "Nothing to move: add a step that creates a task first, or choose a trigger that has one.";
     if (action.kind === "task") task = true;
@@ -149,6 +184,7 @@ export const AutomationProposal = z.object({
         z.object({ kind: z.literal("agent"), prompt: z.string().trim().min(1).max(8000).describe("What the agent is told to do. It is also told what happened.") }),
         z.object({ kind: z.literal("move"), ...NamedPlace }),
         z.object({ kind: z.literal("task"), ...NamedPlace }),
+        z.object({ kind: z.literal("review") }),
       ]),
     )
     .min(1)
@@ -181,6 +217,14 @@ export const automationRpcParams = {
   "automations.setTriggerValue": z.object({ id: z.uuid(), name: z.string().regex(TRIGGER_VALUE_NAME), value: z.string().max(4000) }),
   /** Runs the program to see what it prints, acting on none of it, until it is stopped or a few minutes pass. */
   "automations.tryTrigger": z.object({ id: z.uuid(), on: z.boolean() }),
+  /** Its newest runs, and when each in the last 30 days was. */
+  "automations.runs": z.object({ id: z.string(), limit: z.number().int().min(1).max(200).default(50) }),
+  /** A thread where an agent writes the automation the person described, for them to turn on. */
+  "automations.describe": z.object({ projectId: z.string(), words: z.string().trim().min(1).max(2000), choice: ThreadChoice.nullable() }),
+  /** The automations described of one project, or of all, whose threads have written none yet. */
+  "automations.described": z.object({ projectId: z.string().optional() }),
+  /** One described no longer waited for; its thread stays. */
+  "automations.forget": z.object({ threadId: z.string() }),
 };
 
 export interface AutomationRpcResults {
@@ -193,4 +237,8 @@ export interface AutomationRpcResults {
   "automations.trigger": TriggerState;
   "automations.setTriggerValue": null;
   "automations.tryTrigger": null;
+  "automations.runs": AutomationRuns;
+  "automations.describe": { threadId: string };
+  "automations.described": DescribedAutomation[];
+  "automations.forget": null;
 }

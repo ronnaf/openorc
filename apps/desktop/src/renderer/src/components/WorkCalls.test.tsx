@@ -30,10 +30,11 @@ const call = (id: string, name: string, input: unknown, output: unknown, extra: 
   ...extra,
 });
 
-/** The turn with its work open, and the line that reads `name`. */
+/** The turn with its work open, each step's lines unfolded from its sentence, and the line that reads `name`. */
 function turn(...work: Block[]) {
   render(<WorkTranscript runId="run" blocks={[prompt, ...work, reply, end]} />);
   fireEvent.click(document.querySelector<HTMLButtonElement>(".turn-receipt")!);
+  document.querySelectorAll<HTMLButtonElement>('button.work-sentence[aria-expanded="false"]').forEach((sentence) => fireEvent.click(sentence));
   return (name: RegExp) => screen.getAllByRole("button", { name }).find((button) => button.classList.contains("work-act-head"))!;
 }
 
@@ -58,7 +59,7 @@ const failing = [
 
 it("draws a test run as its files, a failed case with what went wrong and the line it failed on", () => {
   const line = turn(call("t", "Bash", { command: "npx vitest run", description: "Run the tests" }, failing, { isError: true, status: "error" }));
-  const row = line(/Run the tests/);
+  const row = line(/Ran the tests/);
   fireEvent.click(row);
   const piece = row.closest<HTMLElement>(".work-act")!;
   const files = [...piece.querySelectorAll<HTMLElement>(".work-test-file")];
@@ -75,14 +76,15 @@ it("draws a test run as its files, a failed case with what went wrong and the li
   expect(piece.textContent).not.toContain("node_modules/vitest/dist/chunk.js");
   fireEvent.click(failed.getByRole("button", { name: "2 library frames" }));
   expect(piece.textContent).toContain("node_modules/vitest/dist/chunk.js:12");
-  // The results are the output read: the screen gives way to them, and the whole output is one press away.
-  expect(piece.querySelector(".work-screen")).toBeNull();
-  expect(within(piece).getByRole("button", { name: "Whole output" })).toBeTruthy();
+  // The results are the output read: what it printed gives way to them, and the whole output is one press away.
+  expect(piece.querySelector(".work-output-lines")).toBeNull();
+  fireEvent.click(within(piece).getByRole("button", { name: "16 lines of output" }));
+  expect(piece.querySelector(".work-output-lines")!.textContent).toContain("Tests  1 failed | 4 passed (5)");
 });
 
 it("narrows a run's files to one outcome when they came out differently", () => {
   const line = turn(call("t", "Bash", { command: "npx vitest run", description: "Run the tests" }, failing, { isError: true, status: "error" }));
-  fireEvent.click(line(/Run the tests/));
+  fireEvent.click(line(/Ran the tests/));
   fireEvent.click(screen.getByRole("radio", { name: "Passed" }));
   expect([...document.querySelectorAll(".work-test-file-name")].map((name) => name.textContent)).toEqual(["cart.test.ts"]);
   cleanup();
@@ -90,7 +92,7 @@ it("narrows a run's files to one outcome when they came out differently", () => 
   const passing = turn(
     call("t", "Bash", { command: "npx vitest run", description: "Run the tests" }, " RUN  v4.1.11 /repo\n ✓ src/cart.test.ts (3 tests) 10ms\n Test Files  1 passed (1)\n      Tests  3 passed (3)"),
   );
-  fireEvent.click(passing(/Run the tests/));
+  fireEvent.click(passing(/Ran the tests/));
   expect(screen.queryByRole("radiogroup")).toBeNull();
 });
 
@@ -168,4 +170,23 @@ it("says what OpenOrc's own tools did, folds one tool called again to the same w
   expect(each).toHaveLength(2);
   fireEvent.click(each[0]!);
   expect(each[0]!.closest(".work-act")!.textContent).toContain("first");
+});
+
+it("opens a failed read to what it ran and the line that says why, not the raw call", () => {
+  const actions = [
+    { type: "read", command: "cat src/a.ts", name: "a.ts", path: "/repo/src/a.ts" },
+    { type: "read", command: "cat src/missing.ts", name: "missing.ts", path: "/repo/src/missing.ts" },
+  ];
+  const printed = ['import a from "a";', "export const b = 1;", "cat: src/missing.ts: No such file or directory"].join("\n");
+  const line = turn(call("r", "shell", { command: "cat src/a.ts\ncat src/missing.ts", commandActions: actions }, printed, { isError: true, status: "error" }));
+  const row = line(/^Read a\.ts/);
+  fireEvent.click(row);
+  const piece = row.closest<HTMLElement>(".work-act")!;
+  expect(piece.querySelector(".work-command")!.textContent).toContain("cat src/missing.ts");
+  const why = [...piece.querySelectorAll<HTMLElement>(".work-output-lines > span")].filter((span) => span.dataset["tone"] === "bad");
+  expect(why.map((span) => span.textContent)).toEqual(["cat: src/missing.ts: No such file or directory"]);
+  expect(within(piece).queryByRole("button", { name: "Raw call" })).toBeNull();
+  // Only the file the failure names is marked; the one it read is fine.
+  const marked = [...piece.querySelectorAll<HTMLElement>(".work-chip")].filter((chip) => within(chip).queryByText("Failed"));
+  expect(marked.map((chip) => chip.querySelector(".work-chip-label")!.textContent)).toEqual(["missing.ts"]);
 });

@@ -45,9 +45,9 @@ it("shows no proof while the turn still runs: its work is not done", () => {
 const proof = (line: string, label: string, tone: ReplyProof["tone"]): ReplyProof => ({ line, label, tone, runId: null, calls: ["c"] });
 
 it("writes each pill at the end of the line it stands on, its words in one piece", () => {
-  const proofs = [proof("The tests pass.", "13 passed", "ok"), proof("- Lint failed", "Lint failed", "bad")];
-  expect(withProofs("Done.\n\nThe tests pass.\n\n- Lint failed\n- The tests pass.", proofs)).toBe(
-    "Done.\n\nThe tests pass. [ 13 passed ](proof:ok:0)\n\n- Lint failed [ Lint failed ](proof:bad:1)\n- The tests pass.",
+  const proofs = [proof("The tests pass.", "13 passed", "ok"), proof("- Lint failed", "Lint failed", "bad"), { ...proof("The build is clean.", "Build not run", "missing"), calls: [] }];
+  expect(withProofs("Done.\n\nThe tests pass.\n\n- Lint failed\n- The tests pass.\n\nThe build is clean.", proofs)).toBe(
+    "Done.\n\nThe tests pass. [  13 passed  ](proof:ok:0)\n\n- Lint failed [  Lint failed  ](proof:bad:1)\n- The tests pass.\n\nThe build is clean. [Build not run](proof:missing:2)",
   );
   expect(proofAt("proof:bad:1", proofs)).toBe(proofs[1]);
   expect(proofAt("https://example.com", proofs)).toBeNull();

@@ -154,7 +154,6 @@ import { ALL_WORKSPACES, useLayout } from "../lib/layout";
 import { openThread, useRouter } from "../lib/router";
 import { useUi } from "../lib/ui";
 import { useWindow } from "../lib/window";
-import { syncWindowAppearance } from "../lib/window-appearance";
 import { Sidebar } from "./Sidebar";
 import { core } from "../lib/rpc";
 
@@ -445,45 +444,23 @@ async function withSidebarStyles(run: () => Promise<void>) {
   try {
     await run();
   } finally {
-    Reflect.deleteProperty(window.openorc, "syncWindowAppearance");
-    delete document.documentElement.dataset.transparentSidebar;
     styles.remove();
   }
 }
 
-it("sticks each project's label to the list's top on the sidebar's own ground, which over the window's blur it takes only while rows pass under it", async () => {
+it("sticks each project's label to the list's top with no ground of its own", async () => {
   projectThreads();
   await withSidebarStyles(async () => {
     mountSidebar();
     await screen.findByRole("button", { name: /Other notes/ });
     const head = group("First project").querySelector<HTMLElement>(".sidebar-project-head")!;
-    expect(getComputedStyle(head)).toMatchObject({ position: "sticky", top: "0px", zIndex: "1", backgroundColor: "var(--sidebar)" });
+    expect(getComputedStyle(head)).toMatchObject({ position: "sticky", top: "0px", zIndex: "1", backgroundColor: "rgba(0, 0, 0, 0)" });
     // A row the keyboard reaches scrolls into view clear of the label.
     expect(getComputedStyle(document.querySelector(".sidebar-list-view > .browser-threads")!).scrollPaddingTop).toBe("28px");
-    // Turned on the way the app does it, so the label answers to the flag the page really carries.
-    Object.assign(window.openorc, { syncWindowAppearance: async () => ({ supported: true, enabled: true, reducedTransparency: false }) });
-    syncWindowAppearance("dark");
-    await waitFor(() => expect(getComputedStyle(head).backgroundColor).toBe("rgba(0, 0, 0, 0)"));
-    head.setAttribute("data-stuck", "");
-    expect(getComputedStyle(head).backgroundColor).toBe("var(--sidebar)");
   });
 });
 
-it("lets the list's drop tint and ring show past a label at rest, and lays them over the ground of the one stuck over rows", async () => {
-  projectThreads();
-  await withSidebarStyles(async () => {
-    mountSidebar();
-    await screen.findByRole("button", { name: /Other notes/ });
-    document.querySelector(".sidebar-list-view > .browser-threads")!.setAttribute("data-drop", "true");
-    const head = group("First project").querySelector<HTMLElement>(".sidebar-project-head")!;
-    expect(getComputedStyle(head).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-    head.setAttribute("data-stuck", "");
-    expect(getComputedStyle(head)).toMatchObject({ backgroundColor: "var(--sidebar)", boxShadow: "inset 0 1px 0 var(--accent)" });
-    expect(getComputedStyle(head).backgroundImage).toContain("var(--drop-tint)");
-  });
-});
-
-it("marks the label stuck over the scrolled list, starts the list's fade and top line under it, and names a row under it as past the top", async () => {
+it("starts the list's fade and top line under the label stuck over the scrolled list, and names a row under it as past the top", async () => {
   projectThreads();
   fixture.threads.find((thread) => thread.id === "regular")!.unread = true;
   // The list's view starts at 100 and is scrolled 200 down: the first project began above it, its label is stuck over
@@ -509,8 +486,6 @@ it("marks the label stuck over the scrolled list, starts the list's fade and top
       mountSidebar();
       await screen.findByRole("button", { name: /Other notes/ });
       act(() => void fireEvent.scroll(document.querySelector(".sidebar-list-view > .browser-threads")!));
-      expect(group("First project").querySelector(".sidebar-project-head")!.hasAttribute("data-stuck")).toBe(true);
-      expect(group("Second project").querySelector(".sidebar-project-head")!.hasAttribute("data-stuck")).toBe(false);
       expect(document.querySelector<HTMLElement>(".sidebar-list-view")!.style.getPropertyValue("--head-cover")).toBe("28px");
       const above = document.querySelector<HTMLElement>('.sidebar-edge-line[data-edge="above"]')!;
       expect(above.textContent).toContain("Regular notes");

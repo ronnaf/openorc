@@ -2,13 +2,13 @@ import {
   firstThought,
   liveHeadline,
   receiptItems,
-  stepCounts,
+  rolledLines,
   stepLines,
   stepRows,
+  stepSentence,
   stepThoughts,
   stepTitle,
   stepWaiting,
-  useTicking,
   workDuration,
   workEntries,
   workMarkKind,
@@ -18,39 +18,48 @@ import {
   type LiveHeadline,
   type PlanItem,
   type ReceiptItem,
+  type RolledLines,
+  type StepSentence,
   type StepThoughts,
   type WorkEntry,
-  type WorkObject,
   type WorkPhase,
 } from "@openorc/client";
-import { memo, useCallback, useMemo, useRef, type ComponentType } from "react";
-import { View } from "react-native";
+import { memo, useCallback, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useWindowDimensions, View } from "react-native";
 import Animated, { useReducedMotion } from "react-native-reanimated";
-import { ChevronDown, ChevronRight, CircleCheck, FileDiff, GitPullRequest, Globe, Lightbulb, Terminal, Upload, WorkDelegate, X } from "../generated/icons";
+import { Check, FileDiff, GitPullRequest, Globe, Lightbulb, ListOrdered, Terminal, Upload, WorkDelegate, X } from "../generated/icons";
 import { cn } from "../ui/cn";
+import { CodeWords } from "../ui/CodeWords";
 import type { IconProps } from "../ui/icon";
+import { useColors } from "../ui/mode";
 import { arrive } from "../ui/motion";
+import { HeadFade } from "../ui/ScrollFade";
 import { WorkingMark } from "../ui/StateMark";
 import { SweepText } from "../ui/SweepText";
 import { Text } from "../ui/Text";
 import { client } from "../client";
 import { useRunRead } from "../run-read";
-import { useOpen } from "./disclosure";
+import { FoldBody, FoldPart, RowChevron, useFold, type Fold } from "./fold";
 import { LineRow, ToolRow } from "./lines";
 import { Markdown } from "./Markdown";
 import { TranscriptPressable, WorkChoice } from "./TranscriptPressable";
 import type { Row } from "./rows";
 import { keepPhases, phaseDetail } from "./work-entries";
-import { ActivityRow, StepMark, ThinkingRow } from "./tools";
+import { ActivityRow, ThinkingRow } from "./tools";
 
 type WorkRowProps = Extract<Row, { kind: "work" }>;
 
-/** As on the Mac: a pull request reads as one, a push or a commit as sending, a failure as a cross. */
+/** As on the Mac: a pull request reads as one, a push or a commit as sending, a failure as a cross, steps as a list. */
 function receiptIcon(item: ReceiptItem): ComponentType<IconProps> {
   if (item.failed) return X;
   if (item.kind === "git") return item.label.startsWith("#") ? GitPullRequest : Upload;
-  return { thought: Lightbulb, steps: CircleCheck, check: Terminal, tests: CircleCheck, changes: FileDiff, agents: WorkDelegate, sources: Globe }[item.kind];
+  // Steps keep their list, live or done: a check means what passed.
+  if (item.kind === "steps") return ListOrdered;
+  return { thought: Lightbulb, check: Terminal, tests: Check, changes: FileDiff, agents: WorkDelegate, sources: Globe }[item.kind];
 }
+/** The phone's column holds one line of results: a thought, the one item that is not a result, gives way to them. */
+const phoneReceipt = (items: ReceiptItem[]) => (items.length > 1 ? items.filter((item) => item.kind !== "thought") : items);
+
 /** A part of the work arriving while the turn runs rises in; one loaded from history is simply there. */
 function useArriving(live: boolean): boolean {
   const still = useReducedMotion();
@@ -71,7 +80,7 @@ function Blocks({ blocks, runId }: { blocks: Block[]; runId: string }) {
             return <ActivityRow key={block.id} block={block} runId={runId} />;
           case "message":
             return (
-              <Text key={block.id} prose className="text-ink-3">
+              <Text key={block.id} prose className="leading-5.5 text-ink-3">
                 {block.text}
               </Text>
             );
@@ -83,56 +92,61 @@ function Blocks({ blocks, runId }: { blocks: Block[]; runId: string }) {
   );
 }
 
-/** What is happening now, in ink, arriving afresh as it changes; the folded line adds how long it has been going. */
-function LiveWords({ headline, elapsed = false }: { headline: LiveHeadline; elapsed?: boolean }) {
-  const now = useTicking(elapsed && headline.since !== undefined);
+/** What is happening now, in ink, arriving afresh as it changes; the turn's end below keeps the time. */
+function LiveWords({ headline }: { headline: LiveHeadline }) {
   const still = useReducedMotion();
   // A thought with words says more than "Thinking" does.
   const words = headline.thought ?? headline.label;
   return (
-    <>
-      <Animated.View key={words} className="min-w-0 flex-shrink" style={still ? undefined : arrive}>
-        <Text numberOfLines={1}>{words}</Text>
-      </Animated.View>
-      {elapsed && headline.since !== undefined ? (
-        <Text className="ml-auto text-xs text-ink-4 tabular-nums" accessibilityElementsHidden>
-          {workDuration(now - headline.since)}
-        </Text>
-      ) : null}
-    </>
+    <Animated.View key={words} className="min-w-0 flex-shrink" style={still ? undefined : arrive}>
+      <Text numberOfLines={1}>{words}</Text>
+    </Animated.View>
   );
 }
 
-/** How much of a thought being written shows: its newest words, from the start of a word. */
+/** How much of a thought being written is set: its newest words, from the start of a word, more than its room shows. */
 const THOUGHT = 220;
 function newest(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length <= THOUGHT ? flat : `…${flat.slice(flat.indexOf(" ", flat.length - THOUGHT) + 1)}`;
 }
 
+/** A thought's room as it is written: its newest lines, whole ones, as many as this at the reader's text size. */
+const THOUGHT_LINES = 3;
+const LINE = 22;
+
 /**
- * What the turn is doing between its calls, as a line that moves: its words shimmer and its seconds count. A thought
- * no step shows has its newest lines under it as they are written.
+ * A thought as it is written, as the desktop's: its newest words sit at the bottom of a room whole lines tall, so the
+ * top never cuts a line through, and once older lines run off the top they fade out there. The room clips as a scroll
+ * view does, since Yoga lays out what a hidden view holds within its height (see `FoldBody`).
+ */
+function LiveThought({ text }: { text: string }) {
+  const room = THOUGHT_LINES * LINE * useWindowDimensions().fontScale;
+  const [over, setOver] = useState(false);
+  return (
+    // It hangs closer under the line than the next row would sit, as the line's own words.
+    <View className="-mt-1 mb-1 ml-6.5 justify-end" style={{ maxHeight: room, overflow: "scroll" }}>
+      <Text prose className="leading-5.5 text-ink-3" onLayout={(event) => setOver(event.nativeEvent.layout.height > room + 1)}>
+        {newest(text)}
+      </Text>
+      {over ? <HeadFade /> : null}
+    </View>
+  );
+}
+
+/**
+ * What the turn is doing between its calls, as a line that moves: its words shimmer, and the turn's end below keeps
+ * the time. A thought no step shows has its newest lines under it as they are written.
  */
 function LiveLine({ headline }: { headline: LiveHeadline }) {
-  const now = useTicking(headline.since !== undefined);
   const { thinking, aside } = headline;
   return (
     <View accessibilityRole="text">
-      <View className="min-h-control-row flex-row items-center gap-2.5">
+      <View className="min-h-touch flex-row items-center gap-2.5">
         {thinking ? <Lightbulb size={16} className="text-ink-4" /> : <WorkingMark size={14} />}
-        <SweepText text={thinking ? "Thinking" : headline.label} className="flex-1 text-ink" sweeping />
-        {headline.since === undefined ? null : (
-          <Text className="text-xs text-ink-4 tabular-nums" accessibilityElementsHidden>
-            {workDuration(now - headline.since)}
-          </Text>
-        )}
+        <SweepText text={thinking ? "Thinking" : headline.label} className="flex-1 text-ink-2" ink="line" sweeping />
       </View>
-      {aside ? (
-        <Text prose numberOfLines={3} className="pb-1 pl-6.5 text-ink-3">
-          {newest(aside)}
-        </Text>
-      ) : null}
+      {aside ? <LiveThought text={aside} /> : null}
     </View>
   );
 }
@@ -141,36 +155,37 @@ function LiveLine({ headline }: { headline: LiveHeadline }) {
 function PhaseDetail({ phase, live, runId }: { phase: WorkPhase; live: boolean; runId: string }) {
   const detail = useRunRead(client.runs, (runs) => (live ? phaseDetail(runs, runId, phase) : phase.detail), live);
   return detail ? (
-    <Text prose className="pb-1.5 text-ink-3">
-      {detail}
+    <Text prose className="leading-5.5 text-prose-ink">
+      <CodeWords text={detail} />
     </Text>
   ) : null;
 }
 
-/** A step's thoughts as one line, the first of them said in its own words; tapping it shows them in full. */
-function Thoughts({ id, thoughts }: { id: string; thoughts: StepThoughts }) {
-  const [open, setOpen] = useOpen(`thoughts:${id}`, false);
+/** A step's thoughts as one line, the first of them said in its own words; tapping it shows them in full. `outlined` sets it as the first row of a finished step's outline. */
+function Thoughts({ id, thoughts, outlined }: { id: string; thoughts: StepThoughts; outlined: boolean }) {
+  const fold = useFold(`thoughts:${id}`, false);
   const paragraphs = thoughts.texts.flatMap((text) => text.split(/\n\s*\n/)).filter((paragraph) => paragraph.trim());
   if (!thoughts.titled.length && !paragraphs.length) return null;
   return (
     <View>
       <TranscriptPressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-        className="-mx-2 min-h-touch flex-row items-center gap-2.5 rounded-xl px-2 active:bg-surface-2"
+        accessibilityState={{ expanded: fold.shown }}
+        onPress={fold.toggle}
+        className={cn("min-h-touch flex-row items-center gap-2.5 active:bg-surface-2", outlined ? "px-4" : "-mx-2 rounded-xl px-2")}
       >
-        <Lightbulb size={16} className="text-ink-4" />
+        {outlined ? null : <Lightbulb size={16} className="text-ink-4" />}
         <Text numberOfLines={1} className="min-w-0 flex-1 text-ink-2">
           <Text className="text-ink-4">Thought </Text>
-          {firstThought(thoughts)}
+          <CodeWords text={firstThought(thoughts)} />
         </Text>
         {thoughts.took >= 1000 ? <Text className="text-xs text-ink-4 tabular-nums">{workDuration(thoughts.took)}</Text> : null}
+        <RowChevron open={fold.shown} />
       </TranscriptPressable>
-      {open ? (
-        <View className="gap-2 pb-2 pl-6.5">
+      {fold.open ? (
+        <FoldBody fold={fold} className={cn("gap-2 pb-2", outlined ? "px-4 pb-3" : "pl-6.5")}>
           {thoughts.titled.map((thought, index) => (
-            <Text key={index} prose className="text-ink-3">
+            <Text key={index} prose className="leading-5.5 text-ink-3">
               <Text prose className="text-ink-2">
                 {thought.title}
               </Text>
@@ -178,131 +193,258 @@ function Thoughts({ id, thoughts }: { id: string; thoughts: StepThoughts }) {
             </Text>
           ))}
           {paragraphs.map((paragraph, index) => (
-            <Text key={`text-${index}`} prose className="text-ink-3">
+            <Text key={`text-${index}`} prose className="leading-5.5 text-ink-3">
               {paragraph}
             </Text>
           ))}
-        </View>
+        </FoldBody>
       ) : null}
     </View>
+  );
+}
+
+/** Whether a step's thoughts have anything to show. */
+const thought = ({ titled, texts }: StepThoughts) => titled.length > 0 || texts.length > 0;
+
+/** How many of a running step's lines stay in view; the ones before fold into a sentence. */
+const KEPT = 3;
+
+/**
+ * Lines as one quiet sentence of what they did, its failures in red; tapping it opens the lines. The chevron ends
+ * the sentence, kept with its last words when it wraps.
+ */
+function SentenceRow({ sentence, open, onToggle, className }: { sentence: StepSentence; open: boolean; onToggle: () => void; className?: string }) {
+  return (
+    <TranscriptPressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} hitSlop={4} className={cn("py-2 active:opacity-60", className)}>
+      <Text className={cn("text-sm leading-5 text-ink-4", open && "text-ink-2")}>
+        {sentence.text}
+        {sentence.failed ? ", " : null}
+        {sentence.failed ? <Text className="text-sm leading-5 text-bad">{sentence.failed}</Text> : null}
+        {/* A no-break space keeps the chevron with the last word. */}
+        {"\u00a0"}
+        <RowChevron open={open} />
+      </Text>
+    </TranscriptPressable>
   );
 }
 
 /**
- * One step, as writing on the thread's own ground: what the agent said about it in full, or else its name, then
- * everything it did as a line each in the order it happened. Its name folds the lines to a count; while it runs, a
- * line that moves says what it is waiting on.
+ * A step's lines: its thoughts, then a line for each thing it did; while it runs, the earlier ones fold into a sentence
+ * above its newest. Opened from its sentence, they are `outlined`: rows in one outline, a hairline between each. A
+ * finished step's one line is `said`: it reads as the sentence a step of more lines shows.
  */
-/** What a step holds once open: its detail and thoughts, a line for each thing it did, then the rows that draw as themselves. */
-function StepBody({ phase, objects, lines, running, runId }: { phase: WorkPhase; objects: WorkObject[]; lines: ActLine[]; running: boolean; runId: string }) {
-  const { rows, alone } = useMemo(() => stepRows(phase, objects), [phase, objects]);
-  const thoughts = useMemo(() => stepThoughts(phase), [phase]);
+function StepLines({
+  id,
+  lines,
+  rolled,
+  thoughts,
+  outlined,
+  said,
+  runId,
+}: {
+  id: string;
+  lines: ActLine[];
+  rolled: RolledLines | null;
+  thoughts: StepThoughts;
+  outlined: boolean;
+  said: boolean;
+  runId: string;
+}) {
+  const earlier = useFold(`earlier:${id}`, false);
+  const line = (each: ActLine) => <LineRow key={each.object.id} line={each} runId={runId} said={said} />;
+  if (outlined)
+    return (
+      <View className="mt-1.5 overflow-hidden rounded-xl border border-line">
+        <FoldPart at={0}>
+          <Thoughts id={id} thoughts={thoughts} outlined />
+        </FoldPart>
+        {lines.map((each, index) => (
+          <FoldPart key={each.object.id} at={index + (thought(thoughts) ? 1 : 0)}>
+            <LineRow line={each} runId={runId} outlined divided={index > 0 || thought(thoughts)} />
+          </FoldPart>
+        ))}
+      </View>
+    );
+  if (!rolled)
+    return (
+      <View>
+        <Thoughts id={id} thoughts={thoughts} outlined={false} />
+        {lines.map(line)}
+      </View>
+    );
   return (
     <View>
-      <PhaseDetail phase={phase} live={running} runId={runId} />
-      <Thoughts id={phase.id} thoughts={thoughts} />
-      {lines.map((line) => (
-        <LineRow key={line.object.id} line={line} runId={runId} />
-      ))}
-      {rows.length ? <Blocks blocks={rows} runId={runId} /> : null}
-      {alone.length ? <Blocks blocks={alone} runId={runId} /> : null}
+      <SentenceRow sentence={rolled.sentence} open={earlier.shown} onToggle={earlier.toggle} />
+      {earlier.open ? (
+        <FoldBody fold={earlier}>
+          <Thoughts id={id} thoughts={thoughts} outlined={false} />
+          {rolled.lines.map(line)}
+        </FoldBody>
+      ) : null}
+      {rolled.kept.map(line)}
     </View>
   );
 }
 
-const Step = memo(function Step({ phase, headline, runId, live, turn }: { phase: WorkPhase; headline: LiveHeadline | null; runId: string; live: boolean; turn: Block[] | undefined }) {
+/** What the agent said about a step, in its own words. */
+const stepSaid = (phase: WorkPhase) => (phase.narration?.kind === "message" ? phase.narration : null);
+
+/** Whether a step shows nothing over its lines: no words of the agent's, no name of its own, nothing more said. */
+const unheaded = (phase: WorkPhase) => !stepSaid(phase) && phase.origin === "summary" && !phase.detail;
+
+/**
+ * What leads a step: what the agent said about it in full, or else its name. A step named after its calls has its
+ * sentence, or its one line, for a name; one the agent named reads as a heading, and a sentence it said before the
+ * step in the reply's ink.
+ */
+function StepHead({ phase, title }: { phase: WorkPhase; title: string }) {
+  const said = stepSaid(phase);
+  if (said) return <Markdown text={said.text} streaming={said.streaming} />;
+  if (phase.origin === "summary") return null;
+  return (
+    <Text prose className={cn("pb-0.5 text-prose", phase.origin === "narration" && "text-prose-ink")}>
+      <CodeWords text={title} size="prose" />
+    </Text>
+  );
+}
+
+/**
+ * A finished step's lines behind the one sentence that opens them. `raised`: a first step that is only its sentence
+ * starts where a title would, under the receipt.
+ */
+function FoldedLines({ sentence, fold, raised, children }: { sentence: StepSentence; fold: Fold; raised: boolean; children: ReactNode }) {
+  return (
+    <>
+      <SentenceRow sentence={sentence} open={fold.shown} onToggle={fold.toggle} className={cn(raised && "-mt-2")} />
+      {fold.open ? (
+        <FoldBody fold={fold} stagger>
+          {children}
+        </FoldBody>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * One step, as writing on the thread's own ground: what the agent said about it in full, or else its name, then a
+ * line for each thing it did. A finished step with more than one line folds them into one quiet sentence that opens
+ * them; while it runs its lines arrive, and a line that moves says what it is waiting on.
+ */
+const Step = memo(function Step({
+  phase,
+  headline,
+  runId,
+  live,
+  turn,
+  first,
+}: {
+  phase: WorkPhase;
+  headline: LiveHeadline | null;
+  runId: string;
+  live: boolean;
+  turn: Block[] | undefined;
+  first: boolean;
+}) {
   const running = headline !== null;
   const objects = useMemo(() => workObjects(phase.blocks, turn ?? phase.blocks, live), [phase.blocks, turn, live]);
   const lines = useMemo(() => stepLines(phase, objects), [phase, objects]);
-  const [open, setOpen] = useOpen(`phase:${phase.id}`, true);
+  const thoughts = useMemo(() => stepThoughts(phase), [phase]);
+  const { rows, alone } = useMemo(() => stepRows(phase, objects), [phase, objects]);
+  // A single line already says what the step did; more fold into one sentence once the step is done.
+  const sentence = useMemo(() => (lines.length + Number(thought(thoughts)) > 1 ? stepSentence(objects) : null), [lines.length, thoughts, objects]);
+  // A step the turn has moved on from folds once nothing of its own still runs: its sentence says what is over.
+  const folds = sentence !== null && !running && !objects.some((object) => object.state === "running");
+  // While it runs, the lines before its newest few fold into a sentence of their own.
+  const rolled = useMemo(() => (running ? rolledLines(lines, objects, KEPT) : null), [running, lines, objects]);
+  // What the reader chose stays; until then a finished step is folded.
+  const fold = useFold(`phase:${phase.id}`, false);
   const arriving = useArriving(live);
   const title = stepTitle(phase, objects);
-  const said = phase.narration?.kind === "message" ? phase.narration : null;
-  // A step named after its one call would say that call twice: its line stands alone.
-  const named = said === null && (phase.origin !== "summary" || lines.length !== 1);
-  const shown = open || said !== null;
   const wait = stepWaiting(headline, title, objects);
-  const counts = shown || phase.origin === "summary" ? "" : stepCounts(objects);
+  const body = <StepLines id={phase.id} lines={lines} rolled={rolled} thoughts={thoughts} outlined={folds} said={!running && lines.length === 1 && !thought(thoughts)} runId={runId} />;
   return (
-    <Animated.View style={arriving ? arrive : undefined} className="pt-2">
-      {said ? <Markdown text={said.text} streaming={said.streaming} tone="note" /> : null}
-      {named ? (
-        <TranscriptPressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} className="min-h-touch flex-row items-center gap-2 active:opacity-60">
-          <Text className={cn("min-w-0 flex-shrink text-ink-2", running && "text-ink")}>{title}</Text>
-          {open ? null : <ChevronRight size={12} className="text-ink-4" />}
-        </TranscriptPressable>
-      ) : null}
-      {shown ? <StepBody phase={phase} objects={objects} lines={lines} running={running} runId={runId} /> : null}
-      {counts ? <Text className="pb-1 text-xs text-ink-4">{counts}</Text> : null}
+    // The first step sits under the receipt's own space, so the receipt reads with the work it opens. The rest start
+    // the same space below the step before, whether the agent's words or a title lead them.
+    <Animated.View style={arriving ? arrive : undefined} className={cn(!first && "pt-4")}>
+      <StepHead phase={phase} title={title} />
+      <PhaseDetail phase={phase} live={running} runId={runId} />
+      {folds ? (
+        <FoldedLines sentence={sentence} fold={fold} raised={first && unheaded(phase)}>
+          {body}
+        </FoldedLines>
+      ) : (
+        body
+      )}
+      {rows.length ? <Blocks blocks={rows} runId={runId} /> : null}
+      {alone.length ? <Blocks blocks={alone} runId={runId} /> : null}
       {wait ? <LiveLine headline={wait} /> : null}
     </Animated.View>
   );
 });
 
-const planStates: Record<PlanItem["status"], (live: boolean) => "pending" | "running" | "done"> = {
+/** Where a plan's step stands: the one it is on while the turn runs, finished, or still ahead. */
+type PlanState = "now" | "done" | "ahead";
+
+const planStates: Record<PlanItem["status"], (live: boolean) => PlanState> = {
   completed: () => "done",
-  in_progress: (live) => (live ? "running" : "pending"),
-  pending: () => "pending",
+  in_progress: (live) => (live ? "now" : "ahead"),
+  pending: () => "ahead",
 };
 
-/** The agent's plan as steps that check off in place, the one it is on in ink. */
+/** A plan's step as the desktop marks it: a check once done, the cube at work on the one under way, a ring for those ahead. */
+function PlanMark({ state }: { state: PlanState }) {
+  const colors = useColors();
+  if (state === "now") return <WorkingMark />;
+  return (
+    <View className="size-4 items-center justify-center">
+      {state === "done" ? <Check size={14} className="text-ink-3" /> : <View className="size-3 rounded-full" style={{ borderWidth: 1.5, borderColor: colors["ink-4"] }} />}
+    </View>
+  );
+}
+
+/** Where a plan's step stands, read out before its words: its mark alone says it only to the eye. */
+const PLAN_SAID: Record<PlanState, string> = { now: "In progress", done: "Done", ahead: "Not started" };
+
+/** The agent's plan as a quiet checklist whose marks say where it stands, the step it is on in ink. */
 function Plan({ items, live }: { items: PlanItem[]; live: boolean }) {
-  const arriving = useArriving(live);
   return (
-    <View>
-      {items.map((item, index) => (
-        <View key={index} className="min-h-control-md flex-row items-center gap-2.5">
-          <StepMark state={planStates[item.status](live)} arrived={arriving} />
-          <Text className={cn("min-w-0 flex-1 text-ink-2", item.status === "in_progress" && "text-ink")}>{item.text}</Text>
-        </View>
-      ))}
+    <View className="rounded-xl bg-plane-fill px-3.5 py-2">
+      {items.map((item, index) => {
+        const state = planStates[item.status](live);
+        return (
+          <View key={index} accessible accessibilityLabel={`${PLAN_SAID[state]}: ${item.text}`} className="min-h-control-md flex-row items-center gap-3">
+            <PlanMark state={state} />
+            <Text className={cn("min-w-0 flex-1 text-ink-2", state === "now" && "text-ink", state === "done" && "text-ink-3")}>
+              <CodeWords text={item.text} />
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
 
-/** Where a plan stands: the step it is on, and how far along the track it is. */
-function planProgress(items: PlanItem[]): { count: string; progress: number } {
-  const done = items.filter((item) => item.status === "completed").length;
-  const current = items.findIndex((item) => item.status !== "completed");
-  const working = items.some((item) => item.status === "in_progress") ? 0.5 : 0;
-  if (current < 0) return { count: "Done", progress: 1 };
-  return { count: `Step ${current + 1} of ${items.length}`, progress: (done + working) / items.length };
-}
-
-function StepsHead({ entries }: { entries: WorkEntry[] }) {
-  const plan = entries.findLast((entry): entry is Extract<WorkEntry, { kind: "plan" }> => entry.kind === "plan");
-  if (!plan) return null;
-  const { count, progress } = planProgress(plan.items);
-  return (
-    <View className="gap-2.5">
-      <View className="flex-row items-center gap-2">
-        <Text className="flex-1 leading-4">Plan</Text>
-        <Text className="text-xs leading-4 text-ink-4 tabular-nums">{count}</Text>
-      </View>
-      <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }} className="h-0.5 overflow-hidden rounded-full bg-surface-3">
-        <View className="h-full rounded-full bg-ink" style={{ width: `${progress * 100}%` }} />
-      </View>
-    </View>
-  );
-}
-
-/** The turn's work as writing: with a plan, "Step k of n" over its track; then each step and what it did, a line each. */
+/** The turn's work as writing: each step and what it did, a line each, and the agent's plan where it made one. */
 function Steps({ entries, headline, live, runId, turn }: { entries: WorkEntry[]; headline: LiveHeadline | null; live: boolean; runId: string; turn: Block[] }) {
   return (
-    <View className="gap-1">
-      <StepsHead entries={entries} />
-      <View>
-        {entries.map((entry) => {
-          if (entry.kind === "phase") {
-            const current = headline?.entryId === entry.phase.id ? headline : null;
-            // Only the live step reads the rest of the turn (a test run's earlier count), so finished steps hold still while it streams.
-            return <Step key={entry.phase.id} phase={entry.phase} headline={current} runId={runId} live={live} turn={current ? turn : undefined} />;
-          }
-          if (entry.kind === "plan") return <Plan key={entry.id} items={entry.items} live={live} />;
-          return <Blocks key={entry.id} blocks={entry.blocks} runId={runId} />;
-        })}
-        {headline && !headline.entryId ? <LiveLine headline={headline} /> : null}
-      </View>
+    <View>
+      {entries.map((entry, index) => {
+        if (entry.kind === "phase") {
+          const current = headline?.entryId === entry.phase.id ? headline : null;
+          // Only the live step reads the rest of the turn (a test run's earlier count), so finished steps hold still while it streams.
+          return (
+            <FoldPart key={entry.phase.id} at={index}>
+              <Step phase={entry.phase} headline={current} runId={runId} live={live} turn={current ? turn : undefined} first={index === 0} />
+            </FoldPart>
+          );
+        }
+        return (
+          <FoldPart key={entry.id} at={index}>
+            {entry.kind === "plan" ? <Plan items={entry.items} live={live} /> : <Blocks blocks={entry.blocks} runId={runId} />}
+          </FoldPart>
+        );
+      })}
+      {headline && !headline.entryId ? <LiveLine headline={headline} /> : null}
     </View>
   );
 }
@@ -315,12 +457,15 @@ function Steps({ entries, headline, live, runId, turn }: { entries: WorkEntry[];
 export const WorkRow = memo(function WorkRow({ row }: { row: WorkRowProps }) {
   const phases = useRef(new Map<string, WorkPhase>());
   const entries = useMemo(() => keepPhases(workEntries(row.work), phases.current), [row.work]);
+  // What the receipt counts: the work and the agents the turn sent out, whose cards follow the work.
+  const counted = useMemo(() => (row.agents.length ? [...row.work, ...row.agents] : row.work), [row.work, row.agents]);
   const steps = useMemo(
-    () => workEntries(row.work.filter((block) => block.kind !== "tool" || !block.subagent)).length + row.work.filter((block) => block.kind === "tool" && block.subagent).length,
-    [row.work],
+    () => workEntries(counted.filter((block) => block.kind !== "tool" || !block.subagent)).length + counted.filter((block) => block.kind === "tool" && block.subagent).length,
+    [counted],
   );
-  const receipt = useMemo(() => receiptItems(row.work, steps, row.live), [row.work, steps, row.live]);
-  const [open, setOpen] = useOpen(`work:${row.turnId}`, row.live);
+  const receipt = useMemo(() => phoneReceipt(receiptItems(counted, steps, row.live)), [counted, steps, row.live]);
+  const fold = useFold(`work:${row.turnId}`, row.live);
+  const { open, setOpen } = fold;
   // A press inside the open work records the reader's choice, so the card stays open when the turn ends.
   const keepOpen = useCallback(() => setOpen(true), [setOpen]);
   const now = row.now && row.now !== "reply" ? [row.now] : [];
@@ -338,38 +483,38 @@ export const WorkRow = memo(function WorkRow({ row }: { row: WorkRowProps }) {
     <View>
       <TranscriptPressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        accessibilityState={{ expanded: fold.shown }}
         accessibilityLabel={receipt.map((item) => item.label).join(", ") || "Work"}
-        onPress={() => setOpen(!open)}
-        className="-mx-2 min-h-touch flex-row flex-wrap items-center gap-x-4 gap-y-1 self-start px-2 py-3.5 active:opacity-60"
+        onPress={fold.toggle}
+        className="-mx-2 min-h-touch flex-row flex-wrap items-center gap-x-4 gap-y-2 self-start px-2 py-3.5 active:opacity-60"
       >
-        {receipt.map((item) => {
+        {receipt.map((item, index) => {
           const Icon = receiptIcon(item);
           return (
             <View key={item.kind} className="flex-row items-center gap-1.5">
               <Icon size={14} className={item.failed ? "text-bad" : "text-ink-4"} />
               <Text className={cn("text-xs leading-4 text-ink-4 tabular-nums", item.failed && "text-bad")}>{item.label}</Text>
+              {/* The chevron stays with the last item's words, as the desktop's does, and wraps with them. */}
+              {index === receipt.length - 1 ? <RowChevron open={fold.shown} /> : null}
             </View>
           );
         })}
-        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
-          <ChevronDown size={14} className="text-ink-4" />
-        </View>
+        {receipt.length ? null : <RowChevron open={fold.shown} />}
       </TranscriptPressable>
       {/* The row keeps the space under what it shows, as the receipt alone does under its line (see rows.ts). */}
-      {open || headline ? (
+      {open ? (
+        <FoldBody fold={fold} className="pb-3.5" stagger>
+          <WorkChoice.Provider value={keepOpen}>
+            <Steps entries={entries} headline={headline} live={row.live} runId={row.runId} turn={row.work} />
+          </WorkChoice.Provider>
+        </FoldBody>
+      ) : null}
+      {!open && headline ? (
         <View className="pb-3.5">
-          {!open && headline ? (
-            <View accessibilityRole="text" className="min-h-control-md flex-row items-center gap-2">
-              <WorkingMark kind={workMarkKind(now[0])} />
-              <LiveWords headline={headline} elapsed />
-            </View>
-          ) : null}
-          {open ? (
-            <WorkChoice.Provider value={keepOpen}>
-              <Steps entries={entries} headline={headline} live={row.live} runId={row.runId} turn={row.work} />
-            </WorkChoice.Provider>
-          ) : null}
+          <View accessibilityRole="text" className="min-h-control-md flex-row items-center gap-2">
+            <WorkingMark kind={workMarkKind(now[0])} />
+            <LiveWords headline={headline} />
+          </View>
         </View>
       ) : null}
     </View>

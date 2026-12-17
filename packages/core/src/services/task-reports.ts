@@ -50,8 +50,8 @@ export class TaskReports {
     if (event?.kind !== "update" || event.taskId !== taskId || !event.replies?.includes(reply)) throw new Error("This update no longer offers that reply.");
     if (event.answer) throw new Error("This update is already answered.");
     const threadId = event.replyThreadId ?? (event.actor.kind === "agent" ? event.actor.threadId : null);
-    if (!threadId) throw new Error("The thread that asked is gone.");
-    this.threads.queue(threadId, reply);
+    // With the asking thread gone nobody reads the reply, and saving it still closes the question.
+    if (threadId && threadRows.get(this.db, threadId)) this.threads.queue(threadId, reply);
     const { id: _id, taskId: _taskId, at: _at, actor: _actor, ...held } = event;
     taskEvents.replace(this.db, eventId, { ...held, answer: { reply, at: Date.now() } });
     this.invalidate(["tasks", "inbox", `task:${taskId}`]);

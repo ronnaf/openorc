@@ -29,7 +29,7 @@ const readRules: Rules = {
   "organization.people": ({ spaceId }) => [`people:${spaceId}`, "spaces"],
   "organization.invitations": ({ spaceId }) => [`invitations:${spaceId}`, "spaces"],
   "organization.project.access": ({ spaceId, projectId }) => [`access:${spaceId}:${projectId}`, "spaces", "projects"],
-  "instructions.list": ({ threadId }) => ["instructions", "workspace-diff", `thread:${threadId}`],
+  "instructions.list": (of) => ["instructions", "workspace-diff", of.threadId === null ? `project:${of.project.id}` : `thread:${of.threadId}`],
   "review.comments.list": reviewCommentTags,
 };
 
@@ -126,6 +126,8 @@ const fixedTags: Partial<Record<RpcMethod, readonly string[]>> = {
   "board.allColumns": ["board", "projects"],
   "board.jobs": ["board", "projects"],
   "automations.list": ["automations", "projects"],
+  "automations.runs": ["automations"],
+  "automations.described": ["automations", "threads"],
   // Ordered by thread activity, so it follows the thread list.
   "projects.list": ["projects", "threads"],
   "projects.checkoutBranch": ["projects", "workspace-diff"],
@@ -160,6 +162,8 @@ const fixedTags: Partial<Record<RpcMethod, readonly string[]>> = {
   "orclings.groups.list": ["orclings", "orcling-groups", "threads"],
   // The Device panel's status and device list. The core invalidates "devices" whenever either changes.
   "devices.status": ["devices"],
+  // A project's canvases. An open canvas follows its own edits as the core pushes them.
+  "canvas.list": ["canvases"],
   "devices.list": ["devices"],
   // The core invalidates "computer" when the switch or what the system allows changes.
   "computer.status": ["computer"],
@@ -282,12 +286,17 @@ const fixedInvalidations: Partial<Record<RpcMethod, readonly string[]>> = {
   "computer.settings.set": ["computer"],
   "computer.permissions.request": ["computer"],
   "devices.boot": ["devices"],
+  "canvas.create": ["canvases"],
+  "canvas.rename": ["canvases"],
+  "canvas.delete": ["canvases"],
+  "canvas.import": ["canvases"],
   "devices.shutdown": ["devices"],
   "claude.accounts.list": ["claude-accounts", "system", "models", "provider-usage"],
   "claude.accounts.add": ["claude-accounts"],
   "claude.accounts.update": ["claude-accounts", "system", "models", "provider-usage"],
   "claude.accounts.login": ["claude-accounts"],
   "claude.accounts.cancelLogin": ["claude-accounts"],
+  "claude.accounts.remove": ["claude-accounts", "system", "models", "provider-usage", "threads", "projects", "orclings", "schedules"],
   "connectors.list": ["connectors"],
   "connectors.save": ["connectors"],
   "connectors.remove": ["connectors"],

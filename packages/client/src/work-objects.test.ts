@@ -5,6 +5,7 @@ import { applyEvents, emptyRun, type Block } from "./transcript.js";
 import { workObjects, type GitObject, type WorkObject } from "./work-objects.js";
 import { objectOutcome, objectsTitle, phaseOutcome } from "./work-outcomes.js";
 import { receiptItems } from "./work-receipt.js";
+import { stepSentence } from "./work-lines.js";
 
 /** Real calls recorded from Claude, Codex and OpenCode, replayed into blocks the way a transcript reads them. */
 function replay(...labels: string[]): Block[] {
@@ -161,6 +162,14 @@ describe("edits", () => {
     expect(only(replay("Write overwrite"), "edit").created).toBe(false);
   });
 
+  it("counts a written file's lines as the file has them, its last line ended by a newline or not", () => {
+    const written = (id: string, content: string): Block => ({ id, kind: "tool", name: "Write", input: { file_path: `/outside/${id}.txt`, content }, output: "File created successfully", done: true });
+    expect(receiptItems([written("one", "outside-write\n")], 1, false)).toContainEqual({ kind: "changes", label: "+1 in 1 file" });
+    expect(only([written("two", "a\nb")], "edit").chip.added).toBe(2);
+    const added: Block = { id: "add", kind: "tool", name: "apply_patch", input: [{ path: "src/new.ts", kind: { type: "add" }, diff: "export const a = 1;\n" }], output: "Done", done: true };
+    expect(only([added], "edit").chip.added).toBe(1);
+  });
+
   it("reads Codex's added file and OpenCode's replacement", () => {
     expect(only(replay("apply_patch add file"), "edit").created).toBe(true);
     const opencode = only(replay("edit replacement"), "edit");
@@ -245,6 +254,27 @@ describe("review findings", () => {
     ).not.toMatch(/passed/);
   });
 
+  it("reads no check from a call the turn's end closed, and falls back to the check before it", () => {
+    const check = (id: string, command: string, extra: Partial<Extract<Block, { kind: "tool" }>> = {}) => call(id, { command }, "", extra);
+    const labels = (blocks: Block[]) => receiptItems(blocks, 1, false).map((item) => item.label);
+    // Closed by a stop or by a lost agent, the run never came to a result.
+    expect(labels([check("t", "npx vitest run", { status: "cancelled" })])).toEqual(["1 step"]);
+    expect(labels([check("t", "npx vitest run", { status: "disconnected" })])).toEqual(["1 step"]);
+    expect(labels([check("c", "npx tsc --noEmit"), check("t", "npx vitest run", { status: "cancelled" })])).toEqual(["Typecheck passed"]);
+    expect(receiptItems([check("l", "npx eslint .", { isError: true, status: "error" }), check("t", "npx vitest run", { status: "cancelled" })], 1, false)).toContainEqual({
+      kind: "check",
+      label: "Lint failed",
+      failed: true,
+    });
+    // One with no status is read as before.
+    expect(labels([check("t", "npx vitest run")])).toEqual(["Tests passed"]);
+  });
+
+  it("counts no change from an edit the turn's end stopped", () => {
+    const edit: Block = { id: "e", kind: "tool", name: "Edit", input: { file_path: "a.ts", old_string: "a", new_string: "b" }, done: true, status: "cancelled" };
+    expect(receiptItems([edit], 1, false).map((item) => item.kind)).toEqual(["steps"]);
+  });
+
   it("does not draw a push the turn's end cut short as finished", () => {
     const blocks = replay("live: git add, commit and push new branch");
     const git = workObjects(blocks, blocks, false)[0] as GitObject;
@@ -296,6 +326,9 @@ describe("review findings", () => {
   it("counts no matches and OpenCode's count", () => {
     const none = only(replay("rg no matches (exit 1 marks error)"), "search");
     expect(none.matches).toBe(0);
+    // It exits as a failure and is none: it ran, and its step counts no failure.
+    expect(none.state).toBe("done");
+    expect(stepSentence([none])).toEqual({ text: "Searched once", failed: null });
     expect(only(replay("search (grep) with match count only"), "search").matches).toBe(9);
   });
 

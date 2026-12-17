@@ -1,6 +1,6 @@
 import { harnessCatalog, type ActivityRecovery } from "@openorc/protocol";
 import { cn } from "../lib/cn";
-import { runInTerminal } from "../lib/terminal-requests";
+import { runInTerminal, useTerminalRefusal } from "../lib/terminal-requests";
 import { useThreadMedia } from "./ThreadImages";
 import { useClaudeAccountId } from "../lib/claude-account";
 import { useRpc, useRpcMutation } from "../lib/client";
@@ -11,12 +11,14 @@ export function SignInRecovery({ provider, lead, className }: { provider: Activi
   const { fileScope } = useThreadMedia();
   const claudeAccountId = useClaudeAccountId();
   const command = harnessCatalog[provider].loginCommand;
+  const terminal = fileScope && fileScope.kind !== "project" ? fileScope : null;
+  const refusal = useTerminalRefusal(terminal, command);
   if (provider === "claude" && claudeAccountId) return <ClaudeSignInRecovery lead={lead} className={className} />;
   return (
     <p className={cn("my-2 text-sm text-ink-2", className)}>
       {lead ? `${lead} ` : null}
-      {fileScope && fileScope.kind !== "project" ? (
-        <button type="button" className="text-accent-ink hover:underline" onClick={() => runInTerminal(fileScope, command)}>
+      {terminal ? (
+        <button type="button" className="text-accent-ink hover:underline" onClick={() => runInTerminal(terminal, command)}>
           Sign in
         </button>
       ) : (
@@ -30,6 +32,7 @@ export function SignInRecovery({ provider, lead, className }: { provider: Activi
           Then enter <code>/login</code> to connect a provider.
         </>
       ) : null}
+      {refusal ? <span role="status"> {refusal}</span> : null}
     </p>
   );
 }

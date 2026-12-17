@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@openorc/agents": "workspace:*",
+    "@openorc/canvas": "workspace:*",
     "@openorc/db": "workspace:*",
     "@openorc/git": "workspace:*",
     "@openorc/hosted": "workspace:*",

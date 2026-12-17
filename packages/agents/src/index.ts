@@ -83,4 +83,5 @@ export { sessionSlots, slotFor } from "./session-slots.js";
 export { packSession, unpackSession } from "./session-pack.js";
 export { hostHome } from "./host-home.js";
 export { claudeSessionFile } from "./claude/session-slot.js";
-export { MESSAGE_NOT_IN_SESSION, type RewindCut, type RewindCutInput } from "./claude/rewind.js";
+export { MESSAGE_NOT_IN_SESSION, claudeMessageUuid, type RewindCut, type RewindCutInput, type SessionMessage } from "./claude/rewind.js";
+export { type FileBefore, type FilesBeforeInput } from "./claude/file-history.js";

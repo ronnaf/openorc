@@ -52,6 +52,33 @@ describe("directApi", () => {
     expect(sent.map((request) => request.url)).toEqual(["https://github.example.com/api/graphql", "https://github.example.com/api/v3/repos/acme/app/compare/a...b"]);
   });
 
+  it("asks a GitHub Enterprise Cloud tenant on ghe.com at the API host of its own", async () => {
+    const { gh } = tokenGh();
+    const { send, sent } = fakeSend(ok("{}"));
+    const api = directApi(gh, send);
+    await api({ host: "acme.ghe.com", path: "graphql", body: {} });
+    await api({ host: "acme.ghe.com", path: "repos/acme/app/compare/a...b" });
+    expect(sent.map((request) => request.url)).toEqual(["https://api.acme.ghe.com/graphql", "https://api.acme.ghe.com/repos/acme/app/compare/a...b"]);
+  });
+
+  it("leaves to gh an address that answers as something other than GitHub's API", async () => {
+    const { gh } = tokenGh();
+    const page = fakeSend({ status: 404, body: "<!DOCTYPE html><title>Page not found</title>" });
+    await expect(directApi(gh, page.send)({ host: "github.example.com", path: "graphql", body: {} })).rejects.toBeInstanceOf(GitHubUnreachable);
+  });
+
+  it("follows a renamed repository to where GitHub says it is now, on the API's own host only", async () => {
+    const { gh } = tokenGh();
+    const moved = fakeSend({ status: 301, body: '{"message":"Moved Permanently"}', location: "/repositories/42/compare/a...b" }, ok("the diff"));
+    expect(await directApi(gh, moved.send)({ host: "github.com", path: "repos/acme/old/compare/a...b", accept: "application/vnd.github.diff" })).toBe("the diff");
+    expect(moved.sent[1]).toMatchObject({ url: "https://api.github.com/repositories/42/compare/a...b", method: "GET" });
+    expect(moved.sent[1]!.headers).toMatchObject({ authorization: "Bearer token-1", accept: "application/vnd.github.diff" });
+    // The token goes to the host's API and nowhere else.
+    const away = fakeSend({ status: 302, body: '{"message":"Found"}', location: "https://elsewhere.example.com/repositories/42" });
+    await expect(directApi(gh, away.send)({ host: "github.com", path: "repos/acme/app" })).rejects.toThrow("Found (HTTP 302)");
+    expect(away.sent).toHaveLength(1);
+  });
+
   it("asks gh for the token again after a short while, so a switched account is the one asked as", async () => {
     const { gh } = tokenGh();
     const { send, sent } = fakeSend(ok("{}"));

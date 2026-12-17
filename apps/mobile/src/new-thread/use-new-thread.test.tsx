@@ -381,6 +381,30 @@ it("opens the thread at once on a Mac that takes the phone's ids, its first mess
   }
 });
 
+it("settles the starts iOS ended before the Mac answered: one the Mac holds is done, the words of one it does not come back", async () => {
+  const saved = (threadId: string, text: string) => ({ threadId, projectId: "openorc", draft: { text, images: [] } });
+  mac.phone!.saved.set("starts.mac-1", JSON.stringify([saved("held", "Started after all")]));
+  mac.reads["threads.get"] = { id: "held", hasStarted: true };
+  const first = open("openorc");
+  await waitFor(() => expect(mac.phone!.saved.has("starts.mac-1")).toBe(false));
+  expect(first.result.current.draft.prompt).toBe("");
+  first.unmount();
+
+  mac.phone!.saved.set("starts.mac-1", JSON.stringify([saved("cut-off", "Trim the access logs")]));
+  mac.reads["threads.get"] = null;
+  const sheet = open("openorc");
+  await waitFor(() => expect(sheet.result.current.draft.prompt).toBe("Trim the access logs"));
+  expect(mac.phone!.saved.has("starts.mac-1")).toBe(false);
+});
+
+it("gives back the words of a start whose thread the Mac made and never started, cut off while it set the worktree up", async () => {
+  mac.phone!.saved.set("starts.mac-1", JSON.stringify([{ threadId: "unstarted", projectId: "openorc", draft: { text: "Trim the access logs", images: [] } }]));
+  mac.reads["threads.get"] = { id: "unstarted", hasStarted: false };
+  const sheet = open("openorc");
+  await waitFor(() => expect(sheet.result.current.draft.prompt).toBe("Trim the access logs"));
+  expect(mac.phone!.saved.has("starts.mac-1")).toBe(false);
+});
+
 it.each([
   ["closes while it says Working, and the Mac's link fails the start later", "working"],
   ["closes on Message not sent, once the Mac refused the start", "refused"],
@@ -402,7 +426,11 @@ it.each([
     await act(async () => refuse(new Error("The Mac did not answer.")));
     if (closedWhile === "refused") {
       await waitFor(() => expect(thread.result.current?.failed).toBe("The Mac did not answer."));
-      expect(sheet.result.current.draft.prompt, "with the thread, while its Retry and Edit are in reach").toBe("");
+      expect(sheet.result.current.draft.prompt, "saved while Retry and Edit are in reach, so iOS ending the app keeps it").toBe("Trim the access logs");
+      act(() => outbox.retry(key, sent().messageId!));
+      expect(sheet.result.current.draft.prompt, "on its way again").toBe("");
+      await act(async () => refuse(new Error("The Mac did not answer.")));
+      await waitFor(() => expect(thread.result.current?.failed).toBe("The Mac did not answer."));
       thread.unmount();
     }
 

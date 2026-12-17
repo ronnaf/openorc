@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { hitText, type HitFile, type WorkChip } from "@openorc/client";
-import { FileGlyph } from "./FileGlyph";
+import { useGrow } from "../lib/use-grow";
 import { ThreadLink } from "./ThreadImages";
+import { FileMark } from "./WorkMarks";
 import { FilePeek } from "./WorkRead";
+import { MoreLines } from "./MoreLines";
 
 /** Files a search shows before the rest wait behind a count, and matching lines under each file that shows them. */
 const FILES = 3;
@@ -14,20 +16,27 @@ const AFTER = 8;
 /** `unseen` is how many more files it found than the ones here, which only the call itself can show. */
 export function Found({ files, terms, unseen }: { files: HitFile[]; terms: string[]; unseen: number }) {
   const [all, setAll] = useState(false);
+  const grow = useGrow<HTMLDivElement>();
   const shown = all ? files : files.slice(0, FILES);
   const hidden = files.length - shown.length;
   const more = hidden + Math.max(0, unseen);
   // The opened files show their lines; before anything is opened, the first file does.
   const anyOpened = files.some((file) => file.opened);
   return (
-    <div className="work-found">
+    <div ref={grow.ref} className="work-found">
       {shown.map((file, index) => (
         <FoundFile key={file.path} file={file} terms={terms} lines={anyOpened ? file.opened : index === 0} />
       ))}
       {hidden > 0 ? (
-        <button type="button" className="work-more" onClick={() => setAll(true)}>
+        <MoreLines
+          className="work-more"
+          onPress={() => {
+            grow.before();
+            setAll(true);
+          }}
+        >
           {more} more {more === 1 ? "file" : "files"}
-        </button>
+        </MoreLines>
       ) : null}
       {hidden === 0 && unseen > 0 ? <span className="work-found-unseen">{unseen} more</span> : null}
     </div>
@@ -36,14 +45,15 @@ export function Found({ files, terms, unseen }: { files: HitFile[]; terms: strin
 
 function FoundFile({ file, terms, lines }: { file: HitFile; terms: string[]; lines: boolean }) {
   const [all, setAll] = useState(false);
+  const grow = useGrow<HTMLDivElement>();
   const first = file.lines[0]?.line;
   const listed = all ? file.lines : file.lines.slice(0, LINES);
   const shown = lines ? listed : [];
   const rest = lines ? file.lines.length - shown.length : 0;
   return (
-    <div className="work-found-file" data-opened={file.opened || undefined}>
+    <div ref={grow.ref} className="work-found-file" data-opened={file.opened || undefined}>
       <ThreadLink href={first === undefined ? file.path : `${file.path}:${first}`}>
-        <FileGlyph path={file.name} size={14} className="work-chip-icon" />
+        <FileMark name={file.name} />
         <span className="work-found-name">{file.name}</span>
         <span className="work-found-folder">{file.folder}</span>
       </ThreadLink>
@@ -51,9 +61,15 @@ function FoundFile({ file, terms, lines }: { file: HitFile; terms: string[]; lin
         <FoundLine key={hit.line} file={file} line={hit.line} text={hit.text} terms={terms} />
       ))}
       {rest > 0 ? (
-        <button type="button" className="work-more work-found-rest" onClick={() => setAll(true)}>
+        <MoreLines
+          className="work-more work-found-rest"
+          onPress={() => {
+            grow.before();
+            setAll(true);
+          }}
+        >
           {rest} more
-        </button>
+        </MoreLines>
       ) : null}
     </div>
   );

@@ -38,11 +38,24 @@ const COMMENT =
 const DRAFT =
   "Read the draft as it stands with pull_request_draft, the user's own comments included. When the user asks, or a finding no longer holds, change what a comment says with pull_request_edit_comment and remove one with pull_request_delete_comment.";
 
+const VERDICT =
+  "Give pull_request_summary the verdict your review comes to: approve when it is ready to merge, request_changes when something must change before it merges, comment when neither fits.";
+
+/** Who decides what reaches GitHub: the user, or nobody for a review an automation posts as soon as the turn ends. */
+function posting(postsItself: boolean, runs: boolean): string {
+  if (postsItself) {
+    return "Reviewing is the whole task: do not fix the pull request, commit, push or post to GitHub yourself. An automation started this review, and it posts to GitHub by itself as the user's reviewer app as soon as your turn ends, with your comments, summary and verdict. So finish the whole review in this turn and ask nothing: nobody is there to answer. Keep your reply short: the findings live in the draft.";
+  }
+  return runs
+    ? "Reviewing is the whole task: do not fix the pull request, commit, push or post to GitHub. Your comments and summary are drafts. The user edits them and decides what to post. Keep your reply short: the findings live in the draft."
+    : "Reviewing is the whole task: do not propose an implementation plan. Your comments and summary are drafts. The user edits them and decides what to post to GitHub; you cannot post, push or change files. Keep your reply short: the findings live in the draft.";
+}
+
 /**
  * What a conversation reviewing a pull request is told on every turn. A turn that may act tests the code it reviews;
  * a planning one reads it, and says that nothing was run.
  */
-export function reviewBrief(review: Pick<PullRequestReview, "number" | "baseCommit">, thread: Pick<Thread, "baseSha">, mode: RunMode): string {
+export function reviewBrief(review: Pick<PullRequestReview, "number" | "baseCommit" | "postsItself">, thread: Pick<Thread, "baseSha">, mode: RunMode): string {
   const runs = mode === "act";
   return [
     `This conversation reviews GitHub pull request #${review.number} for the user. Its code is checked out in your working folder at commit ${(thread.baseSha ?? "").slice(0, 12)}, on no branch. Its changes start from commit ${(review.baseCommit ?? "").slice(0, 12)}.`,
@@ -52,9 +65,8 @@ export function reviewBrief(review: Pick<PullRequestReview, "number" | "baseComm
     runs
       ? "Finish with pull_request_summary: your verdict in a sentence, ready to merge or what must change first; what the pull request does, as a short walkthrough by area; what you ran and what each run showed, passing or failing; the findings by severity; and what you could not verify. Finding nothing is a result too: say what you tested to reach it."
       : "Finish with pull_request_summary: your verdict in a sentence, ready to merge or what must change first; what the pull request does, as a short walkthrough by area; the findings by severity; and that nothing was run, with what most needs running before it merges.",
+    VERDICT,
     DRAFT,
-    runs
-      ? "Reviewing is the whole task: do not fix the pull request, commit, push or post to GitHub. Your comments and summary are drafts. The user edits them and decides what to post. Keep your reply short: the findings live in the draft."
-      : "Reviewing is the whole task: do not propose an implementation plan. Your comments and summary are drafts. The user edits them and decides what to post to GitHub; you cannot post, push or change files. Keep your reply short: the findings live in the draft.",
+    posting(review.postsItself, runs),
   ].join("\n");
 }

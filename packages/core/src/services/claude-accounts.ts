@@ -1,5 +1,22 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
+import { rm } from "node:fs/promises";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+  type Dirent,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -9,8 +26,11 @@ import { claudeAccounts, orclings, type Db } from "@openorc/db";
 import { DEFAULT_CLAUDE_ACCOUNT, type ClaudeAccount, type ClaudeAccountConnection, type ClaudeAccounts } from "@openorc/protocol";
 import { z } from "zod";
 import { DATABASE_FILES, PROVIDER_LOGS } from "../data-dir.js";
+import type { Logger } from "../transport.js";
 import { accountsSeparate } from "./claude-account-separation.js";
+import { handOverSession, holdsSession } from "./claude-account-sessions.js";
 import { OrclingFolders } from "./orcling-folders.js";
+import { removalTarget, removeAccount } from "./project-claude-accounts.js";
 import type { EnvSnapshot } from "./shell-environment.js";
 
 const authStatus = z.object({ loggedIn: z.boolean(), email: z.string().nullable().optional(), orgName: z.string().nullable().optional() });
@@ -35,6 +55,34 @@ const CLI_LOGIN_PRIVATE = [
   "daemon.log",
   "backups",
 ];
+
+/** The environment with the account's own Claude folder, and none of the logins the shell gives Claude. */
+function ownLogin(shell: Readonly<Record<string, string>>, folder: string): Record<string, string> {
+  const env = { ...shell };
+  for (const key of Object.keys(env)) if (inheritedAuth.test(key)) delete env[key];
+  env["CLAUDE_CONFIG_DIR"] = folder;
+  return env;
+}
+
+const SIGN_OUT_TIMEOUT = 15_000;
+const STATUS_TIMEOUT = 8000;
+
+/** Whether `claude auth status --json` said the folder is signed in; null when it gave no such answer. */
+function signedInAnswer(stdout: unknown): boolean | null {
+  try {
+    return authStatus.parse(JSON.parse(String(stdout))).loggedIn;
+  } catch {
+    return null;
+  }
+}
+
+/** Why `claude auth logout` failed, in Claude's own words when it gave some. */
+function signOutFailure(error: unknown): string {
+  const failed = error as { killed?: boolean; stderr?: unknown };
+  if (failed.killed) return `Claude didn't answer within ${SIGN_OUT_TIMEOUT / 1000} seconds.`;
+  const said = typeof failed.stderr === "string" ? failed.stderr.trim().split("\n")[0] : "";
+  return said || (error instanceof Error ? error.message : String(error));
+}
 
 /** How one folder is linked to another: Windows links folders without elevation only as junctions. */
 const FOLDER_LINK = process.platform === "win32" ? "junction" : "dir";
@@ -85,8 +133,44 @@ function linkSharedSkills(shared: string, account: string): void {
   }
 }
 
-/** The existing CLI login's settings, with their hooks and permissions, and its instructions, commands, subagents and output styles. */
-const CLI_LOGIN_SETUP = ["settings.json", "CLAUDE.md", "rules", "commands", "agents", "output-styles"];
+/** The existing CLI login's instructions, commands, subagents and output styles. */
+const CLI_LOGIN_SETUP = ["CLAUDE.md", "rules", "commands", "agents", "output-styles"];
+
+/** The existing CLI login's settings can't be given to added accounts until the person fixes the file. */
+class SharedSettingsError extends Error {}
+
+/** Settings that sign Claude Code in with something other than the account's own login. */
+const SIGN_IN_SETTINGS = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh"];
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * An added account runs with the existing CLI login's settings, hooks and permissions, written into its folder whenever
+ * they change. A link would also hand it the CLI login's sign-in, as an API key, proxy or Bedrock in `env` or a key
+ * helper, which would then run in place of the account's own login.
+ */
+function writeSharedSettings(shared: string, account: string): void {
+  if (!existsSync(account)) return;
+  const target = path.join(account, "settings.json");
+  let settings: unknown;
+  try {
+    settings = JSON.parse(readFileSync(path.join(shared, "settings.json"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      throw new SharedSettingsError(`Claude Code's settings.json in ${shared} can't be read, so added accounts can't use it. Fix the file and try again.`);
+    rmSync(target, { force: true });
+    return;
+  }
+  if (!isRecord(settings)) throw new SharedSettingsError(`Claude Code's settings.json in ${shared} isn't a settings object, so added accounts can't use it. Fix the file and try again.`);
+  const own = Object.fromEntries(Object.entries(settings).filter(([key]) => !SIGN_IN_SETTINGS.includes(key)));
+  if (isRecord(own["env"])) own["env"] = Object.fromEntries(Object.entries(own["env"]).filter(([key]) => !inheritedAuth.test(key)));
+  const text = `${JSON.stringify(own, null, 2)}\n`;
+  if (lstatSync(target, { throwIfNoEntry: false })?.isFile() && readFileSync(target, "utf8") === text) return;
+  // Written whole, then moved into place over the file or an earlier link, so a run starting now never reads half of it.
+  const written = `${target}.${process.pid}.tmp`;
+  writeFileSync(written, text, { mode: 0o600 });
+  renameSync(written, target);
+}
 
 /**
  * An added account runs with the existing CLI login's setup: each part is linked into the account's folder, where Claude
@@ -160,6 +244,8 @@ export class ClaudeAccountService {
   private readonly status = new Map<string, { at: number; value: Promise<Connection> }>();
   private readonly generations = new Map<string, number>();
   private readonly errors = new Map<string, string>();
+  /** Accounts a removal is under way on: nothing starts on one, and no second removal of it. */
+  private readonly removing = new Set<string>();
   private closing = false;
 
   constructor(
@@ -169,6 +255,7 @@ export class ClaudeAccountService {
     private readonly changed: (credentialsChanged?: string) => void,
     private readonly busy: (id: string) => boolean,
     private readonly retireIdle: (id: string) => Promise<void> = async () => {},
+    private readonly log: Pick<Logger, "warn"> = { warn() {} },
   ) {}
 
   get hasPendingWork(): boolean {
@@ -187,23 +274,25 @@ export class ClaudeAccountService {
 
   environment(snapshot: EnvSnapshot, id = this.defaultId()): EnvSnapshot {
     const account = this.require(id);
+    if (this.removing.has(id)) throw new Error(`“${account.name}” is being removed.`);
     if (this.signingIn(id)) throw new Error(`Finish signing in to “${account.name}” before starting a conversation.`);
-    const env = { ...snapshot.env };
+    let env = { ...snapshot.env };
     if (account.kind === "managed") {
       const shared = claudeConfigDir(os.homedir(), env);
-      for (const key of Object.keys(env)) if (inheritedAuth.test(key)) delete env[key];
-      env["CLAUDE_CONFIG_DIR"] = this.directory(account);
+      const folder = this.directory(account);
+      env = ownLogin(env, folder);
       env[SHARED_CLAUDE_CONFIG_DIR] = shared;
-      linkSharedSkills(shared, env["CLAUDE_CONFIG_DIR"]);
-      linkSharedSetup(shared, env["CLAUDE_CONFIG_DIR"]);
-      // The linked settings turn the CLI login's plugins on; Claude Code finds them installed here instead of installing each again.
+      linkSharedSkills(shared, folder);
+      writeSharedSettings(shared, folder);
+      linkSharedSetup(shared, folder);
+      // Those settings turn the CLI login's plugins on; Claude Code finds them installed here instead of installing each again.
       env["CLAUDE_CODE_PLUGIN_CACHE_DIR"] ??= path.join(shared, "plugins");
       // Kept separate, each account keeps its memories in its own folder, as Claude Code does by default.
       if (!accountsSeparate(this.db)) {
         // Every account's auto-memory lives here, in folders named as the CLI login's. autoMemoryDirectory would need
         // OpenOrc to repeat that naming, and Claude asks permission to use memory through a folder link.
         env["CLAUDE_CODE_REMOTE_MEMORY_DIR"] = shared;
-        moveAccountMemory(shared, env["CLAUDE_CONFIG_DIR"]);
+        moveAccountMemory(shared, folder);
       }
     }
     return { ...snapshot, env: Object.freeze(env), claudeAccountId: id, scope: `${id}:${this.generations.get(id) ?? 0}` };
@@ -253,13 +342,97 @@ export class ClaudeAccountService {
     return account;
   }
 
-  private signingIn(id: string): boolean {
-    return this.logins.has(id) || this.startingLogins.has(id);
+  /**
+   * Removes an added account: Claude signs it out, which also drops a login kept outside its folder, as in the macOS
+   * keychain, then its work moves to another account (removeAccount) and its folder goes with its settings, any memories
+   * it kept apart and the sessions no conversation took along (discardFolder). Returns the account the app's own work
+   * moved to. From its first step to its last nothing starts on the account. Once its work has moved the account is
+   * removed, whatever becomes of its folder.
+   */
+  async remove(id: string): Promise<{ movedTo: string }> {
+    const account = claudeAccounts.get(this.db, id);
+    if (account.kind === "cli") throw new Error("The existing CLI login can't be removed.");
+    if (this.removing.has(id)) throw new Error(`“${account.name}” is already being removed.`);
+    if (this.signingIn(id)) throw new Error("Finish or cancel this account's sign-in before removing it.");
+    this.removing.add(id);
+    try {
+      await this.retireIdle(id);
+      if (this.busy(id) || this.signingIn(id)) throw new Error("Finish this account's active sessions before removing it.");
+      // Refused before Claude signs it out, when no account is left to take its work.
+      removalTarget(this.db, id);
+      const folder = this.ownFolder(account);
+      if (folder !== null && existsSync(folder)) await this.signOut(account, folder);
+      const movedTo = removeAccount(this.db, id);
+      this.errors.delete(id);
+      this.generations.delete(id);
+      this.status.clear();
+      this.changed(id);
+      if (folder !== null) await this.discardFolder(id, folder);
+      return { movedTo };
+    } finally {
+      this.removing.delete(id);
+    }
   }
 
-  /** Closes every account's idle Claude sessions, so each starts again with what Settings now says. */
-  retireIdleSessions(): void {
-    for (const account of claudeAccounts.list(this.db)) void this.retireIdle(account.id).catch(() => undefined);
+  /** Finishes removals a quit or a failed delete left a folder from. */
+  async sweepRemoved(): Promise<void> {
+    for (const id of claudeAccounts.removed(this.db)) {
+      const folder = this.managedFolder(id);
+      if (!this.removing.has(id) && existsSync(folder)) await this.discardFolder(id, folder);
+    }
+  }
+
+  /**
+   * A removed account's folder goes, once the sessions of the conversations that went on with another account are in
+   * that account's folder. One that can't be handed over keeps the folder, and with it the session, for the next start
+   * to try again.
+   */
+  private async discardFolder(id: string, folder: string): Promise<void> {
+    try {
+      for (const { sessionId, accountId } of claudeAccounts.sessionsElsewhere(this.db, id)) await handOverSession(folder, this.directory(claudeAccounts.get(this.db, accountId)), sessionId);
+      // A file another process still holds open, as on Windows, is often free a moment later.
+      await rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+    } catch (error) {
+      this.log.warn(`the folder of the removed Claude account ${id} stays until the next start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Claude signs the account in `folder` out itself; OpenOrc never writes Claude's keychain. Until it has, nothing is
+   * removed: without its folder, a login Claude kept elsewhere would have nothing left to sign it out. A sign-out Claude
+   * refuses is still done when Claude then says the folder holds no login, as one whose sign-in never finished.
+   */
+  private async signOut(account: ClaudeAccount, folder: string): Promise<void> {
+    const snapshot = this.snapshot();
+    try {
+      const launch = captureLaunchEnvironment("claude", { ...snapshot, env: Object.freeze(ownLogin(snapshot.env, folder)) });
+      const auth = (args: string[], timeout: number) => {
+        const command = launchCommand(launch.binary, ["--setting-sources", "user", "auth", ...args]);
+        return promisify(execFile)(command.file, command.args, { ...command.options, env: { ...launch.env }, cwd: os.tmpdir(), timeout, maxBuffer: 64 * 1024 });
+      };
+      await auth(["logout"], SIGN_OUT_TIMEOUT).catch(async (refused: unknown) => {
+        // Read from what Claude printed: it may answer in JSON and still exit with an error for a folder with no login.
+        const answer = await auth(["status", "--json"], STATUS_TIMEOUT).catch((failed: { stdout?: unknown }) => ({ stdout: failed.stdout }));
+        if (signedInAnswer(answer.stdout) !== false) throw refused;
+      });
+    } catch (error) {
+      throw new Error(`Claude couldn't sign “${account.name}” out, so nothing was removed: ${signOutFailure(error)}`);
+    }
+  }
+
+  /** An added account's folder, only ever one directly in OpenOrc's accounts folder, which removal may delete. */
+  private ownFolder(account: ClaudeAccount): string | null {
+    const folder = this.directory(account);
+    return account.kind === "managed" && path.dirname(folder) === path.join(this.dataDir, "claude-accounts") && path.basename(folder) === account.id ? folder : null;
+  }
+
+  /** Where an added account's folder is, or was. */
+  private managedFolder(id: string): string {
+    return path.join(this.dataDir, "claude-accounts", id);
+  }
+
+  private signingIn(id: string): boolean {
+    return this.logins.has(id) || this.startingLogins.has(id);
   }
 
   async login(id: string): Promise<{ started: boolean }> {
@@ -337,6 +510,18 @@ export class ClaudeAccountService {
   }
 
   /**
+   * The folder a run on the account reads and writes Claude's sessions in. Asked with a session the account recorded
+   * before it was removed, the folder of the account the session's conversation went on with, where removal put it.
+   */
+  claudeFolder(id: string, sessionId?: string): string {
+    if (sessionId === undefined || claudeAccounts.has(this.db, id)) return claudeConfigDir(undefined, this.environment(this.snapshot(), id).env);
+    // Its own folder still answers while removal is handing its sessions over, or could not.
+    const kept = [...claudeAccounts.list(this.db).map((account) => this.directory(account)), this.managedFolder(id)].find((folder) => holdsSession(folder, sessionId));
+    if (!kept) throw new Error("This part of the conversation ran on a Claude account that was removed, and its Claude session went with the account.");
+    return kept;
+  }
+
+  /**
    * While accounts are kept separate, the paths a run on this account keeps its file tools out of: the other accounts'
    * own, the folders of their Orclings, and OpenOrc's database and provider logs, which hold every account's work.
    */
@@ -362,7 +547,7 @@ export class ClaudeAccountService {
   }
 
   private directory(account: ClaudeAccount): string {
-    return account.kind === "managed" ? path.join(this.dataDir, "claude-accounts", account.id) : this.snapshot().env["CLAUDE_CONFIG_DIR"] || path.join(os.homedir(), ".claude");
+    return account.kind === "managed" ? this.managedFolder(account.id) : this.snapshot().env["CLAUDE_CONFIG_DIR"] || path.join(os.homedir(), ".claude");
   }
 
   private invalidate(id: string, credentialsChanged = false): void {
@@ -386,10 +571,12 @@ export class ClaudeAccountService {
     try {
       const launch = captureLaunchEnvironment("claude", this.environment(snapshot, account.id));
       const command = launchCommand(launch.binary, ["--setting-sources", "user", "auth", "status", "--json"]);
-      const { stdout } = await promisify(execFile)(command.file, command.args, { ...command.options, env: { ...launch.env }, cwd: os.tmpdir(), timeout: 8000, maxBuffer: 64 * 1024 });
+      const { stdout } = await promisify(execFile)(command.file, command.args, { ...command.options, env: { ...launch.env }, cwd: os.tmpdir(), timeout: STATUS_TIMEOUT, maxBuffer: 64 * 1024 });
       const result = authStatus.parse(JSON.parse(stdout));
       return { status: result.loggedIn ? "ready" : "signed_out", email: result.email ?? null, organization: result.orgName ?? null, message: this.errors.get(account.id) ?? null };
-    } catch {
+    } catch (error) {
+      // Signing in again would not help: the account can't run until the CLI login's settings file is fixed.
+      if (error instanceof SharedSettingsError) return { ...disconnected, status: "unavailable", message: error.message };
       return {
         ...disconnected,
         status: snapshot.binaries.claude ? "signed_out" : "unavailable",

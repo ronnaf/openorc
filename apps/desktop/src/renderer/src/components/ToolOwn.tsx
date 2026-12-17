@@ -19,6 +19,7 @@ import { Globe } from "./icons";
 import { WorkingCube } from "./OpenOrcMark";
 import { ThreadLink, ThreadRichText } from "./ThreadImages";
 import "./ToolOwn.css";
+import { MoreLines } from "./MoreLines";
 
 /** Rows a list shows before the rest wait behind a count. */
 const ROWS = 4;
@@ -104,9 +105,9 @@ function Rows<T>({ items, noun, empty, children }: { items: T[]; noun: readonly 
     <>
       <ul className="own-rows">{shown.map(children)}</ul>
       {rest > 0 ? (
-        <button type="button" className="work-more own-more" onClick={() => setAll(true)}>
+        <MoreLines className="work-more own-more" onPress={() => setAll(true)}>
           {rest} more {noun[rest === 1 ? 0 : 1]}
-        </button>
+        </MoreLines>
       ) : null}
     </>
   );
@@ -216,9 +217,9 @@ function Words({ text, plain = false }: { text: string; plain?: boolean }) {
     return (
       <div className="own-words">
         <p className="own-fold">{oneLine(text)}</p>
-        <button type="button" className="work-more" onClick={() => setAll(true)}>
+        <MoreLines className="work-more" onPress={() => setAll(true)}>
           Show all
-        </button>
+        </MoreLines>
       </div>
     );
   if (plain) return <p className="own-plain">{text}</p>;

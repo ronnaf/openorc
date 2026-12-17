@@ -1,4 +1,4 @@
-import { attachmentName, foldsWords, noticeFrom, oneLine, quoteRuns, type NoticeFrom } from "@openorc/client";
+import { attachmentName, noticeFrom, quoteRuns, type NoticeFrom } from "@openorc/client";
 import { hostedFileReference } from "@openorc/protocol";
 import { router } from "expo-router";
 import { memo, useContext, useMemo } from "react";
@@ -14,9 +14,12 @@ import { runBlock, useRunRead } from "../run-read";
 import { useOpen } from "./disclosure";
 import { openProof } from "./open-sheet";
 import { messagePieces } from "./markdown-chunks";
+import { HeldWords } from "./held-words";
 import { Markdown } from "./Markdown";
+import { toneLineHeight } from "./markdown-style";
 import { Passage } from "./quoting";
 import { replySegments } from "./reply-images";
+import { More } from "./sheet-parts";
 import type { ReplyProof } from "./reply-proof";
 import type { MessageBlock, PieceSource } from "./rows";
 import { TranscriptPressable } from "./TranscriptPressable";
@@ -118,7 +121,7 @@ function NotSent({ id, reason }: { id: string; reason: string }) {
 export const Notice = memo(function Notice({ block }: { block: MessageBlock }) {
   const from = useMemo(() => noticeFrom(block.text), [block.text]);
   return (
-    <View className="flex-row items-start gap-2.5 rounded-xl bg-surface-2 px-3.5 py-3">
+    <View className="flex-row items-start gap-2.5 rounded-xl bg-plane-fill px-3.5 py-3">
       <View className="mt-0.5">
         <WorkMessage size={16} className="text-ink-4" />
       </View>
@@ -133,34 +136,30 @@ function Told({ id, text }: { id: string; text: string }) {
   const details = rest.join("\n").trim();
   return (
     <>
-      <Text prose className="text-ink-2">
+      <Text prose className="leading-5.5 text-ink-2">
         {head}
       </Text>
       {details && open ? (
-        <Text prose className="text-ink-3">
+        <Text prose className="leading-5.5 text-ink-3">
           {details}
         </Text>
       ) : null}
-      {details ? <Fold open={open} onPress={() => setOpen(!open)} labels={["Show details", "Hide details"]} /> : null}
+      {details ? <More label={open ? "Hide details" : "Show details"} up={open} expanded={open} onPress={() => setOpen(!open)} className="-my-2.5" /> : null}
     </>
   );
 }
 
+/** How many lines of a message from another thread show before it folds, as the desktop's. */
+const NOTICE_LINES = 5;
+
 /** A message from another thread: short ones whole, long ones by their first lines until asked for. */
 function Received({ id, from }: { id: string; from: NoticeFrom }) {
-  const [all, setAll] = useOpen(`notice:${id}`, false);
-  const folds = foldsWords(from.text);
   return (
     <>
       <Sender name={from.name} lead={from.lead} threadId={from.threadId} />
-      {folds && !all ? (
-        <Text prose numberOfLines={4} className="text-ink-3">
-          {oneLine(from.text)}
-        </Text>
-      ) : (
+      <HeldWords id={`notice:${id}`} lines={NOTICE_LINES} lineHeight={toneLineHeight("note")} on="plane-fill" more="Show all">
         <Markdown text={from.text} streaming={false} tone="note" />
-      )}
-      {folds ? <Fold open={all} onPress={() => setAll(!all)} labels={["Show all", "Show less"]} /> : null}
+      </HeldWords>
     </>
   );
 }
@@ -174,17 +173,11 @@ function Sender({ lead, name, threadId }: { lead: string; name: string; threadId
   );
   if (!threadId) return words;
   return (
-    <TranscriptPressable accessibilityRole="button" onPress={() => router.push({ pathname: "/thread/[id]", params: { id: threadId } })} className="self-start active:opacity-60">
+    // Its touch room reaches over the card's top and the gap below as padding, so the line keeps its own height and a
+    // head that wraps grows rather than running into the words under it.
+    <TranscriptPressable accessibilityRole="button" onPress={() => router.push({ pathname: "/thread/[id]", params: { id: threadId } })} className="-my-3 self-start py-3 active:opacity-60">
       {words}
     </TranscriptPressable>
-  );
-}
-
-function Fold({ open, onPress, labels }: { open: boolean; onPress: () => void; labels: [closed: string, opened: string] }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onPress} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }} className="self-start active:opacity-60">
-      <Text className="text-sm text-ink-4">{labels[open ? 1 : 0]}</Text>
-    </Pressable>
   );
 }
 

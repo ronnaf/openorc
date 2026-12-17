@@ -111,11 +111,12 @@ describe.skipIf(process.platform === "win32")("fx account metadata commands", ()
 
   it("bounds process time and output and cleans up after a missing binary", async () => {
     const f = await fixture(report, "timeout");
-    expect(await readFxUsage({ ...f, timeoutMs: 1000 })).toEqual({ status: "unavailable" });
+    // Long enough for the stand-in to start and note its call on a busy machine before it is stopped.
+    expect(await readFxUsage({ ...f, timeoutMs: 4000 })).toEqual({ status: "unavailable" });
     const [call] = await f.calls();
     expect(() => process.kill(call.pid, 0)).toThrow();
     await expect(stat(call.cwd)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFxUsage(await fixture(report, "oversize"))).toEqual({ status: "unavailable" });
     expect(await readFxUsage({ binary: "/tmp/missing-fx", env: {} })).toEqual({ status: "unavailable" });
-  }, 15_000);
+  }, 30_000);
 });

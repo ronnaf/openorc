@@ -1,10 +1,9 @@
 ---
 /**
- * The task view (TaskView.tsx, TaskDocument.tsx): the crumbs on the top line with the task's status mark and the
- * person's Orcling at its end, the tab track, the scrolling document in the slot, and the footer. The task waits in the
- * backlog until its work starts, then runs in its own worktree on `branch`.
+ * The task view (TaskView.tsx, TaskDocument.tsx): the crumbs on the top line with the task's status mark, the tab
+ * track, the scrolling document in the slot, and the footer. The task waits in the backlog until its work starts, then
+ * runs in its own worktree on `branch`.
  */
-import OrclingFace from "./OrclingFace.astro";
 import ProductIcon from "./ProductIcon.astro";
 import StatusMark from "./StatusMark.astro";
 import { project } from "../../data/hero/workspace";
@@ -35,9 +34,6 @@ const tabs = ["Overview", "Activity", "Changes", "Commits", "Memory"];
         <StatusMark status="in_progress" {...started} />
         <span class="hs-title">{title}</span>
       </span>
-    </span>
-    <span class="hs-header-actions" aria-hidden="true">
-      <span class="hs-round"><OrclingFace /></span>
     </span>
   </header>
   <nav class="hs-task-tabs">

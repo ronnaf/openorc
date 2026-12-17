@@ -1,5 +1,6 @@
 import type { Db } from "./database.js";
 import { retiredTeams, retiredThreadIds } from "./retired-teams.js";
+import { rewinds } from "./rewinds.js";
 import { arrivingThreadIds, VISIBLE } from "./thread-visible.js";
 import { THREAD_CHILD_PAGE, type RpcParams } from "@openorc/protocol";
 
@@ -102,6 +103,6 @@ export function threadListStatement(
   query: { where: readonly string[]; args: readonly (string | number)[]; order: string; limit: string },
 ): { sql: string; args: (string | number)[] } {
   if (!filter.includeChildren) return { sql: `SELECT * FROM threads WHERE ${[VISIBLE, ...query.where].join(" AND ")} ORDER BY ${query.order}${query.limit}`, args: [...query.args] };
-  const tree = threadTreeArgs({ ...filter, retiredIds: [...retiredTeams.threadIds(db), ...arrivingThreadIds(db)] });
+  const tree = threadTreeArgs({ ...filter, retiredIds: [...retiredTeams.threadIds(db), ...arrivingThreadIds(db), ...rewinds.rewoundSubagents(db)] });
   return { sql: threadTreeSql([TREE_VISIBLE, ...query.where].join(" AND "), query.order, query.limit), args: [...tree, ...query.args] };
 }

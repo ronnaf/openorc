@@ -47,7 +47,11 @@ it("keeps an organization's cards by status on a board this computer keeps", () 
 it("puts a card dropped on a column in it when the board keeps that kind of task, else at the column's stage", () => {
   const [, , review] = taskBoardColumns([], board, "online");
   expect(boardMove(online("a"), review!, "online")).toEqual({ columnId: "code-review" });
-  expect(boardMove(local("b"), review!, "online")).toEqual({ status: "in_progress" });
+  // This computer's card on an organization's board takes the stage alone: its project's own columns are not on that board.
+  expect(boardMove(local("b"), review!, "online")).toEqual({ status: "in_progress", columnId: null });
+  // Dropped on another column of the stage it has, it keeps its own project's column.
+  expect(boardMove(local("c", { status: "in_progress", columnId: "its-own" }), review!, "online")).toEqual({ status: "in_progress" });
+  expect(boardMove(local("b"), taskBoardColumns([], [], "local")[1]!, "local")).toEqual({ status: "in_progress" });
   expect(boardMove(online("a"), review!, "local")).toEqual({ status: "in_progress" });
   const [statuses] = taskBoardColumns([], [], "online");
   expect(boardMove(online("a"), statuses!, "online")).toEqual({ status: "backlog" });
@@ -79,4 +83,15 @@ it("asks for someone to run a team column's agent only for an unassigned team ca
   expect(asksForRunner(unassigned, paused!, true)).toBe(false);
   const [, build] = taskBoardColumns([], board, "online");
   expect(asksForRunner(unassigned, build!, true)).toBe(false);
+});
+
+it("gives two columns not saved yet, at one stage, their own ids", () => {
+  const ids = taskBoardColumns(
+    [],
+    [
+      { name: "Build", stage: "in_progress" },
+      { name: "New column", stage: "in_progress" },
+    ],
+  ).map((each) => each.id);
+  expect(new Set(ids).size).toBe(2);
 });

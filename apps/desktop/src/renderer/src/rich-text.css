@@ -86,7 +86,9 @@
 .prose-chat a:hover {
   text-decoration-color: currentColor;
 }
-.prose-chat :not(pre) > code {
+/* Inline code, in a reply and in the agent's words drawn outside one (CodeWords). */
+.prose-chat :not(pre) > code,
+.inline-code {
   font-size: 0.86em;
   padding: 2px 5px;
   border-radius: var(--radius-sm);

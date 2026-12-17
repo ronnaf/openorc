@@ -1,7 +1,7 @@
 import type { AssetRef, HostedFileScope, TeamChatFile } from "@openorc/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useState } from "react";
-import { Image, Keyboard, Pressable, View } from "react-native";
+import { Image, Keyboard, Pressable, View, type DimensionValue } from "react-native";
 import { assetUri, chatFileUri, cloud, cloudFileUri, threadFileUri, useLinkRead } from "../client";
 import { CloudFileScopeContext } from "../cloud/cloud-files";
 import { useOwnCloud } from "../cloud/use-own-cloud";
@@ -18,10 +18,14 @@ export const isImagePath = (path: string) => IMAGE_PATH.test(path);
 /** An image the transcript names, fetched from the Mac once and kept on the phone; `key` is the ref. */
 const readAsset = (key: string) => assetUri(JSON.parse(key) as AssetRef);
 
-/** Tall screenshots stop at 3:4 and wide ones at 21:9, so one image never fills the screen or shrinks to a strip. */
-const ASPECT = { tallest: 3 / 4, widest: 21 / 9 };
+/**
+ * An agent's image stands no taller than the desktop's, so a tall one is a tile beside the column rather than a page
+ * of it, and a wide one fits inside a 21:9 frame rather than shrinking to a strip.
+ */
+const TALLEST = 320;
+const WIDEST = 21 / 9;
 
-/** An image's width over its height once it has loaded, held between the tallest and widest a tile takes. */
+/** An image's width over its height once it has loaded. */
 function useAspect(uri: string | null): number | null {
   const [aspect, setAspect] = useState<number | null>(null);
   useEffect(() => {
@@ -29,7 +33,7 @@ function useAspect(uri: string | null): number | null {
     let current = true;
     Image.getSize(
       uri,
-      (width, height) => current && height > 0 && setAspect(Math.min(ASPECT.widest, Math.max(ASPECT.tallest, width / height))),
+      (width, height) => current && height > 0 && setAspect(width / height),
       () => undefined,
     );
     return () => {
@@ -77,19 +81,25 @@ function cloudLoaded(uri: string | undefined, failed: boolean): Loaded {
   return failed ? { state: "failed" } : { state: "loading" };
 }
 
+/**
+ * An agent's image at its own shape, as wide as the column allows and no taller than `TALLEST`, so the frame hugs the
+ * picture. Until the column is measured it takes the column's width.
+ */
+function frame(aspect: number | null, column: number): { width: DimensionValue; height?: number; aspectRatio?: number } {
+  const shape = Math.min(WIDEST, aspect ?? 16 / 9);
+  if (!column) return { width: "100%", aspectRatio: shape };
+  const width = Math.min(column, TALLEST * shape);
+  return { width, height: width / shape };
+}
+
 function Tile({ loaded, label, compact }: { loaded: Loaded; label: string; compact: boolean }) {
   const [open, setOpen] = useState(false);
+  const [column, setColumn] = useState(0);
   const aspect = useAspect(loaded.state === "ready" ? loaded.value : null);
   // A prompt's thumbnail is a 72 pt square; an agent's image takes the column at its own shape, within reason.
-  const size = compact ? { width: 72, height: 72 } : { width: "100%" as const, aspectRatio: aspect ?? 16 / 9 };
-  if (loaded.state !== "ready")
-    return (
-      <View className="items-center justify-center rounded-xl bg-surface-2 px-6" style={size}>
-        {loaded.state === "failed" ? <Text className="text-center text-xs text-ink-4">{loaded.reason === OLDER_MAC_IMAGE ? OLDER_MAC_IMAGE : "Image unavailable"}</Text> : null}
-      </View>
-    );
-  return (
-    <>
+  const size = compact ? { width: 72, height: 72 } : frame(aspect, column);
+  const tile =
+    loaded.state === "ready" ? (
       <Pressable
         accessibilityRole="imagebutton"
         accessibilityLabel={label}
@@ -101,8 +111,18 @@ function Tile({ loaded, label, compact }: { loaded: Loaded; label: string; compa
         style={size}
       >
         <Image source={{ uri: loaded.value }} accessibilityIgnoresInvertColors style={{ width: "100%", height: "100%" }} resizeMode={compact ? "cover" : "contain"} />
+        {/* An edge over the picture, so a light one still reads as a picture on the light ground. */}
+        <View pointerEvents="none" className="absolute inset-0 rounded-xl border border-line" />
       </Pressable>
-      {open ? <ImageViewer uri={loaded.value} label={label} onClose={() => setOpen(false)} /> : null}
+    ) : (
+      <View className="items-center justify-center rounded-xl bg-surface-2 px-6" style={size}>
+        {loaded.state === "failed" ? <Text className="text-center text-xs text-ink-4">{loaded.reason === OLDER_MAC_IMAGE ? OLDER_MAC_IMAGE : "Image unavailable"}</Text> : null}
+      </View>
+    );
+  return (
+    <>
+      {compact ? tile : <View onLayout={(event) => setColumn(event.nativeEvent.layout.width)}>{tile}</View>}
+      {open && loaded.state === "ready" ? <ImageViewer uri={loaded.value} label={label} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }

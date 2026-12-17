@@ -4,6 +4,7 @@ import { ComputerClient } from "./computer-client";
 import { PreviewClient } from "./preview-client";
 import { PresenceClient } from "./presence";
 import { DownloadClient } from "./download";
+import { CanvasPictureClient } from "./canvas-picture";
 import { windowPorts, type WindowPort } from "./reply";
 import { coreLogPath, recordUncaughtErrors } from "../shared/crash-log";
 import { join } from "node:path";
@@ -51,9 +52,10 @@ interface MainClients {
   preview: PreviewClient;
   presence: PresenceClient;
   downloads: DownloadClient;
+  pictures: CanvasPictureClient;
 }
 
-function coreOptions(host: CoreHost, transport: Transport, { secrets, browser, computer, preview, presence, downloads }: MainClients): OpenOrcOptions {
+function coreOptions(host: CoreHost, transport: Transport, { secrets, browser, computer, preview, presence, downloads, pictures }: MainClients): OpenOrcOptions {
   return {
     browser: browser.execute,
     computer: computer.run,
@@ -70,6 +72,7 @@ function coreOptions(host: CoreHost, transport: Transport, { secrets, browser, c
     automationSecrets: secrets.store("automation.secrets"),
     presence: presence.inUse,
     chooseDownload: downloads.choose,
+    canvasPicture: pictures.draw,
     openBrowser: (url) => host.post({ type: "open-browser", url }),
     // The embedding model runs in its own thread, so loading it and embedding memories never stall the core.
     embedder: new WorkerEmbedder(() => new Worker(join(host.workerDir, "embedder-worker.mjs"), { workerData: { cacheDir: host.dataDir } })),
@@ -122,6 +125,7 @@ class CoreServer implements CoreSession {
       preview: new PreviewClient(host.post),
       presence: new PresenceClient(host.post),
       downloads: new DownloadClient(host.post),
+      pictures: new CanvasPictureClient(host.post),
     };
     const transport: Transport = {
       push: (message) => {
@@ -209,8 +213,7 @@ class CoreServer implements CoreSession {
   }
 
   receive(message: unknown): boolean {
-    const { browser, computer, preview, presence, secrets, downloads } = this.clients;
-    if (browser.receive(message) || computer.receive(message) || preview.receive(message) || presence.receive(message) || secrets.receive(message) || downloads.receive(message)) return true;
+    if (Object.values(this.clients).some((client) => client.receive(message))) return true;
     const { type, id, purpose } = (message && typeof message === "object" ? message : {}) as { type?: unknown; id?: unknown; purpose?: unknown };
     if (type === "update:prepare" && typeof id === "string") void this.prepareClose(id, purpose === "switch" ? "switch" : "update");
     else if (type === "shutdown") void this.shutdown();

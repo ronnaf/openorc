@@ -1,4 +1,4 @@
-import { createOutbox, createThreadStarts, type Outgoing, type OutboxStore } from "@openorc/client";
+import { createOutbox, createThreadStarts, type Outgoing, type OutboxStore, type StartStore, type TakenBack } from "@openorc/client";
 import type { OnlineTaskThreadDraft, SpacesStatus } from "@openorc/protocol";
 import { createContext } from "react";
 import { gateIdentity } from "./organization-access-store";
@@ -72,8 +72,34 @@ export const recoveryStore: OutboxStore<SentDraft> = {
 
 export const outbox = createOutbox(recoveryStore);
 
+const startPrefix = "openorc.starts.";
+
+/** The starts this Mac's windows have on their way, a record each, which the window sending one holds until it settles. */
+const startStore: StartStore<SentDraft> = {
+  read() {
+    const saved: TakenBack<SentDraft>[] = [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(startPrefix)) continue;
+      try {
+        const start: TakenBack<SentDraft> | null = JSON.parse(localStorage.getItem(key) ?? "null");
+        if (start && key === startPrefix + start.threadId && typeof start.draft?.text === "string") saved.push(start);
+      } catch {
+        // A damaged record must not hide the others.
+      }
+    }
+    return saved;
+  },
+  put: (start) => localStorage.setItem(startPrefix + start.threadId, JSON.stringify(start)),
+  remove: (threadId) => localStorage.removeItem(startPrefix + threadId),
+  exclusive(threadId, action, wait) {
+    if (navigator.locks) void navigator.locks.request(startPrefix + threadId, { ifAvailable: !wait }, (lock) => (lock ? action() : undefined));
+    else void action();
+  },
+};
+
 /** The threads this window is starting, each shown from what it sent until the Mac holds it. */
-export const starts = createThreadStarts(outbox, () => crypto.randomUUID(), conversationDraftKey);
+export const starts = createThreadStarts(outbox, () => crypto.randomUUID(), conversationDraftKey, startStore);
 
 type StorageKeys = { keys(): string[]; removeItem(key: string): void };
 

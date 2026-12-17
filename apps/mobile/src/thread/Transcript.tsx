@@ -5,23 +5,26 @@ import type { ThreadNote } from "@openorc/protocol";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { Pressable, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { useAnimatedStyle, useReducedMotion, type SharedValue } from "react-native-reanimated";
+import Animated, { Extrapolation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowDown } from "../generated/icons";
+import { motion } from "../generated/tokens";
 import { arrive } from "../ui/motion";
 import { useMeasuredSides, usePaneWidth } from "../ui/pane";
+import { FADE, HeadFade } from "../ui/ScrollFade";
 import { WorkingMark } from "../ui/StateMark";
 import { Text } from "../ui/Text";
-import { AgentPresence } from "./AgentPresence";
 import { newArrivals, useArrival } from "./arrivals";
 import { countArrivals } from "./perf-probe";
 import { Card, RevealCard } from "./cards";
+import { FOLD_MS } from "./fold";
 import { FOLLOW_REACH, useFollowEnd, type ScrollPosition } from "./follow-end";
 import { Notice, Prompt, Reply } from "./messages";
 import { notePlaces } from "./note-places";
 import { NoteRow } from "./NoteRow";
 import { emptyRowMemo, endMark, fixedHeight, isNews, transcriptRows, unsentRows, withWaitingApprovals, type EndMark, type Row } from "./rows";
 import { AuthorsContext } from "./thread-authors";
+import { ReaderFold } from "./TranscriptPressable";
 import { TurnEnd } from "./TurnEnd";
 import { TurnHead, WaitingHead } from "./TurnHead";
 import { WebKitWarmUp } from "./VisualizationFrame";
@@ -64,12 +67,12 @@ function useOlderPages(
 }
 
 /** The conversation's rows: its turns with their names and notes, then what waits on the person outside it. */
-function useRows(blocks: Block[], { live, working }: { live: boolean; working: boolean }, runId: string, waiting: readonly WaitingApproval[], notes: readonly ThreadNote[]): Row[] {
+function useRows(blocks: Block[], live: boolean, runId: string, waiting: readonly WaitingApproval[], notes: readonly ThreadNote[]): Row[] {
   const memo = useRef(emptyRowMemo());
   const voices = useContext(VoicesContext);
   const senders = useContext(AuthorsContext);
   const places = useMemo(() => notePlaces(blocks, notes), [blocks, notes]);
-  const conversation = useMemo(() => transcriptRows(blocks, { live, working }, runId, memo.current, { voices, senders }, places), [blocks, live, working, runId, voices, senders, places]);
+  const conversation = useMemo(() => transcriptRows(blocks, { live }, runId, memo.current, { voices, senders }, places), [blocks, live, runId, voices, senders, places]);
   return useMemo(() => withWaitingApprovals(conversation, waiting), [conversation, waiting]);
 }
 
@@ -136,8 +139,6 @@ function RowView({ row }: { row: Row }): ReactElement | null {
       return <VisualizationRow row={row} />;
     case "end":
       return <TurnEnd row={row} />;
-    case "presence":
-      return <AgentPresence working={row.working} />;
     case "note":
       return <NoteRow note={row.note} />;
   }
@@ -236,8 +237,6 @@ export interface TranscriptProps {
   blocks: Block[];
   /** The newest turn may still run. */
   live: boolean;
-  /** The thread is busy, its agent's presence with it. */
-  working: boolean;
   runId: string;
   hasOlder: boolean;
   loadOlder: () => void;
@@ -272,7 +271,6 @@ const NO_NOTES: readonly ThreadNote[] = [];
 export function Transcript({
   blocks,
   live,
-  working,
   runId,
   hasOlder,
   loadOlder,
@@ -287,7 +285,7 @@ export function Transcript({
   onNotesSeen,
   mention = null,
 }: TranscriptProps) {
-  const rows = useRows(blocks, { live, working }, runId, waiting, notes);
+  const rows = useRows(blocks, live, runId, waiting, notes);
   const { frames, place, placeAtRest, warm } = useFramePlacement(rows, listRef, hasOlder);
   const arrivals = useArrivals(rows, filled);
   const lookForNotes = useNotesOnScreen(rows, listRef, onNotesSeen);
@@ -297,15 +295,17 @@ export function Transcript({
   if (following) seen.current = end;
 
   const nearStart = useRef(false);
+  const scrollY = useSharedValue(0);
   const follow = useFollowEnd(listRef, followKey, onFollow);
   const onScroll = useCallback(
     ({ nativeEvent }: { nativeEvent: ScrollPosition }) => {
+      scrollY.value = nativeEvent.contentOffset.y;
       nearStart.current = nativeEvent.contentOffset.y < nativeEvent.layoutMeasurement.height;
       if (follow.scrolled(nativeEvent)) place();
       else placeAtRest();
       lookForNotes();
     },
-    [follow, place, placeAtRest, lookForNotes],
+    [scrollY, follow, place, placeAtRest, lookForNotes],
   );
   const settle = useCallback(
     (event: { nativeEvent: ScrollPosition }) => {
@@ -325,27 +325,32 @@ export function Transcript({
   const loaded = useEndAcrossWidths(following, listRef, place);
 
   const reveal = useCardReveal(rows, listRef);
+  const { held, fold } = useHeldPlace(onFollow);
 
   return (
     <View className="flex-1">
-      <RevealCard.Provider value={reveal}>
-        <FrameWindowContext.Provider value={frames}>
-          <RowList
-            rows={rows}
-            arrivals={arrivals}
-            hasOlder={hasOlder}
-            filled={filled}
-            following={following}
-            loadOlder={loadOlder}
-            composerInset={composerInset}
-            listRef={listRef}
-            onScroll={onScroll}
-            onGrab={follow.grabbed}
-            onSettle={settle}
-            onLoad={loaded}
-          />
-        </FrameWindowContext.Provider>
-      </RevealCard.Provider>
+      <ReaderFold.Provider value={fold}>
+        <RevealCard.Provider value={reveal}>
+          <FrameWindowContext.Provider value={frames}>
+            <RowList
+              rows={rows}
+              arrivals={arrivals}
+              hasOlder={hasOlder}
+              filled={filled}
+              following={following}
+              held={held}
+              loadOlder={loadOlder}
+              composerInset={composerInset}
+              listRef={listRef}
+              onScroll={onScroll}
+              onGrab={follow.grabbed}
+              onSettle={settle}
+              onLoad={loaded}
+            />
+          </FrameWindowContext.Provider>
+        </RevealCard.Provider>
+      </ReaderFold.Provider>
+      <TopEdge scrollY={scrollY} />
       {warm ? <WebKitWarmUp /> : null}
       {showNew ? <NewChip composerInset={composerInset} onPress={toEnd} /> : null}
     </View>
@@ -358,6 +363,8 @@ interface RowListProps {
   hasOlder: boolean;
   filled: boolean;
   following: boolean;
+  /** The reader moved a fold: rows do not keep their place for it (see `useHeldPlace`). */
+  held: boolean;
   loadOlder: () => void;
   composerInset: SharedValue<number>;
   listRef: RefObject<LegendListRef | null>;
@@ -368,12 +375,52 @@ interface RowListProps {
   onLoad: () => void;
 }
 
+/**
+ * How the rows keep their place: as older pages arrive above, and as a row's size settles, the first whole row in view
+ * stays where it was. Held, a row's new size moves only what follows it.
+ */
+const KEEP_PLACE = { data: true } as const;
+const HOLD_PLACE = { data: true, size: false } as const;
+/** How long a fold the reader moves holds the rows: the longest a fold moves, then a beat for the list's last layout. */
+const HOLD_MS = FOLD_MS + motion.duration.quick;
+
+/**
+ * Folds the reader opens or closes. The list keeps its first whole row in place as rows change size, so a row whose
+ * top is out of view would grow up past the line the reader pressed, or close down onto it; for the fold's moves the
+ * rows hold, and it opens and closes under the reader's finger. Opening also lets go of the end.
+ */
+function useHeldPlace(onFollow: (following: boolean) => void) {
+  const [held, setHeld] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const fold = useCallback(
+    (opening: boolean) => {
+      if (opening) onFollow(false);
+      setHeld(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setHeld(false), HOLD_MS);
+    },
+    [onFollow],
+  );
+  return { held, fold };
+}
+
+/** Once the rows scroll under the header, they fade into the ground at its edge, coming in over the first points of scroll. */
+function TopEdge({ scrollY }: { scrollY: SharedValue<number> }) {
+  const shown = useAnimatedStyle(() => ({ opacity: interpolate(scrollY.value, [0, FADE], [0, 1], Extrapolation.CLAMP) }));
+  return (
+    <Animated.View pointerEvents="none" className="absolute inset-x-0 top-0" style={[{ height: FADE }, shown]}>
+      <HeadFade />
+    </Animated.View>
+  );
+}
+
 const keyOf = (row: Row) => row.key;
 const kindOf = (row: Row) => row.kind;
 const footer = <View className="h-4" />;
 
 /** The list itself, which renders only when its rows or its place change: a streamed word reaches only its piece. */
-const RowList = memo(function RowList({ rows, arrivals, hasOlder, filled, following, loadOlder, composerInset, listRef, onScroll, onGrab, onSettle, onLoad }: RowListProps) {
+const RowList = memo(function RowList({ rows, arrivals, hasOlder, filled, following, held, loadOlder, composerInset, listRef, onScroll, onGrab, onSettle, onLoad }: RowListProps) {
   const insets = useSafeAreaInsets();
   const renderItem = useCallback(({ item }: { item: Row }) => <ListRow row={item} arrivals={arrivals} />, [arrivals]);
   const alwaysRender = useMemo(() => ({ keys: unsentRows(rows) }), [rows]);
@@ -393,10 +440,12 @@ const RowList = memo(function RowList({ rows, arrivals, hasOlder, filled, follow
       drawDistance={600}
       initialScrollAtEnd
       alignItemsAtEnd
-      // At once: LegendList's animated keeping shows the list's top for a moment when a new run's first rows land.
-      maintainScrollAtEnd={following ? { animated: false } : false}
+      // At once: LegendList's animated keeping shows the list's top for a moment when a new run's first rows land. Not
+      // while a fold the reader moves holds the rows: its keeping lands a frame behind the rows, so the end would dip
+      // as a fold closes, where the scroll view's own hold on its end moves with them.
+      maintainScrollAtEnd={following && !held ? { animated: false } : false}
       maintainScrollAtEndThreshold={following ? FOLLOW_REACH : undefined}
-      maintainVisibleContentPosition={{ data: true }}
+      maintainVisibleContentPosition={held ? HOLD_PLACE : KEEP_PLACE}
       onStartReached={hasOlder ? loadOlder : undefined}
       onStartReachedThreshold={1}
       onScroll={onScroll}

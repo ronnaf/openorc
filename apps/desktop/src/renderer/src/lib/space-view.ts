@@ -159,6 +159,10 @@ function destination(value: unknown, inventory: SpaceInventory): Route | null {
       return peopleRoute(value, inventory);
     case "team-chat":
       return chatRoute(value, inventory);
+    // An automation's page comes back as the list it opened from: it may be gone, and a new one was never kept.
+    case "automation":
+    case "newautomation":
+      return { view: "scheduled" };
     default:
       return null;
   }

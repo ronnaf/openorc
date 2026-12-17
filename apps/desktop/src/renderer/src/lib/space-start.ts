@@ -22,14 +22,14 @@ export async function startSpaceThread(
 }
 
 /**
- * How this window starts a thread on this Mac, for the space it was started in, asks after one whether the Mac holds it,
- * and drops what it read of one the Mac refused. A start resolves once the window has drawn the thread as the Mac holds
+ * How this window starts a thread on this Mac, for the space it was started in, asks after one whether the Mac holds it
+ * with its first turn, and drops what it read of one the Mac refused. A start resolves once the window has drawn the thread as the Mac holds
  * it then, its first turn under way.
  */
 export function macStartLine(spaceId: string | null, key: string | null): StartLine {
   return {
     launch: (params) => startSpaceThread(params, (sent) => mutate("threads.start", sent), spaceId, key),
-    exists: async (id) => Boolean(await core.call("threads.get", { id })),
+    started: async (id) => Boolean((await core.call("threads.get", { id }))?.hasStarted),
     forget: forgetThread,
   };
 }

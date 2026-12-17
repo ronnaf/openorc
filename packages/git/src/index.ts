@@ -3,24 +3,12 @@ export { diskUsage } from "./disk.js";
 export { GitError, git, gitToFile, run, useGitHubSignIn, type ExecOptions, type ExecResult } from "./exec.js";
 export { GitHubAppClient, appJwt, reviewerAppManifest, type GitHubAppCredentials, type GitHubAppIdentity } from "./github-app.js";
 export { type GitHubApi, type GitHubRequest } from "./github-api.js";
-export {
-  GhError,
-  GitHubPulls,
-  commitPage,
-  fetchPullRequest,
-  pullRequestRepository,
-  pullRequestSource,
-  remoteRepository,
-  reviewPayload,
-  type GhRunner,
-  type OpenIssue,
-  type PullsAt,
-  type ReviewSubmission,
-} from "./github.js";
+export { GhError, GitHubPulls, reviewPayload, type GhRunner, type OpenIssue, type PullsAt, type ReviewSubmission } from "./github.js";
 export type { RepositoryOpenPulls } from "./open-pulls.js";
+export { commitPage, fetchPullRequest, pullRequestRepository, pullRequestSource, remoteRepository } from "./pull-request-source.js";
 export { grepWorkingTree, type GrepLimits, type GrepLine, type GrepQuery, type GrepResult } from "./grep.js";
 export { commitAll, createPr, hasGh, pullRequestTemplate, push, unpushedCommits, type UnpushedCommits } from "./publish.js";
-export { markPullRequestReady, mergePullRequest, pullRequestChecks, pullRequestStatus } from "./pull-request-status.js";
+export { HEAD_MOVED, markPullRequestReady, mergePullRequest, pullRequestChecks, pullRequestStatus } from "./pull-request-status.js";
 export { pinObject, unpinAll } from "./refs.js";
 export {
   changedFiles,
@@ -31,9 +19,11 @@ export {
   emptyTree,
   fetch,
   gitState,
+  headBranch,
   headCommit,
   isDirty,
   isGitRepo,
+  isRepositoryTop,
   log,
   onRemote,
   originUrl,

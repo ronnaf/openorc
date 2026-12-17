@@ -1,5 +1,5 @@
 import { claudeAccounts, projects, type Db } from "@openorc/db";
-import { notCarriedOver, WORKSPACE_ID, type AppSettings, type ProjectClaudeAccounts } from "@openorc/protocol";
+import { accountAfterRemoval, notCarriedOver, WORKSPACE_ID, type AppSettings, type ProjectClaudeAccounts } from "@openorc/protocol";
 import { accountsSeparate } from "./claude-account-separation.js";
 import { AppSettingsService } from "./settings.js";
 
@@ -79,7 +79,9 @@ function onlyTheseAccounts(db: Db, policy: ProjectAccountPolicy): string {
  * own, as an Orcling's, is left alone. Another agent's thread counts as passed down, but starts even if none is enabled,
  * unless accounts are kept separate and it was passed one the project doesn't use.
  */
-export function startingAccount(db: Db, projectId: string, requested: string | undefined, from: AccountSource = "chosen"): string {
+export function startingAccount(db: Db, projectId: string, asked: string | undefined, from: AccountSource = "chosen"): string {
+  // One removed since it was chosen, as by a task, a board column or an automation, counts as none asked for.
+  const requested = asked && claudeAccounts.list(db).some((account) => account.id === asked) ? asked : undefined;
   if (from === "own" && requested) return requested;
   const policy = projectAccountPolicy(db, projectId, NO_SWITCHING);
   if (from === "unused" && !requested) return policy.defaultId;
@@ -93,6 +95,44 @@ export function startingAccount(db: Db, projectId: string, requested: string | u
 
 function accountName(db: Db, id: string): string {
   return claudeAccounts.list(db).find((account) => account.id === id)?.name ?? "its Claude account";
+}
+
+/**
+ * Removes an added account and moves what used it to another, returning the account the app's own work moves to (see
+ * removalTarget). A project that used it keeps its other accounts, with a new default among them when it was the
+ * default, and with none left it follows the app's again. Threads and schedules then take their project's default;
+ * Orclings and their conversations the app's. While accounts are kept separate, its Orclings and conversations stay.
+ */
+export function removeAccount(db: Db, id: string): string {
+  return db.transaction(() => {
+    const app = removalTarget(db, id);
+    for (const project of projects.list(db, { includeRemoved: true })) {
+      const chosen = project.settings.claudeAccounts;
+      if (chosen?.accountIds.includes(id)) projects.updateSettings(db, project.id, { claudeAccounts: withoutAccount(db, chosen, id) });
+    }
+    claudeAccounts.remove(db, id, { app, project: (projectId) => projectAccountPolicy(db, projectId, NO_SWITCHING).defaultId, keepConversations: accountsSeparate(db) });
+    return app;
+  });
+}
+
+/** The account the app's own work moves to once `id` is removed; refuses when no enabled account is left for it. */
+export function removalTarget(db: Db, id: string): string {
+  const next = accountAfterRemoval(claudeAccounts.list(db), claudeAccounts.defaultId(db), id);
+  if (!next) throw new Error("Enable another Claude account before removing this one.");
+  return next;
+}
+
+function withoutAccount(db: Db, chosen: ProjectClaudeAccounts, id: string): ProjectClaudeAccounts {
+  const accountIds = chosen.accountIds.filter((account) => account !== id);
+  if (!accountIds.length) return { ...chosen, only: false, accountIds, defaultId: null };
+  if (chosen.defaultId !== id) return { ...chosen, accountIds };
+  const enabled = new Set(
+    claudeAccounts
+      .list(db)
+      .filter((account) => account.enabled)
+      .map((account) => account.id),
+  );
+  return { ...chosen, accountIds, defaultId: accountIds.find((account) => enabled.has(account)) ?? accountIds[0]! };
 }
 
 /** Refuses a project's own accounts that could not work: none selected, unknown ones, a default outside them, or the Workspace. */

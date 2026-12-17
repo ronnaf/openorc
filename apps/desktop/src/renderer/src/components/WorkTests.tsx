@@ -6,6 +6,7 @@ import { Check, Minus, X } from "./icons";
 import { Segmented } from "./Segmented";
 import { ThreadLink } from "./ThreadImages";
 import { StateMark } from "./WorkMarks";
+import { MoreLines } from "./MoreLines";
 
 type Cell = CaseResult | "pending";
 
@@ -73,16 +74,16 @@ const FILES = 8;
 type ToolBlock = Extract<Block, { kind: "tool" }>;
 
 /**
- * What a run's own output says file by file, and the folder its paths start from. The output is read whole, fetched
- * when the page left it out; a run that printed no file reads as none.
+ * What a run's own output says file by file, the folder its paths start from, and that output. It is read whole,
+ * fetched when the page left it out; a run that printed no file reads as none.
  */
-export function useTestFiles(tests: TestsObject): { files: TestFile[]; cwd: string | null } {
+export function useTestFiles(tests: TestsObject): { files: TestFile[]; cwd: string | null; output: unknown } {
   const call = tests.blocks.findLast((block): block is ToolBlock => block.kind === "tool");
   const output = useToolOutput(call ?? NO_CALL, Boolean(call));
   return useMemo(() => {
     const input = call ? toolInputView(call) : null;
     const text = output === undefined || output === null ? "" : toolResult(output).text;
-    return { files: testReport(text), cwd: input?.kind === "command" ? input.cwd : null };
+    return { files: testReport(text), cwd: input?.kind === "command" ? input.cwd : null, output };
   }, [call, output]);
 }
 
@@ -152,9 +153,9 @@ function TestFiles({ files, cwd }: { files: TestFile[]; cwd: string | null }) {
         ))}
       </ul>
       {matching.length > listed.length ? (
-        <button type="button" className="work-more" onClick={() => setEvery(true)}>
+        <MoreLines className="work-more" onPress={() => setEvery(true)}>
           {matching.length - listed.length} more files
-        </button>
+        </MoreLines>
       ) : null}
     </div>
   );
@@ -171,7 +172,7 @@ function FileRow({ file, cwd }: { file: TestFile; cwd: string | null }) {
   return (
     <li className="work-test-file" data-state={file.state}>
       <div className="work-test-file-head">
-        <Mark size={13} className="work-test-mark" />
+        <Mark size={14} className="work-test-mark" />
         <span className="work-test-file-name" data-tip={file.path}>
           <ThreadLink href={joinPath(cwd, file.path)}>{name}</ThreadLink>
         </span>
@@ -211,9 +212,9 @@ function Frames({ frames, cwd }: { frames: TestFrame[]; cwd: string | null }) {
       ))}
       {library ? others.map((frame, index) => <span key={index}>{`${frame.path}:${frame.line}`}</span>) : null}
       {others.length && !library ? (
-        <button type="button" className="work-more" onClick={() => setLibrary(true)}>
+        <MoreLines className="work-more" onPress={() => setLibrary(true)}>
           {others.length} library {others.length === 1 ? "frame" : "frames"}
-        </button>
+        </MoreLines>
       ) : null}
     </div>
   );

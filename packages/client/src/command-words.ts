@@ -25,7 +25,7 @@ export function shortPath(path: string, base?: string | null): string {
 }
 
 /** A folder by its last names, when the whole way there is long. */
-function place(folder: string): string {
+export function shortFolder(folder: string): string {
   const parts = folder.split("/").filter(Boolean);
   return parts.length > KEPT + 1 ? `…/${parts.slice(-KEPT).join("/")}` : folder;
 }
@@ -38,7 +38,7 @@ export function commandWords(command: string, base?: string | null): CommandWord
   const root = base?.replace(/\/+$/, "");
   const inside = root ? rest.split(`${root}/`).join("") : rest;
   const folder = cd ? shortPath(cd[1]!.replace(/^["']|["']$/g, ""), base) : null;
-  return { command: inside.replace(HOME_INSIDE, "$1~"), folder: !folder || folder === "." ? null : place(folder) };
+  return { command: inside.replace(HOME_INSIDE, "$1~"), folder: !folder || folder === "." ? null : shortFolder(folder) };
 }
 
 export interface OutputLine {
@@ -47,15 +47,21 @@ export interface OutputLine {
   tone: "ok" | "bad" | null;
 }
 
-const BAD = /✗|×|\bFAIL(?:ED)?\b|\bfailed\b|\berror\b|\bERR!|\bError:|\bnot ok\b|\bfatal:|\bno matches found\b|\bcommand not found\b|\bNo such file\b|\bPermission denied\b|^Traceback\b/i;
-const OK = /✓|✔|\bPASS(?:ED)?\b|\bpassed\b|\bsuccess(?:ful(?:ly)?)?\b|\bno errors\b/i;
+// A runner's shouted marks (PASS, FAIL) count only in capitals, so "pass" or "fail" in a sentence stays plain.
+const BAD = /✗|×|\bERR!|\bfatal:|^Traceback\b|\b(?:failed|error|not ok|no matches found|not found|No such file|Permission denied)\b/i;
+const SHOUTED_BAD = /\bFAIL\b/;
+const OK = /✓|✔|\b(?:passed|success(?:ful(?:ly)?)?|no errors)\b/i;
+const SHOUTED_OK = /\bPASS\b/;
 /** "0 failed" and "0 errors" are good news. */
 const NO_BAD = /\b(?:0|no) (?:failed|failures|errors?)\b/gi;
+/** A line of source code, as a command that prints a file shows it: its words are the file's, not the run's verdict. */
+const CODE = /[{};,]\s*$|=>|[!=]==|<\/?[A-Za-z][\w.-]*[\s/>]/;
 
 /** A failure outweighs a pass on the same line. `judged`: the line without the good news that reads as bad. */
 function toneOf(text: string, judged: string): OutputLine["tone"] {
-  if (BAD.test(judged)) return "bad";
-  return OK.test(text) ? "ok" : null;
+  if (CODE.test(text)) return null;
+  if (BAD.test(judged) || SHOUTED_BAD.test(judged)) return "bad";
+  return OK.test(text) || SHOUTED_OK.test(text) ? "ok" : null;
 }
 
 /** The last lines a command printed, without terminal colour codes, each read as a pass, a failure or neither. */

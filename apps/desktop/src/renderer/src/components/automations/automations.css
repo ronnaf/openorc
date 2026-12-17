@@ -1,42 +1,11 @@
-/* An automation's form: a name, then what sets it off and its steps, each part a stack of fields on the sheet. */
-.automation-form {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-/* The name, with the project beside it while the project can still be chosen. */
-.automation-form-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-}
-.automation-form-top > :only-child {
-  grid-column: 1 / -1;
-}
-.automation-form-label {
-  margin-bottom: 4px;
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-}
-.automation-form-part {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.automation-form-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.automation-form-line select {
-  min-width: 0;
-}
+/* The words between an automation's choices, and a check's command with its note. */
 .automation-form-word {
   color: var(--ink-3);
   font-size: var(--text-sm);
 }
+/* A check's command reads as code on its tile, as many lines as it has. */
 .automation-form-command {
+  field-sizing: content;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 19px;
@@ -77,11 +46,13 @@
   flex-direction: column;
   gap: 8px;
 }
+/* The hint starts where the fields' words do, past their padding. */
 .automation-check-command-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding-left: 12px;
 }
 /* A trigger program: how it runs and its keys on one line, then the values it reads, then what it printed lately. */
 .automation-program {
@@ -151,105 +122,6 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
-.automation-step {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.automation-step + .automation-step {
-  border-top: var(--hairline) solid var(--line);
-  padding-top: 8px;
-}
-.automation-step-remove {
-  margin-left: auto;
-}
-.automation-form-add {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-}
-.automation-form-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
-}
-.automation-form-delete {
-  margin-right: auto;
-  color: var(--bad);
-  font-size: var(--text-sm);
-}
-
-/* What an agent wrote and the person has not turned on yet: a tile of its own, read top to bottom before its two moves. */
-.automation-proposed-list {
-  margin-bottom: 16px;
-}
-.automation-proposed-list .automation-heading {
-  margin-top: 0;
-}
-.automation-proposed {
-  border-radius: var(--radius-xl);
-  background: var(--surface-2);
-  padding: 14px;
-  /* A key on the tile takes the plane's fill, as the wells in the list do. */
-  --control-fill: var(--surface);
-}
-.automation-proposed + .automation-proposed {
-  margin-top: 12px;
-}
-.automation-proposed-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.automation-proposed-facts {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 6px 12px;
-  margin: 12px 0 12px 44px;
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
-}
-.automation-proposed-facts dt {
-  color: var(--ink-3);
-}
-.automation-proposed-facts dd {
-  min-width: 0;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.automation-proposed-thread {
-  border-radius: var(--radius-sm);
-  text-decoration: underline;
-  text-decoration-color: var(--line);
-  text-underline-offset: 3px;
-}
-.automation-proposed-thread:hover {
-  text-decoration-color: currentColor;
-}
-.automation-proposed-check {
-  margin: 0 0 12px 44px;
-  overflow-x: auto;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  padding: 10px 12px;
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 19px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.automation-proposed-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: 44px;
-}
-
 /* The automations of a board or of one task, as a menu from the top bar: groups of lines split by hairlines. */
 /* Named with the shared popover's class so its size wins over the popover's, whichever stylesheet loads last. */
 .automations-menu.floating-popover {

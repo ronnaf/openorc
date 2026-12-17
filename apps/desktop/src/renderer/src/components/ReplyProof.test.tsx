@@ -40,7 +40,7 @@ it("opens the work behind a sentence under it, as its line in the activity, and 
   fireEvent.click(chip);
   expect(chip.getAttribute("aria-expanded")).toBe("true");
   expect(body.hidden).toBe(false);
-  expect([...body.querySelectorAll(".work-edit-line")].map((line) => line.textContent)).toEqual(["−rows[0]!", "+rows[0]", "+?? first"]);
+  expect([...body.querySelectorAll(".work-diff-row")].map((line) => line.textContent)).toEqual(["−rows[0]!", "+rows[0]", "+?? first"]);
   fireEvent.click(chip);
   expect(body.hidden).toBe(true);
 });

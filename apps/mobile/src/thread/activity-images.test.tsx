@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { Block } from "@openorc/client";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Card } from "./cards";
-import { ActivityRow } from "./tools";
+import type { Row } from "./rows";
+import { WorkRow } from "./WorkRow";
 
 vi.mock("expo-haptics", () => ({ notificationAsync: () => undefined, impactAsync: () => undefined, NotificationFeedbackType: {}, ImpactFeedbackStyle: {} }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
@@ -13,7 +14,7 @@ const tile = vi.hoisted(() => ({ uri: vi.fn(() => new Promise<string>(() => {}))
 
 vi.mock("../client", async () => {
   const { fakeLink } = await import("../test-fixtures/fake-link");
-  return { useLinkRead: fakeLink().useLinkRead, assetUri: tile.uri };
+  return { useLinkRead: fakeLink().useLinkRead, assetUri: tile.uri, client: { runs: { subscribe: () => () => undefined, snapshot: () => new Map() } } };
 });
 
 afterEach(() => {
@@ -37,10 +38,16 @@ it("asks the Mac for a generated image by the agent's activity id, not the trans
   expect(tile.uri).toHaveBeenCalledWith({ kind: "activity", runId: "run-1", activityId: "exec-1" });
 });
 
-it("shows an image the agent viewed, open by default, from the activity that recorded it", () => {
+it("opens an image the agent viewed from its line in the turn's work, from the activity that recorded it", () => {
   const block: Activity = { id: "activity-exec-2", kind: "activity", label: "Viewing image", status: "success", text: "/tmp/shot.png", detail: { type: "imageView", path: "/tmp/shot.png" } };
-  render(<ActivityRow block={block} runId="run-2" />);
-  expect(screen.getByText("Viewed image")).toBeTruthy();
-  expect(screen.getByText("shot.png")).toBeTruthy();
+  const row: Extract<Row, { kind: "work" }> = { key: "work", gap: 0, kind: "work", turnId: "t1", runId: "run-2", work: [block], live: false, now: null, agents: [] };
+  render(<WorkRow row={row} />);
+  act(() => screen.getByRole("button", { name: /step/ }).click());
+  const line = screen.getByRole("button", { name: "Viewed shot.png" });
+  expect(line.getAttribute("aria-expanded")).toBe("false");
+  // Nothing is fetched until the reader asks for the picture.
+  expect(tile.uri).not.toHaveBeenCalled();
+  act(() => line.click());
+  expect(line.getAttribute("aria-expanded")).toBe("true");
   expect(tile.uri).toHaveBeenCalledWith({ kind: "activity", runId: "run-2", activityId: "exec-2" });
 });

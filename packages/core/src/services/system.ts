@@ -182,6 +182,11 @@ export class SystemService {
     return Promise.resolve(early);
   }
 
+  /** What `shown` answers at once for `snapshot` before anything is checked in it, or undefined where it waits for checks. Runs nothing. */
+  kept(snapshot: EnvSnapshot): SystemInfo | undefined {
+    return this.cache.has(cacheKey(snapshot)) ? undefined : this.lastFor(snapshot);
+  }
+
   /** The last checks stand only for the binaries they were about: a harness installed, moved or removed since is checked first. */
   private lastFor(snapshot: EnvSnapshot): SystemInfo | undefined {
     const name = checkedFor(snapshot);

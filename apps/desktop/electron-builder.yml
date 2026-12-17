@@ -18,7 +18,7 @@ files:
   - "!**/*.map"
   # Third-party example pages, sample graphs, and GIFs are not used by Mermaid.
   - "!**/node_modules/cytoscape-fcose/demo{,/**}"
-  # The orb uses vgpu's browser entrypoint and Electron's built-in WebGPU.
+  # A page draws with Electron's built-in WebGPU, so Node's WebGPU bindings are never runtime assets.
   - "!**/node_modules/webgpu/dist/*.dawn.node"
   # Development instructions are not runtime assets, including in dependencies.
   - "!**/AGENTS.md"

@@ -138,6 +138,21 @@ describe("ThreadServers", () => {
     expect(signals.map(([pid]) => pid).sort()).toEqual([4101, 4102, 4103, 4188, 4189]);
   });
 
+  it("stops a server an agent started with its workers, and leaves the agent and the app alone", async () => {
+    const signals: [number, string][] = [];
+    await new ThreadServers(system(signals, AGENT_SERVES), null, CORES).stopAcross([studio, worktree], 5200);
+    expect(signals).toEqual([
+      [5200, "SIGTERM"],
+      [5201, "SIGTERM"],
+    ]);
+  });
+
+  it("stops a server the app runs under, and leaves the app and its agents alone", async () => {
+    const signals: [number, string][] = [];
+    await new ThreadServers(system(signals, UNDER_VITE), null, CORES).stopAcross([studio], 4101);
+    expect(signals).toEqual([[4101, "SIGTERM"]]);
+  });
+
   it("leaves out a helper this app runs from its own folder", async () => {
     const processes = PROCESSES.replace("node /work/studio/node_modules/.bin/vite", "node /data/OpenOrc/devices/tools/agent-device/1.0.0/node_modules/agent-device/dist/daemon.js");
     expect(await new ThreadServers(system([], processes), "/data/OpenOrc/devices", CORES).list("/work/studio")).toEqual([STORYBOOK]);
@@ -161,8 +176,19 @@ describe("ThreadServers", () => {
   });
 });
 
+/** A process as Linux's /proc tells it, with the ticks of processor time it has used so far. */
+const stat = (pid: number, ticks: number) => `${pid} (node) S 1 ${pid} ${pid} 0 -1 4194304 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 100 0 0`;
+
+/** `made` as a Linux computer, whose /proc tells `reads` one after another, a second apart. */
+function onLinux(made: DeviceSystem, reads: string[][]): DeviceSystem {
+  let now = NOW;
+  const run: DeviceSystem["run"] = async (command, args, options) =>
+    command === "sh" ? { code: 0, stdout: (reads.shift() ?? []).join("\n"), stderr: "", timedOut: false } : made.run(command, args, options);
+  return { ...made, platform: "linux", run, now: () => now, delay: async (ms: number) => void (now += ms) };
+}
+
 describe("computer.load and servers.stop", () => {
-  function fixture(processes = PROCESSES) {
+  function fixture(processes = PROCESSES, on = (made: DeviceSystem) => made) {
     const db = Db.memory();
     const signals: [number, string][] = [];
     const invalidated: string[][] = [];
@@ -171,7 +197,7 @@ describe("computer.load and servers.stop", () => {
       db,
       review: {} as Parameters<typeof createThreadOverviewHandlers>[0]["review"],
       invalidate: (keys) => void invalidated.push(keys),
-      servers: new ThreadServers(system(signals, processes), null, CORES),
+      servers: new ThreadServers(on(system(signals, processes)), null, CORES),
       agents: () => agents,
     });
     const project = (name: string, rootPath: string) => projects.insert(db, { name, rootPath, gitRemote: null, defaultBranch: "main", settings: {} });
@@ -212,6 +238,23 @@ describe("computer.load and servers.stop", () => {
     expect((await handlers["computer.load"]({})).servers.map((server) => server.pid)).toEqual([5200, 4188, 4101]);
     expect(await handlers["computer.load"]({ projectId: removed.id })).toEqual({ servers: [], threads: [] });
     expect(await handlers["computer.load"]({ projectId: "held-in-the-cloud" })).toEqual({ servers: [], threads: [] });
+  });
+
+  it("tells each server and thread by its share now on Linux, and stops a server there without waiting to measure it", async () => {
+    const reads = [
+      [stat(5200, 1000), stat(5201, 40), stat(6001, 10), stat(6002, 900)],
+      [stat(5200, 1100), stat(5201, 40), stat(6001, 10), stat(6002, 950)],
+    ];
+    const { handlers, agents, thread, signals } = fixture(AGENT_SERVES, (made) => onLinux(made, reads));
+    agents.push({ threadId: thread.id, pid: 6001 });
+    const load = await handlers["computer.load"]({});
+    expect(load.servers.map((server) => [server.pid, server.cpuPercent])).toEqual([[5200, 100 / CORES]]);
+    expect(load.threads.map((each) => each.cpuPercent)).toEqual([50 / CORES]);
+    expect(await handlers["servers.stop"]({ pid: 5200 })).toBeNull();
+    expect(signals).toEqual([
+      [5200, "SIGTERM"],
+      [5201, "SIGTERM"],
+    ]);
   });
 
   it("stops a server the projects list, reads the list again, and refuses any other process", async () => {

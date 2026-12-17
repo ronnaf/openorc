@@ -5,7 +5,7 @@ import type { RunService } from "../services/runs.js";
  * The conversation an app tool acts in, derived from the run and never from the agent's input: a thread, or a task
  * that has no thread. `tool` names the tool in the refusals.
  */
-export function conversationSurface(db: Db, runService: Pick<RunService, "isBusy">, runId: string, tool: "Browser" | "Device" | "Computer"): `thread:${string}` | `task:${string}` {
+export function conversationSurface(db: Db, runService: Pick<RunService, "isBusy">, runId: string, tool: "Browser" | "Device" | "Computer" | "Canvas"): `thread:${string}` | `task:${string}` {
   const run = runs.get(db, runId);
   if (!run || run.commentTurnId || run.refineId || !runService.isBusy(runId)) throw new Error(`${tool} access requires an active conversation turn.`);
   const task = run.taskId ? tasks.get(db, run.taskId) : null;

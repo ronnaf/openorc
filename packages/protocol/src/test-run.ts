@@ -105,15 +105,95 @@ function messageFrom(lines: string[], from: number): string {
   return [first, ...rest.slice(0, 2).filter((line) => /^(?:Expected|Received|left|right)\b[^:]*:/.test(line))].join(", ");
 }
 
-/** Counts from the final summary once printed; before it, from the cases listed so far, else from what the runner prints instead of cases. */
-function countsSoFar(summary: RegExpExecArray | null, cases: CaseResult[], withoutCases: Counts): Counts {
-  if (summary) return countsIn(summary[1]!);
-  return cases.length ? tally(cases) : withoutCases;
+/** A summary a runner printed at the end of a run: its counts, and how many of its files or suites failed. */
+interface Summary {
+  counts: Counts;
+  failedSuites: number;
+  /** A live frame a terminal redraws; the next summary replaces it. */
+  live: boolean;
+  /** The lines that time the run, where the runner prints them to the millisecond: one run printed twice carries the same ones. */
+  timed?: string;
+}
+
+/** The summary before it over again, as `tee` and then `tail` of the same log print it: one run, counted once. */
+function printedAgain(summary: Summary, before: Summary | undefined): boolean {
+  if (!before || summary.live || before.live || summary.timed === undefined || summary.timed !== before.timed) return false;
+  return summary.counts.passed === before.counts.passed && summary.counts.failed === before.counts.failed && summary.counts.skipped === before.counts.skipped;
 }
 
 /** A suite that fails to load runs no cases; it counts as one failure so the run never reads as passed. */
 function withBrokenSuites(counts: Counts, brokenSuites: number): Counts {
   return { ...counts, failed: counts.failed + brokenSuites };
+}
+
+/**
+ * One command can run several suites, each printing its own summary, so their counts add up. A failed file counts
+ * at least once, which keeps a suite that failed to load failed even when its output was cut down to the summaries.
+ */
+function summedCounts(summaries: Summary[], brokenSuites: number): Counts {
+  const kept = summaries.filter((summary, index) => (!summary.live || index === summaries.length - 1) && !printedAgain(summary, summaries[index - 1]));
+  const sum = (count: (summary: Summary) => number) => kept.reduce((total, summary) => total + count(summary), 0);
+  const counts = withBrokenSuites({ passed: sum(({ counts }) => counts.passed), failed: sum(({ counts }) => counts.failed), skipped: sum(({ counts }) => counts.skipped) }, brokenSuites);
+  return {
+    ...counts,
+    failed: Math.max(
+      counts.failed,
+      sum(({ failedSuites }) => failedSuites),
+    ),
+  };
+}
+
+/** Counts from the summaries once printed; before them, from the cases listed so far, else from what the runner prints instead of cases. */
+function countsSoFar(summaries: Summary[], brokenSuites: number, cases: CaseResult[], withoutCases: Counts): Counts {
+  if (summaries.length) return summedCounts(summaries, brokenSuites);
+  return withBrokenSuites(cases.length ? tally(cases) : withoutCases, brokenSuites);
+}
+
+/**
+ * vitest's "Test Files 1 failed | 2 passed (3)" and "Tests 2 failed | 7 passed (10)"; a live frame's Duration has no
+ * breakdown. A run whose files all failed to load prints "Tests no tests", and its failed files still count.
+ */
+function vitestSummaries(lines: string[]): Summary[] {
+  const summaries: Summary[] = [];
+  let failedFiles = 0;
+  for (const line of lines) {
+    let match: RegExpExecArray | null;
+    if ((match = /^ +Test Files +(.+?) *\(\d+\)$/.exec(line))) failedFiles = countsIn(match[1]!).failed;
+    else if ((match = /^ +Tests +(?:(.+?) *\(\d+\)|no tests)$/.exec(line))) {
+      summaries.push({ counts: countsIn(match[1] ?? ""), failedSuites: failedFiles, live: false });
+      failedFiles = 0;
+    } else if (summaries.length && /^ +(?:Start at|Duration) +\S/.test(line)) {
+      const last = summaries.at(-1)!;
+      last.timed = `${last.timed ?? ""}${line}`;
+      if (/^ +Duration +[\d.]+m?s$/.test(line)) last.live = true;
+    }
+  }
+  return summaries;
+}
+
+/** jest's "Test Suites: 1 failed, 2 passed, 3 total" and "Tests: 2 failed, 7 passed, 9 total"; a live frame counts "2 of 3" suites. */
+function jestSummaries(lines: string[]): Summary[] {
+  const summaries: Summary[] = [];
+  let suites = "";
+  for (const line of lines) {
+    let match: RegExpExecArray | null;
+    if ((match = /^Test Suites: +(.+)$/.exec(line))) suites = match[1]!;
+    else if ((match = /^Tests: +(.+)$/.exec(line))) {
+      summaries.push({ counts: countsIn(match[1]!), failedSuites: countsIn(suites).failed, live: / of \d+ total/.test(suites) });
+      suites = "";
+    }
+  }
+  return summaries;
+}
+
+const PYTEST_SUMMARY = /^=+ (.+?) in ([\d.]+)s\b.*=+$/;
+
+/** pytest's "=== 3 failed, 10 passed in 2.31s ===", one for each run. */
+function pytestSummaries(lines: string[]): Summary[] {
+  return lines.flatMap((line) => {
+    const match = PYTEST_SUMMARY.exec(line);
+    return match ? [{ counts: countsIn(match[1]!), failedSuites: 0, live: false }] : [];
+  });
 }
 
 /** What pytest printed line by line: each case's mark, the failures it listed and reported, each failure's first `E` line. */
@@ -142,7 +222,7 @@ function pytestLines(lines: string[]) {
 const readers: RunnerReader[] = [
   {
     runner: "vitest",
-    detect: /^ RUN +v\d|^ +Test Files +\d|^ [✓❯×↓] \S+ (?:> |\(\d+ tests?)/m,
+    detect: /^ RUN +v\d|^ +Test(?: Files|s) +\d|^ [✓❯×↓] \S+ (?:> |\(\d+ tests?)/m,
     read(lines) {
       const cases: CaseResult[] = [];
       const listed: TestFailure[] = [];
@@ -169,11 +249,10 @@ const readers: RunnerReader[] = [
           reported.push({ name: ownName(match[2] ?? match[1]!, " > "), file: match[1]!, message: messageFrom(lines, index + 1).replace(/^(?:Assertion)?Error: /, "") });
         }
       }
-      const summary = lastMatch(lines, /^ +Tests +(.+?) *\(\d+\)$/);
       // The live summary a TTY redraws has no breakdown after its duration; the final one does.
       const duration = lastMatch(lines, /^ +Duration +([\d.]+)(m?s)( \()?/);
       return {
-        counts: withBrokenSuites(countsSoFar(summary, cases, perFile), brokenSuites),
+        counts: countsSoFar(vitestSummaries(lines), brokenSuites, cases, perFile),
         finished: Boolean(duration?.[3]),
         durationMs: duration ? milliseconds(duration[1]!, duration[2]!) : null,
         cases,
@@ -201,11 +280,10 @@ const readers: RunnerReader[] = [
           failures.push({ name: broken ? (file ?? match[1]!) : ownName(match[1]!, " › "), file, message: messageFrom(lines, index + 1) });
         }
       }
-      const summary = lastMatch(lines, /^Tests: +(.+)$/);
       const suites = lastMatch(lines, /^Test Suites: +(.+)$/);
       const time = lastMatch(lines, /^Time: +([\d.]+) ?(m?s)/);
       return {
-        counts: withBrokenSuites(countsSoFar(summary, cases, { passed: 0, failed: failures.length - brokenSuites, skipped: 0 }), brokenSuites),
+        counts: countsSoFar(jestSummaries(lines), brokenSuites, cases, { passed: 0, failed: failures.length - brokenSuites, skipped: 0 }),
         // While it runs, jest's live status counts suites as "2 of 3 total".
         finished: Boolean(suites && !/ of \d+ total/.test(suites[1]!)),
         durationMs: time ? milliseconds(time[1]!, time[2]!) : null,
@@ -219,9 +297,9 @@ const readers: RunnerReader[] = [
     detect: /^=+ test session starts =+$|^\S+::\S+ (?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)\b|^=+ .+ in [\d.]+s\b.*=+$/m,
     read(lines) {
       const { cases, listed, reported, firstErrorLines } = pytestLines(lines);
-      const summary = lastMatch(lines, /^=+ (.+?) in ([\d.]+)s\b.*=+$/);
+      const summary = lastMatch(lines, PYTEST_SUMMARY);
       return {
-        counts: summary ? countsIn(summary[1]!) : tally(cases),
+        counts: countsSoFar(pytestSummaries(lines), 0, cases, tally(cases)),
         finished: Boolean(summary),
         durationMs: summary ? milliseconds(summary[2]!, "s") : null,
         cases,

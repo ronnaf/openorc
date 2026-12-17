@@ -118,7 +118,7 @@ export function TerminalPanel({ id, cwd }: { id: string; cwd: string }) {
     let offExit = (): void => {};
     // What is asked for elsewhere, such as signing in or running a reply's shell block.
     let shell: string | null = null;
-    const requests = typeAtPrompt(id, (request) => api.write(id, requestKeys(request, { name: shell, pastes: term.modes.bracketedPasteMode })));
+    const requests = typeAtPrompt(id, (request) => api.type(id, requestKeys(request, { name: shell, pastes: term.modes.bracketedPasteMode })));
     // Before the open, not after: main sends nothing for a shell nobody is
     // watching, so anything written during the round trip would be held back
     // rather than queued. Attached first, those bytes are in the snapshot the

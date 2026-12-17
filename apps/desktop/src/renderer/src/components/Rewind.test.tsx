@@ -9,7 +9,7 @@ import { useConversationDraft } from "../lib/conversation-draft";
 import { conversationDraftKey, readDraft, writeDraft } from "../lib/drafts";
 import { core } from "../lib/rpc";
 import type { ComposerHandle } from "./Composer";
-import { REWIND_CONFIRM, REWIND_WARNING, RewindDialog, RewindProvider, useRewindMarkers } from "./Rewind";
+import { REWIND_CONFIRM, RewindDialog, RewindProvider, useRewindMarkers } from "./Rewind";
 import { localReviewThread } from "./test-fixtures/hosted-review";
 import { TipLayer } from "./TipLayer";
 import { UserMessage } from "./UserMessage";
@@ -17,9 +17,14 @@ import { UserMessage } from "./UserMessage";
 const preview: RewindPreview = {
   message: { text: "Second", attachments: [] },
   files: [{ path: "src/notes.ts", added: 3, removed: 1 }],
+  outside: [],
+  outsideStays: [],
   filesBlocked: null,
   commands: [{ id: "dev", description: "npm run dev" }],
 };
+/** What the dialog says a rewind that puts the folder's files back can't take back. */
+const FOLDER_WARNING =
+  "These files go back to how they were before this message. Your current versions are saved in Checkpoints. Changes Claude's commands made outside this folder aren't undone. Commits stay in place. Pushes, pull requests and messages Claude sent aren't undone.";
 const claude = { ...localReviewThread, agent: "claude", activity: "idle", liveRunId: null } as ThreadSummary;
 const running = { ...claude, activity: "running", liveRunId: "own-run" } as ThreadSummary;
 let calls: { method: string; params: unknown }[];
@@ -103,7 +108,7 @@ it("offers rewind on the conversation's own messages in a Claude thread, and put
   await waitFor(() => expect(screen.getAllByRole("button", { name: "Rewind" })).toHaveLength(1));
   fireEvent.click(screen.getByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
 
   await waitFor(() => expect(append).toHaveBeenCalledWith("Second\n\nQueued", ["/tmp/a.png"]));
@@ -149,13 +154,62 @@ it("quotes the message, lists the files with their counts and the commands it st
   expect(within(dialog).getByText("Second")).toBeTruthy();
   expect(within(dialog).getByRole("list", { name: "Files" }).textContent).toBe("+3−1src/notes.ts");
   expect(dialog.textContent).toContain("This stops npm run dev, which Claude started.");
-  expect(within(dialog).getByText(REWIND_WARNING)).toBeTruthy();
+  expect(within(dialog).getByText(FOLDER_WARNING)).toBeTruthy();
   fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "conversation" } });
   expect(within(dialog).queryByRole("list", { name: "Files" })).toBeNull();
-  expect(within(dialog).queryByText(REWIND_WARNING)).toBeNull();
+  expect(within(dialog).queryByText(FOLDER_WARNING)).toBeNull();
   expect(within(dialog).getByText(REWIND_CONFIRM)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
   expect(onRewind).toHaveBeenCalledWith("conversation");
+});
+
+it("lists files Claude changed outside the folder after the folder's own, and warns they go back whole and commands' changes there stay", () => {
+  const outside = [{ path: "/Users/me/notes/todo.txt", added: 0, removed: 1 }];
+  render(<RewindDialog preview={{ ...preview, outside }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("list", { name: "Files" }).textContent).toBe("+3−1src/notes.ts−1~/notes/todo.txt");
+  expect(
+    within(dialog).getByText(
+      "These files go back to how they were before this message. Your current versions of files in this folder are saved in Checkpoints. Files outside this folder go back whole, losing later changes by anyone, and changes Claude's commands made there aren't undone. Commits stay in place. Pushes, pull requests and messages Claude sent aren't undone.",
+    ),
+  ).toBeTruthy();
+  cleanup();
+
+  const onRewind = vi.fn();
+  render(<RewindDialog preview={{ ...preview, files: [], outside }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={onRewind} />);
+  expect(screen.getByRole("combobox")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "These files go back to how they were before this message. Files outside this folder go back whole, losing later changes by anyone, and changes Claude's commands made there aren't undone. Commits stay in place. Pushes, pull requests and messages Claude sent aren't undone.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Rewind" }));
+  expect(onRewind).toHaveBeenCalledWith("all");
+});
+
+it("lists a file outside the folder Claude kept no copy of as one that stays as it is, and says why", () => {
+  const outside = [{ path: "/Users/me/notes/todo.txt", added: 0, removed: 1 }];
+  render(<RewindDialog preview={{ ...preview, outside, outsideStays: ["/Users/me/notes/sub.txt"] }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("list", { name: "Files" }).textContent).toBe("+3−1src/notes.ts−1~/notes/todo.txt~/notes/sub.txtStays as it is");
+  expect(
+    within(dialog).getByText(
+      "These files go back to how they were before this message. Your current versions of files in this folder are saved in Checkpoints. Files outside this folder go back whole, losing later changes by anyone, and changes Claude's commands made there aren't undone. Claude kept no copy of the files that stay as they are, so they can't go back. Commits stay in place. Pushes, pull requests and messages Claude sent aren't undone.",
+    ),
+  ).toBeTruthy();
+});
+
+it("sets a file's name apart from its folders, which give way first when the path is long, on a Mac and on Windows", () => {
+  const outside = [
+    { path: "/Users/me/Library/Application Support/Code/User/settings.json", added: 1, removed: 1 },
+    { path: "C:\\Users\\me\\AppData\\Roaming\\Code\\keybindings.json", added: 2, removed: 0 },
+  ];
+  render(<RewindDialog preview={{ ...preview, files: [], outside }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={vi.fn()} />);
+  const list = screen.getByRole("list", { name: "Files" });
+  expect(within(list).getByText("~/Library/Application Support/Code/User/")).toBeTruthy();
+  expect(within(list).getByText("settings.json")).toBeTruthy();
+  expect(within(list).getByText("~\\AppData\\Roaming\\Code\\")).toBeTruthy();
+  expect(within(list).getByText("keybindings.json")).toBeTruthy();
 });
 
 it("quotes a message's attachments by name, so one with only attachments is not an empty box", () => {
@@ -169,7 +223,7 @@ it("only confirms when there are no files to put back, and rewinds the conversat
     const onRewind = vi.fn();
     render(<RewindDialog preview={{ ...preview, ...nothing }} loadError={null} pending={false} error={null} onCancel={vi.fn()} onRewind={onRewind} />);
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.queryByText(REWIND_WARNING)).toBeNull();
+    expect(screen.queryByText(FOLDER_WARNING)).toBeNull();
     expect(screen.getByText(REWIND_CONFIRM)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Rewind" }));
     expect(onRewind).toHaveBeenCalledWith("conversation");
@@ -261,7 +315,7 @@ it("sends one rewind for a double click, and still puts the message back in the 
   show(claude, <UserMessage id="m2" runId="own-run" text="Second" />, composer);
   fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   const rewind = within(dialog).getByRole("button", { name: "Rewind" });
   fireEvent.click(rewind);
   fireEvent.click(rewind);
@@ -292,7 +346,7 @@ it("puts the message back in the composer when the rewind answers after its dial
   const view = show(claude, message, composer);
   fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
   await waitFor(() => expect(asked("threads.rewind")).toHaveLength(1));
 
@@ -313,7 +367,7 @@ it("says in the dialog why a rewind failed while the dialog is open, and Cancel 
   show(claude, <UserMessage id="m2" runId="own-run" text="Second" />);
   fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
 
   expect((await within(dialog).findByRole("alert")).textContent).toBe(reason);
@@ -328,7 +382,7 @@ it("says why a rewind failed after a turn closed its dialog, until it is dismiss
   const view = show(claude, message);
   fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
   await waitFor(() => expect(asked("threads.rewind")).toHaveLength(1));
 
@@ -350,7 +404,7 @@ it("puts the message into the thread's saved draft when its conversation has gon
   const view = show({ ...claude, draft: "Half typed" }, <UserMessage id="m2" runId="own-run" text="Second" />, composer);
   fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
   await waitFor(() => expect(asked("threads.rewind")).toHaveLength(1));
 
@@ -377,7 +431,7 @@ it("puts the message after what was typed here, in the message box of the thread
   const view = show({ ...claude, draft: "Server copy" }, <UserMessage id="m2" runId="own-run" text="Second" />, composer);
   fireEvent.click(await screen.findByRole("button", { name: "Rewind" }));
   const dialog = await screen.findByRole("dialog", { name: "Rewind to this message?" });
-  await within(dialog).findByText("src/notes.ts");
+  await within(dialog).findByText("notes.ts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
   await waitFor(() => expect(asked("threads.rewind")).toHaveLength(1));
 

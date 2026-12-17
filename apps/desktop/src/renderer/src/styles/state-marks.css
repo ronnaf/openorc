@@ -29,6 +29,10 @@
 .state-mark[data-tone="quiet"] {
   --mark-color: var(--ink-3);
 }
+/* Something finished: the whole cube, still and quiet. */
+.state-mark.state-mark-done {
+  --mark-color: var(--ink-3);
+}
 .state-mark > span {
   position: absolute;
   inset: 0;

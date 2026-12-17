@@ -217,6 +217,7 @@ async function macThread() {
   runs.insert(db, { id: "run-1", taskId: null, threadId: thread.id, agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
   runs.update(db, "run-1", { state: "success", externalSessionId: SESSION, endedAt: Date.now() });
   ledger.push({ type: "message.completed", runId: "run-1", ts: 1_000, messageId: "user-1", role: "user", text: "Remember the word pelican" });
+  ledger.push({ type: "message.received", runId: "run-1", ts: 1_001, messageId: "user-1" });
   ledger.push({ type: "message.completed", runId: "run-1", ts: 2_000, messageId: "assistant-1", role: "assistant", text: "Noted: pelican" });
   ledger.flush();
   const file = claudeSessionFile(claude, folder, SESSION);

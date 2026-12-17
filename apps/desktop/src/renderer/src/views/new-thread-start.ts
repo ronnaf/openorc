@@ -1,8 +1,7 @@
 import { newThreadStartInput, type ModelChoice, type NewThreadDraft, type NewThreadPlace, type StartLine, type TakenBack } from "@openorc/client";
 import type { Project, RpcParams, RpcResults } from "@openorc/protocol";
-import { returnedAttachment, type Attachment } from "../lib/composer-attachments";
+import { draftAttachments, removeAcceptedAttachments, restoreDraftAttachments, returnedAttachment } from "../lib/composer-attachments";
 import { queryClient } from "../lib/client";
-import { readDraft, writeDraft } from "../lib/drafts";
 import { readNewThreadDraft, writeNewThreadDraft } from "../lib/new-thread-draft";
 import { starts, type SentDraft } from "../lib/outbox";
 
@@ -35,12 +34,11 @@ function startParams(input: NewThreadSent, requestId?: string): RpcParams<"threa
   };
 }
 
-/** New thread's draft gives up the prompt and files a start took, keeping anything written since. */
-function clearSent(draft: NewThreadDraft, attachments: string[]): void {
+/** New thread's draft gives up the prompt and files a start took, keeping anything written since, back to `rest`. */
+function clearSent(draft: NewThreadDraft, attachments: string[], rest = ""): void {
   const latest = readNewThreadDraft(draft.projectId);
-  if (latest.prompt === draft.prompt) writeNewThreadDraft({ ...latest, prompt: "" });
-  const images = readDraft(attachmentKey(draft.projectId), { attachments: [] as { path: string }[] });
-  if (Array.isArray(images.attachments)) writeDraft(attachmentKey(draft.projectId), { attachments: images.attachments.filter((image) => !attachments.includes(image.path)) });
+  if (latest.prompt === draft.prompt) writeNewThreadDraft({ ...latest, prompt: rest });
+  removeAcceptedAttachments(attachmentKey(draft.projectId), attachments);
 }
 
 /** A start on OpenOrc Cloud, whose server makes the thread: it resolves with the thread's id once there is one. */
@@ -56,22 +54,33 @@ export async function startNewThread(input: CloudStartInput): Promise<string> {
 /**
  * A start on this Mac: the thread opens at once under the id made here, showing its first message, while the Mac
  * starts it, with its project as New thread holds it. What was sent leaves New thread's draft now. A start the Mac
- * refuses gives it back on Edit, where `reopen` opens New thread on it, and once nothing shows its thread any more.
+ * refuses gives it back at once, which Retry takes again; Edit is where `reopen` opens New thread on it.
  */
 export function startHere(input: NewThreadSent & { choice: ModelChoice; line: StartLine; reopen: (taken: TakenBack<SentDraft>) => void }): string {
   queryClient.setQueryData<Project>(["projects.get", { id: input.project.id }], (held) => held ?? input.project);
   const draft = { text: input.text, attachments: input.attachments };
-  const giveBack = (taken: TakenBack<SentDraft>) => returnToNewThread(taken.projectId, taken.draft);
   const threadId = starts.start({ params: startParams(input), choice: input.choice, draft, line: input.line, giveBack, reopen: input.reopen });
   clearSent(input.draft, input.attachments);
   return threadId;
 }
 
-/** What a refused start took goes back into New thread's draft for its project, after what is written there now. */
-function returnToNewThread(projectId: string, sent: SentDraft): void {
+/** The words of starts a quit or reload cut off come back to New thread once the Mac says it holds no such thread, or one it never started. */
+export function recoverStarts(line: StartLine): void {
+  starts.recover(line.started, giveBack);
+}
+
+const giveBack = (taken: TakenBack<SentDraft>) => returnToNewThread(taken.projectId, taken.draft);
+
+/**
+ * What a refused start took goes back into New thread's draft for its project, after what is written there now. Returns
+ * how Retry takes it again: the prompt as it was, while New thread holds just what came back, and the files it added.
+ */
+function returnToNewThread(projectId: string, sent: SentDraft): () => void {
   const latest = readNewThreadDraft(projectId);
-  writeNewThreadDraft({ ...latest, prompt: [latest.prompt, sent.text].filter(Boolean).join("\n\n") });
-  const saved = readDraft(attachmentKey(projectId), { attachments: [] as Attachment[] });
-  const kept = Array.isArray(saved.attachments) ? saved.attachments : [];
-  writeDraft(attachmentKey(projectId), { attachments: [...kept, ...sent.attachments.filter((path) => !kept.some((each) => each.path === path)).map(returnedAttachment)] });
+  const returned = { ...latest, prompt: [latest.prompt, sent.text].filter(Boolean).join("\n\n") };
+  writeNewThreadDraft(returned);
+  const kept = draftAttachments(attachmentKey(projectId), sent.attachments);
+  const added = sent.attachments.filter((path) => !kept.some((each) => each.path === path));
+  restoreDraftAttachments(attachmentKey(projectId), added.map(returnedAttachment));
+  return () => clearSent(returned, added, latest.prompt);
 }

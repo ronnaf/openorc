@@ -4,7 +4,7 @@ import type { Project, Thread, ThreadCheckpoint } from "@openorc/protocol";
 import { realpath } from "node:fs/promises";
 import type { Logger } from "../transport.js";
 import { checkpointRefs } from "./checkpoint-refs.js";
-import { projectGit } from "./project-git.js";
+import { hasGit } from "./project-git.js";
 import { working, type LiveRun } from "./run-types.js";
 import { treeChanges } from "./tree-changes.js";
 import { overlaps } from "./workspace-writers.js";
@@ -63,7 +63,7 @@ export class TurnStartCapture {
   async capture(start: TurnStart): Promise<OutsideChanges | null> {
     const { thread, project, cwd } = start;
     if (retiredTeams.isHidden(this.deps.db, thread.id)) return null;
-    if ((await projectGit(project)) === "none") return this.withoutGit(thread.id, await realpath(cwd));
+    if (!(await hasGit(project))) return this.withoutGit(thread.id, await realpath(cwd));
     const last = checkpoints.listForThread(this.deps.db, thread.id).at(-1);
     if (!last) {
       await this.captureStartingFiles(thread, cwd);

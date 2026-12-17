@@ -157,11 +157,20 @@ export function workTiming(blocks: Block[], live: boolean) {
   return { live: live && !end, startedAt, durationMs: end?.durationMs, outcome: end?.outcome };
 }
 
+/** How long work took, in its two largest units, an empty second one left off: "45s", "1m", "1m 12s", "2h 5m", "3d 4h". */
 export function workDuration(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  if (hours) return `${hours}h ${minutes}m`;
-  if (minutes) return `${minutes}m ${seconds % 60}s`;
-  return `${seconds}s`;
+  const units: [number, string][] = [
+    [Math.floor(seconds / 86_400), "d"],
+    [Math.floor(seconds / 3600) % 24, "h"],
+    [Math.floor(seconds / 60) % 60, "m"],
+    [seconds % 60, "s"],
+  ];
+  const first = units.findIndex(([count]) => count > 0);
+  if (first < 0) return "0s";
+  return units
+    .slice(first, first + 2)
+    .filter(([count]) => count > 0)
+    .map(([count, unit]) => `${count}${unit}`)
+    .join(" ");
 }

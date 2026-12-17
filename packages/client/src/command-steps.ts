@@ -67,3 +67,66 @@ export function readStep(text: string): StepReading {
   // A search's or a read's pipe is part of what it looked for; only a run's output is trimmed for show.
   return { label: label?.label ?? null, detail: label?.detail ?? null, plumbing: !action || action.type === "unknown" ? plumbing(text) : null };
 }
+
+/** What a stretch of a command is, so it can be set in the syntax palette. */
+export type CommandTone = "program" | "flag" | "value" | "operator" | "comment" | "plain";
+
+export interface CommandRun {
+  text: string;
+  tone: CommandTone;
+}
+
+/** Operators after which the next word runs a command. */
+const COMMAND_STARTS = /^(\|\|?|\|&|&&|;;?|&|\$?\(|\{)$/;
+/** A redirection, whose next word is where it reads or writes: a file, or after `>&` another descriptor. */
+const REDIRECTS = /^\d*(<<<|<&?|>>?&?|&>>?)$/;
+/** `NAME=value` before a command sets its environment, and the command comes after it. */
+const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+/** Words a command follows: `time npm test`, `then rm`. */
+const COMMAND_LEADERS = new Set(["then", "do", "else", "elif", "!", "time", "if", "while", "until", "sudo", "exec", "nohup"]);
+
+function wordTone(raw: string, starts: boolean): CommandTone {
+  if (starts && !ASSIGNMENT.test(raw)) return "program";
+  if (raw.startsWith("-")) return "flag";
+  return /^['"\d]/.test(raw) ? "value" : "plain";
+}
+
+/**
+ * A command as written, cut into stretches of one tone: the programs it runs, their flags, the values it quotes or
+ * counts, and the shell's own operators and comments. Together the stretches are the whole text.
+ */
+export function commandRuns(text: string): CommandRun[] {
+  const runs: CommandRun[] = [];
+  const add = (part: string, tone: CommandTone) => {
+    if (!part) return;
+    const last = runs[runs.length - 1];
+    if (last?.tone === tone) last.text += part;
+    else runs.push({ text: part, tone });
+  };
+  // Between words there is space, or a comment the reader dropped.
+  const gap = (part: string) => add(part, part.trim() ? "comment" : "plain");
+  let at = 0;
+  let starts = true;
+  // A redirection's target: a file reads as plain words, a descriptor as part of the operator.
+  let target: CommandTone | null = null;
+  for (const token of shellTokens(text)) {
+    gap(text.slice(at, token.start));
+    const raw = text.slice(token.start, token.end);
+    at = token.end;
+    if (token.operator) {
+      add(raw, "operator");
+      starts = COMMAND_STARTS.test(token.value);
+      if (!REDIRECTS.test(token.value)) target = null;
+      else target = token.value.endsWith("&") ? "operator" : "plain";
+    } else if (target || !token.value) {
+      // A line continuation is no word at all.
+      add(raw, target ?? "plain");
+      if (token.value) target = null;
+    } else {
+      add(raw, wordTone(raw, starts));
+      starts = starts && (ASSIGNMENT.test(raw) || COMMAND_LEADERS.has(raw));
+    }
+  }
+  gap(text.slice(at));
+  return runs;
+}

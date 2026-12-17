@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenOrc } from "./openorc.js";
 import { rpcClient } from "./rpc-test-client.js";
+import type { RunHooks } from "./services/run-types.js";
 
 let root: string;
 let dataDir: string;
@@ -202,6 +203,33 @@ describe("core", () => {
     await expect(call("tasks.update", { id: task.id, patch: { columnId: "missing" } })).rejects.toThrow(/column/i);
   });
 
+  it("takes a card to a stage alone when it is moved on a board the project's own columns are not on, and starts none of their agents", async () => {
+    const p = await call("projects.import", { rootPath: root });
+    const [, build] = await call("board.saveColumns", {
+      projectId: p.id,
+      columns: [
+        { name: "Backlog", stage: "backlog" },
+        { name: "Build", stage: "in_progress", job: { prompt: "Do the work.", choice: null } },
+      ],
+    });
+    const opened = vi.spyOn(core.threads, "runTaskButton").mockResolvedValue({ threadId: "unused" });
+    try {
+      const task = await call("tasks.create", { projectId: p.id, title: "A card on the organization's board", useWorktree: false });
+      // An organization's board shows its own columns, so this computer's card dropped there names a stage and no column.
+      expect(await call("tasks.update", { id: task.id, patch: { status: "in_progress", columnId: null } })).toMatchObject({ status: "in_progress", columnId: null });
+      expect((await call("tasks.events", { taskId: task.id })).at(-1)).toMatchObject({ kind: "moved", status: "in_progress", column: null });
+      // A status set with no word of a column, as a list sets it, is still a move on the project's own board.
+      await call("tasks.update", { id: task.id, patch: { status: "backlog" } });
+      expect(await call("tasks.update", { id: task.id, patch: { status: "in_progress" } })).toMatchObject({ columnId: build!.id });
+      await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+      // Taken off its column the same way, the card keeps its status.
+      expect(await call("tasks.update", { id: task.id, patch: { status: "in_progress", columnId: null } })).toMatchObject({ status: "in_progress", columnId: null });
+      expect(opened).toHaveBeenCalledTimes(1);
+    } finally {
+      opened.mockRestore();
+    }
+  });
+
   it("starts a column's agent for a card put in it, lets agents send the card back, and asks the person on the fourth round", async () => {
     const p = await call("projects.import", { rootPath: root });
     const made = await call("board.saveColumns", {
@@ -320,6 +348,20 @@ describe("core", () => {
       answer: { reply: "Approve the plan" },
       card: { items: [{ done: true }] },
     });
+  });
+
+  it("tells a team column's run finished when its thread's turn ends or its work stops, before its agent's process exits", async () => {
+    const p = await call("projects.import", { rootPath: root });
+    const thread = threads.insert(core.db, { projectId: p.id, title: "Review · Fix the header", agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
+    const hooks = (core.runs as unknown as { hooks: RunHooks }).hooks;
+    const told = vi.spyOn(core.taskAutomation.team, "finished").mockImplementation(() => {});
+    try {
+      hooks.onThreadTurn(thread, { prompt: null, reply: null });
+      hooks.onThreadIdle?.(thread);
+      expect(told.mock.calls).toEqual([[thread.id], [thread.id]]);
+    } finally {
+      told.mockRestore();
+    }
   });
 
   it("adds ready-made board automations in their places, whichever comes first", async () => {

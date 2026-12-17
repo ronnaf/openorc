@@ -83,10 +83,8 @@ export function SidebarProjectGroup({
         {project.cloud && !actions.organization ? null : (
           <div className="sidebar-project-tools">
             <ProjectMoreMenu project={project} actions={actions} />
-            <Tooltip label="New thread">
-              <button type="button" aria-label={`New thread in ${project.name}`} className="sidebar-project-tool no-drag" onClick={() => startThread(project.id)}>
-                <Plus size={14} />
-              </button>
+            <Tooltip label="New thread" render={<button type="button" aria-label={`New thread in ${project.name}`} className="sidebar-project-tool no-drag" onClick={() => startThread(project.id)} />}>
+              <Plus size={14} />
             </Tooltip>
           </div>
         )}

@@ -29,7 +29,6 @@ vi.mock("./Composer", async (original) => ({
     return props.notices;
   },
 }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 Object.assign(globalThis, {
   IntersectionObserver: class {
     observe() {}
@@ -252,6 +251,7 @@ it("offers none of this Mac's skills or connectors in a cloud thread, which runs
   const skill = { name: "review-pr", description: "Review a pull request", source: "user", enabled: true };
   const answers: Record<string, unknown> = { "events.page": { events: [], fromTurn: 0, live: false }, "skills.list": [skill] };
   vi.mocked(core.call).mockImplementation((async (method: string) => answers[method]) as never);
+  queries.set("claude.accounts.list", { defaultId: "claude-cli", accounts: [{ id: "claude-cli" }] });
   await open({ owner: undefined });
   await waitFor(() => expect(composer.props!.commands?.map((command) => command.name)).toContain("review-pr"));
   cleanup();

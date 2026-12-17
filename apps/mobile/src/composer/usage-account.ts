@@ -1,3 +1,4 @@
+import { conversationAccountRemoved, type ConversationClaudeAccounts } from "@openorc/client";
 import { DEFAULT_CLAUDE_ACCOUNT, type PlanLimits } from "@openorc/protocol";
 
 /*
@@ -5,9 +6,13 @@ import { DEFAULT_CLAUDE_ACCOUNT, type PlanLimits } from "@openorc/protocol";
  * for certain shows none: never another account's usage.
  */
 
-/** The Mac's account an agent runs on: its own, or for Claude the named account, else the only one the Mac has on. */
-export function macAccount(accounts: readonly PlanLimits[], agent: string, claudeAccountId: string | undefined): PlanLimits | null {
+/**
+ * The Mac's account an agent runs on: its own, or for Claude the named account, else the only one the Mac has on.
+ * None for a named Claude account the Mac no longer lists (`listed`, once it does), as a thread's that was removed.
+ */
+export function macAccount(accounts: readonly PlanLimits[], agent: string, claudeAccountId: string | undefined, listed?: ConversationClaudeAccounts["listed"]): PlanLimits | null {
   if (agent !== "claude") return accounts.find((account) => account.id === agent) ?? null;
+  if (conversationAccountRemoved({ claudeAccountId }, listed)) return null;
   const claude = accounts.filter((account) => account.provider === "claude");
   return claude.find((account) => account.id === `claude:${claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT}`) ?? (claude.length === 1 ? claude[0]! : null);
 }

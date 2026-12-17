@@ -49,6 +49,8 @@ vi.mock("../client", async () => {
     if (method === "threads.start") return mac.start(params as RpcParams<"threads.start">);
     if (method === "threads.switchClaudeAccount") return mac.switchAccount(params as RpcParams<"threads.switchClaudeAccount">);
     if (method === "projects.git") return Promise.resolve("ready");
+    // As the Mac answers for an account it no longer has: every agent's models but Claude's, whose read failed.
+    if (method === "agents.models" && (params as { claudeAccountId?: string }).claudeAccountId === "gone") return Promise.resolve([mac.codex]);
     return Promise.resolve(mac.reads[method]);
   });
   return mac.phone.module;
@@ -300,9 +302,20 @@ it("uses an existing thread's account and lets its saved Fast request be turned 
 });
 
 /** An open Claude thread on Work, its settings built as ThreadScreen builds them. */
-function OpenThread({ activity = "idle", projectId = "openorc" }: { activity?: ThreadSummary["activity"]; projectId?: string }) {
-  const thread = { id: "open", projectId, agent: "claude", model: "opus", effort: "high", fastMode: false, mode: "act", permissionMode: "trusted", claudeAccountId: "work", activity } as ThreadSummary;
-  const settings = { ...client.useConversationSettings({ thread, activeRun: undefined }), claudeAccountId: "work", claudeAccount: useThreadClaudeAccount(thread) };
+function OpenThread({ activity = "idle", projectId = "openorc", account = "work" }: { activity?: ThreadSummary["activity"]; projectId?: string; account?: string }) {
+  const thread = {
+    id: "open",
+    projectId,
+    agent: "claude",
+    model: "opus",
+    effort: "high",
+    fastMode: false,
+    mode: "act",
+    permissionMode: "trusted",
+    claudeAccountId: account,
+    activity,
+  } as ThreadSummary;
+  const settings = { ...client.useConversationSettings({ thread, activeRun: undefined }), claudeAccountId: account, claudeAccount: useThreadClaudeAccount(thread) };
   useShareSettings("new-thread", settings);
   return <ComposerChips composerId="new-thread" settings={settings} />;
 }
@@ -379,6 +392,25 @@ it("moves an open thread to another account while the Mac's setting to keep them
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Existing CLI login" }));
   await waitFor(() => expect(mac.switchAccount.mock.calls.map(([params]) => params)).toEqual([{ id: "open", claudeAccountId: "claude-cli" }]));
   expect(screen.queryByText(/kept separate/)).toBeNull();
+});
+
+it("offers an open thread whose account was removed Claude's models as the Mac's default account reads them, and the accounts left with none checked", async () => {
+  macState({ accounts: accounts(), separate: false });
+  render(
+    <>
+      <OpenThread account="gone" />
+      <ModelSheet />
+    </>,
+    { wrapper: mac.phone!.wrapper },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Claude account, Choose an account" }));
+  expect(screen.getAllByRole("menuitemradio").map((item) => [item.textContent, item.getAttribute("aria-checked")])).toEqual([
+    ["Existing CLI login", "false"],
+    ["Work", "false"],
+  ]);
+  expect(screen.getByRole("radio", { name: "Opus" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Work" }));
+  await waitFor(() => expect(mac.switchAccount.mock.calls.map(([params]) => params)).toEqual([{ id: "open", claudeAccountId: "work" }]));
 });
 
 it("leaves a new thread's account free to choose while the Mac keeps accounts separate", async () => {

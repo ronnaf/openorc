@@ -55,6 +55,21 @@ it("reuses the requested tool without duplicating its history or another tab", (
   expect(activeTab(session()).id).toBe(scope);
 });
 
+it("opens a canvas in the canvas list in front, which Back returns to, and leaves a list behind another tab alone", () => {
+  const list: PanelPage = { kind: "canvas", canvasId: null, name: "Canvas" };
+  const landing: PanelPage = { kind: "canvas", canvasId: "landing", name: "Landing" };
+  const flows: PanelPage = { kind: "canvas", canvasId: "flows", name: "Flows" };
+  actions().navigate(scope, list);
+  actions().open(scope, landing);
+  expect(sessionTabs(session())).toHaveLength(1);
+  expect(currentPage(activeTab(session()))).toEqual(landing);
+  actions().move(scope, -1);
+  expect(currentPage(activeTab(session()))).toEqual(list);
+  actions().open(scope, terminal);
+  actions().open(scope, flows);
+  expect(sessionTabs(session()).map((tab) => currentPage(tab))).toEqual([list, terminal, flows]);
+});
+
 it("keeps each opened file's selection and discards forward history after navigation", () => {
   const first: PanelPage = { kind: "file", selection: { path: "first.ts", scope: { kind: "thread", id: "one" } } };
   const second: PanelPage = { kind: "file", selection: { path: "second.ts", scope: { kind: "thread", id: "one" } } };

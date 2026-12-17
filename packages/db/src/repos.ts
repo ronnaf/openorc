@@ -5,6 +5,8 @@ import { claudeAccounts } from "./claude-accounts.js";
 import type { Db } from "./database.js";
 import { redact, redactJson } from "./redact.js";
 import { retiredTaskIds, retiredTeams } from "./retired-teams.js";
+import { rewinds } from "./rewinds.js";
+import { runFromRow, type RunRow } from "./run-rows.js";
 import { VISIBLE } from "./thread-visible.js";
 import { taskActor, taskEvents } from "./task-events.js";
 import { leavingColumn, trackingMove } from "./task-place.js";
@@ -551,7 +553,13 @@ export const threads = {
     db.transaction(() => {
       const children = db.stmt("SELECT id FROM threads WHERE parent_thread_id = ? AND parent_relation = 'subagent'").all(id);
       for (const child of children) threads.delete(db, String(child.id));
-      db.stmt("UPDATE tasks SET execution_thread_id = NULL WHERE execution_thread_id = ?").run(id);
+      // A task whose current thread goes takes back the working thread it continued from, which keeps its checkout; with none left it has no thread.
+      db.stmt(
+        `UPDATE tasks SET execution_thread_id = (
+           SELECT earlier.thread_id FROM task_threads earlier WHERE earlier.task_id = tasks.id AND earlier.label IS NULL AND earlier.thread_id != ?1
+           ORDER BY earlier.created_at DESC, earlier.rowid DESC LIMIT 1
+         ) WHERE execution_thread_id = ?1`,
+      ).run(id);
       db.stmt("DELETE FROM threads WHERE id = ?").run(id);
     });
   },
@@ -559,54 +567,13 @@ export const threads = {
 
 /* Runs */
 
-interface RunRow {
-  claude_account_id: string | null;
-  comment_turn_id: string | null;
-  refine_id?: string | null;
-  id: string;
-  working_directory: string | null;
-  task_id: string | null;
-  thread_id: string | null;
-  agent: Run["agent"];
-  model: string | null;
-  effort: string | null;
-  fast_mode: number;
-  mode: Run["mode"];
-  permission_mode: Run["permissionMode"];
-  external_session_id: string | null;
-  state: RunState;
-  started_at: number;
-  ended_at: number | null;
-  usage: string | null;
-  result_text: string | null;
-  error: string | null;
-  orcling_id?: string | null;
-}
-
-function runFromRow(r: RunRow): Run {
-  return {
-    claudeAccountId: r.claude_account_id,
-    commentTurnId: r.comment_turn_id,
-    refineId: r.refine_id ?? null,
-    workingDirectory: r.working_directory,
-    id: r.id,
-    taskId: r.task_id,
-    threadId: r.thread_id,
-    agent: r.agent,
-    model: r.model,
-    effort: r.effort,
-    fastMode: Boolean(r.fast_mode),
-    mode: r.mode,
-    permissionMode: r.permission_mode,
-    externalSessionId: r.external_session_id,
-    state: r.state,
-    startedAt: r.started_at,
-    endedAt: r.ended_at,
-    usage: r.usage ? (JSON.parse(r.usage) as Usage) : null,
-    resultText: r.result_text,
-    error: r.error,
-    orclingId: r.orcling_id ?? null,
-  };
+/** A run as its conversation shows it now. */
+export interface ShownRun {
+  run: Run;
+  /** False when a rewind went back to a turn inside the run: how it went on, and ended, belongs to the branch set aside. */
+  ends: boolean;
+  /** The usage reported where the run shows up to. */
+  usage: Usage | null;
 }
 
 export const runs = {
@@ -615,6 +582,30 @@ export const runs = {
   },
   listForThread(db: Db, threadId: string): Run[] {
     return (db.stmt("SELECT * FROM runs WHERE thread_id = ? ORDER BY started_at").all(threadId) as unknown as RunRow[]).map(runFromRow);
+  },
+  /**
+   * The thread's newest run as its conversation shows it now, judged by the events that end its turns, so a notice added
+   * after a rewind doesn't bring back what the rewind set aside. Runs with no turn that shows are passed over.
+   */
+  lastShown(db: Db, threadId: string): ShownRun | null {
+    const hidden = rewinds.hiddenRanges(db, threadId);
+    const left = (eventId: number) => hidden.some(([from, to]) => eventId >= from && eventId <= to);
+    const outside = hidden.map(() => "NOT (e.id BETWEEN ? AND ?)").join(" AND ");
+    for (const run of runs.listForThread(db, threadId).reverse()) {
+      const ending = hidden.length
+        ? ((db.stmt("SELECT id FROM events WHERE run_id = ? AND kind IN ('turn.completed', 'session.completed') ORDER BY seq DESC LIMIT 1").get(run.id) ??
+            db.stmt("SELECT id FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1").get(run.id)) as { id: number } | undefined)
+        : undefined;
+      if (!ending || !left(ending.id)) return { run, ends: true, usage: run.usage };
+      const turn = db
+        .stmt(
+          `SELECT COALESCE(a.content, e.payload) AS body FROM events e LEFT JOIN artifacts a ON a.event_id = e.id AND a.kind = 'payload'
+           WHERE e.run_id = ? AND e.kind = 'turn.completed' AND ${outside} ORDER BY e.seq DESC LIMIT 1`,
+        )
+        .get(run.id, ...hidden.flat()) as { body: string } | undefined;
+      if (turn) return { run, ends: false, usage: (JSON.parse(turn.body) as { usage?: Usage }).usage ?? null };
+    }
+    return null;
   },
   get(db: Db, id: string): Run | null {
     const r = db.stmt("SELECT * FROM runs WHERE id = ?").get(id) as unknown as RunRow | undefined;

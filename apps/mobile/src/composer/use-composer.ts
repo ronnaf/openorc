@@ -2,6 +2,7 @@ import { NOTE_FILES_HELD, queuedWithOutgoing, queueing, quotedMessage, useOutbox
 import type { HostedFileScope, QueuedMessage } from "@openorc/protocol";
 import { useRef, useState } from "react";
 import { client, newId, useRpcMutation } from "../client";
+import { unconfirmable } from "../connection/link-connection";
 import { failureMessage } from "../failure";
 import { haptic } from "../ui/haptics";
 import { composerControls, unsent } from "./composer-state";
@@ -125,7 +126,9 @@ function useDelivery({ draft, setDraft, setError, empty, onSent }: DraftDesk) {
  */
 function useSends(scope: string, { threadId, request, queued }: Pick<ComposerInput, "threadId" | "request" | "queued">, { draft, setDraft, setError, empty, onSent }: DraftDesk) {
   const sent = useRef<Draft | null>(null);
-  const submitter = client.useSubmit();
+  const submit = client.useSubmit();
+  // An older Mac cannot say whether a message arrived, which leaves it for Retry or Edit rather than on its way for good.
+  const submitter = { ...submit, status: (sending: Omit<SubmitRequest, "now">, id: string) => submit.status(sending, id).catch(unconfirmable) };
   const sender = senderOf(scope);
   const { send: sendOut } = useOutbox(outbox, {
     key: scope,

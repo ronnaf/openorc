@@ -18,8 +18,9 @@ async function withWorkingTreeIndex<T>(cwd: string, use: (run: (args: string[], 
   const indexFile = path.join(dir, "index");
   const run = async (args: string[], okCodes?: number[]) => (await git(cwd, [...THROWAWAY_INDEX, ...args], { env: { GIT_INDEX_FILE: indexFile }, ...(okCodes ? { okCodes } : {}) })).stdout;
   try {
-    const head = await headOrEmptyTree(cwd);
-    if (!(await seedFromRealIndex(cwd, indexFile, run, head))) {
+    // Independent reads, each its own git process: a thread's first turn waits on them, so they run together.
+    const [head, real] = await Promise.all([headOrEmptyTree(cwd), realIndex(cwd)]);
+    if (!(await seedFromRealIndex(real, indexFile, run, head))) {
       await rm(indexFile, { force: true });
       await run(["read-tree", head]);
     }
@@ -30,19 +31,38 @@ async function withWorkingTreeIndex<T>(cwd: string, use: (run: (args: string[], 
   }
 }
 
-/** Copies the real index and resets it to `tree`. False when that index cannot be trusted as a stat cache. */
-async function seedFromRealIndex(cwd: string, indexFile: string, run: (args: string[]) => Promise<string>, tree: string): Promise<boolean> {
+/** The checkout's real index: where it lives, and whether any entry in it hides changes from `add -A`. */
+interface RealIndex {
+  path: string;
+  /** Assume-unchanged and skip-worktree entries (sparse checkouts included) would hide real changes from add -A. */
+  hidesChanges: boolean;
+}
+
+/**
+ * Reads the real index, or null when git cannot say where it is. Resetting a copy to a tree keeps only flags the real
+ * index already has, so checking the real one answers for the copy, and both reads run at once.
+ */
+async function realIndex(cwd: string): Promise<RealIndex | null> {
   try {
-    const realIndex = (await git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).stdout.trim();
+    const [where, entries] = await Promise.all([git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]), git(cwd, [...THROWAWAY_INDEX, "ls-files", "-v", "-z"])]);
+    return { path: where.stdout.trim(), hidesChanges: entries.stdout.split("\0").some((entry) => /^[a-zS]/.test(entry)) };
+  } catch {
+    return null;
+  }
+}
+
+/** Copies the real index and resets it to `tree`. False when that index cannot be trusted as a stat cache. */
+async function seedFromRealIndex(real: RealIndex | null, indexFile: string, run: (args: string[]) => Promise<string>, tree: string): Promise<boolean> {
+  if (!real || real.hidesChanges) return false;
+  try {
     // Git re-reads files changed in the same second as the index. Staying below the real index's time keeps that check.
-    const seconds = Math.floor(((await stat(realIndex)).mtimeMs - 1) / 1000);
+    const seconds = Math.floor(((await stat(real.path)).mtimeMs - 1) / 1000);
     if (seconds <= 0) return false;
-    await copyFile(realIndex, indexFile);
+    await copyFile(real.path, indexFile);
     // Keeps cached stats only for entries whose content already matches the tree.
     await run(["read-tree", "--reset", tree]);
     await utimes(indexFile, seconds, seconds);
-    // Assume-unchanged and skip-worktree entries (sparse checkouts included) would hide real changes from add -A.
-    return !(await run(["ls-files", "-v", "-z"])).split("\0").some((entry) => /^[a-zS]/.test(entry));
+    return true;
   } catch {
     return false;
   }
@@ -67,7 +87,7 @@ export async function switchFiles(cwd: string, fromTree: string, toTree: string)
   const indexFile = path.join(dir, "index");
   const run = async (args: string[], okCodes?: number[]) => (await git(cwd, [...THROWAWAY_INDEX, ...args], { env: { GIT_INDEX_FILE: indexFile }, ...(okCodes ? { okCodes } : {}) })).stdout;
   try {
-    if (!(await seedFromRealIndex(cwd, indexFile, run, fromTree))) {
+    if (!(await seedFromRealIndex(await realIndex(cwd), indexFile, run, fromTree))) {
       await rm(indexFile, { force: true });
       await run(["read-tree", fromTree]);
     }

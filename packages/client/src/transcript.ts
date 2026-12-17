@@ -405,6 +405,8 @@ const handlers: { [T in AgentEventType]: Handler<T> } = {
     if (ev.notice) upsert(run, { id: `subagent-notice:${ev.subagentId}:${ev.ts}`, kind: "status", tone: "muted", notice: true, text: ev.notice });
   },
   raw: ignore,
+  // Only a rewind reads where the agent took a message in.
+  "message.received": ignore,
   // Plans load through threads.plans, and how full the context is comes with the thread summary.
   "plan.updated": ignore,
   "context.updated": recordHostedContext,
@@ -433,7 +435,7 @@ function project(run: RunTranscript, ev: AgentEvent): void {
   run.eventAt = ev.ts;
   const hosted = ev.eventId ? HOSTED_EVENT.exec(ev.eventId) : null;
   run.eventSeq = hosted ? Number(hosted[1]) : undefined;
-  if (!ev.type.startsWith("thinking.") && ev.type !== "raw" && ev.type !== "usage.updated" && ev.type !== "background.updated") closeThinking(run, ev.ts);
+  if (!ev.type.startsWith("thinking.") && ev.type !== "raw" && ev.type !== "usage.updated" && ev.type !== "background.updated" && ev.type !== "message.received") closeThinking(run, ev.ts);
   (handlers[ev.type] as Handler<AgentEventType>)(run, ev);
 }
 

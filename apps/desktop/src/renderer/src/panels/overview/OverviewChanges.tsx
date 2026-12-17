@@ -53,7 +53,7 @@ export function usePullRequestMoves(thread: ThreadSummary, pull: PullRequest | n
   const run = (move: PullRequestMove) => {
     if (!pull) return;
     if (move === "ready") attempt(ready.mutate, { id: thread.id });
-    else if (move === "merge") attempt(merge.mutate, { id: thread.id });
+    else if (move === "merge") attempt(merge.mutate, { id: thread.id, headSha: pull.headSha });
     else attempt(fix.mutate, { id: thread.id, text: `${FIX_FAILED_CHECKS_PROMPT}\n\n${pull.url}\nFailed: ${pull.checks.failed.join(", ")}` });
   };
   return {

@@ -1,7 +1,8 @@
-import { claudeAccounts, Db, projects } from "@openorc/db";
-import { DEFAULT_CLAUDE_ACCOUNT, WORKSPACE_ID, type Project, type ProjectClaudeAccounts } from "@openorc/protocol";
+import { claudeAccounts, Db, orclings, projects, runs, schedules, settings, tasks, threads } from "@openorc/db";
+import { DEFAULT_CLAUDE_ACCOUNT, defaultOrclingLook, WORKSPACE_ID, type Project, type ProjectClaudeAccounts } from "@openorc/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { allowsAccount, NO_PROJECT_ACCOUNTS, projectAccountPolicy, startingAccount } from "./project-claude-accounts.js";
+import { claudeRunAccount, commentReplyAccount } from "./claude-run-account.js";
+import { allowsAccount, NO_PROJECT_ACCOUNTS, projectAccountPolicy, removeAccount, startingAccount } from "./project-claude-accounts.js";
 import { ProjectService } from "./projects.js";
 import { AppSettingsService } from "./settings.js";
 
@@ -141,5 +142,123 @@ describe("ProjectService.updateSettings", () => {
     expect(db.stmt("SELECT action FROM audit_events WHERE resource_id = ?").all(project.id)).toContainEqual({ action: "project.settings" });
     service.updateSettings(project.id, { branchPrefix: "older", worktreeInclude: [".env"], setupScript: null });
     expect(projects.get(db, project.id)?.settings).toMatchObject({ branchPrefix: "older", claudeAccounts: own() });
+  });
+});
+
+describe("removeAccount", () => {
+  const conversation = { title: "Conversation", agent: "claude" as const, model: null, mode: "act" as const, permissionMode: "autonomous" as const };
+
+  it("moves what used the account to its project's default or the app's, keeps its runs as history and forgets what was kept under its name", () => {
+    claudeAccounts.update(db, { id: work, makeDefault: true });
+    const other = projects.insert(db, { name: "Other", rootPath: "/tmp/project-accounts-other", gitRemote: null, defaultBranch: "main", settings: {} });
+    choose(own({ defaultId: work }));
+    const restricted = threads.insert(db, { ...conversation, projectId: project.id, claudeAccountId: work });
+    const schedule = schedules.insert(db, { ...conversation, projectId: project.id, prompt: "Review", effort: null, workspaceMode: "current", everyMinutes: 60, claudeAccountId: work });
+    const elsewhere = threads.insert(db, { ...conversation, projectId: other.id, claudeAccountId: work });
+    const untouched = threads.insert(db, { ...conversation, projectId: project.id, claudeAccountId: client });
+    const home = threads.insert(db, { ...conversation, projectId: project.id, claudeAccountId: work });
+    const draft = {
+      name: "Ada",
+      look: defaultOrclingLook,
+      settings: { agent: "claude" as const, model: "fixture", effort: null, fastMode: false },
+      permission: "allow" as const,
+      claudeAccountId: work,
+    };
+    orclings.insert(db, { id: "ada", draft, threadId: home.id });
+    threads.update(db, home.id, { orclingId: "ada" });
+    const run = runs.insert(db, { ...conversation, id: "run-on-work", taskId: null, threadId: restricted.id, claudeAccountId: work });
+    for (const key of [`system.last:${work}`, `models.last:claude:${work}`, `system.last:${personal}`]) settings.set(db, key, "{}");
+
+    expect(removeAccount(db, work)).toBe(DEFAULT_CLAUDE_ACCOUNT);
+
+    expect(claudeAccounts.list(db).map((account) => account.id)).toEqual([DEFAULT_CLAUDE_ACCOUNT, personal, client]);
+    expect(() => claudeAccounts.get(db, work)).toThrow(/no longer available/);
+    expect(claudeAccounts.defaultId(db)).toBe(DEFAULT_CLAUDE_ACCOUNT);
+    expect(projects.get(db, project.id)?.settings.claudeAccounts).toEqual(own({ accountIds: [personal], defaultId: personal }));
+    expect(threads.get(db, restricted.id)?.claudeAccountId).toBe(personal);
+    expect(schedules.get(db, schedule.id)?.claudeAccountId).toBe(personal);
+    expect(threads.get(db, elsewhere.id)?.claudeAccountId).toBe(DEFAULT_CLAUDE_ACCOUNT);
+    expect(threads.get(db, untouched.id)?.claudeAccountId).toBe(client);
+    expect(orclings.get(db, "ada")?.claudeAccountId).toBe(DEFAULT_CLAUDE_ACCOUNT);
+    expect(threads.get(db, home.id)?.claudeAccountId).toBe(DEFAULT_CLAUDE_ACCOUNT);
+    expect(runs.get(db, run.id)?.claudeAccountId).toBe(work);
+    expect([`system.last:${work}`, `models.last:claude:${work}`, `system.last:${personal}`].map((key) => settings.get(db, key))).toEqual([null, null, "{}"]);
+  });
+
+  it("leaves its Orclings and conversations on it while accounts are kept separate, and still moves its schedules", () => {
+    new AppSettingsService(db).set({ claudeAccountsSeparate: true });
+    claudeAccounts.update(db, { id: work, makeDefault: true });
+    choose(own({ defaultId: work }));
+    const kept = threads.insert(db, { ...conversation, projectId: project.id, claudeAccountId: work });
+    const home = threads.insert(db, { ...conversation, projectId: project.id, claudeAccountId: work });
+    orclings.insert(db, {
+      id: "ada",
+      draft: { name: "Ada", look: defaultOrclingLook, settings: { agent: "claude", model: "fixture", effort: null, fastMode: false }, permission: "allow", claudeAccountId: work },
+      threadId: home.id,
+    });
+    threads.update(db, home.id, { orclingId: "ada" });
+    const schedule = schedules.insert(db, { ...conversation, projectId: project.id, prompt: "Review", effort: null, workspaceMode: "current", everyMinutes: 60, claudeAccountId: work });
+
+    expect(removeAccount(db, work)).toBe(DEFAULT_CLAUDE_ACCOUNT);
+
+    expect(threads.get(db, kept.id)?.claudeAccountId).toBe(work);
+    expect(threads.get(db, home.id)?.claudeAccountId).toBe(work);
+    expect(orclings.get(db, "ada")?.claudeAccountId).toBe(work);
+    expect(schedules.get(db, schedule.id)?.claudeAccountId).toBe(personal);
+    expect(claudeAccounts.defaultId(db)).toBe(DEFAULT_CLAUDE_ACCOUNT);
+    expect(() => claudeAccounts.get(db, work)).toThrow(/no longer available/);
+  });
+
+  it("lets a project whose only account it was follow the app's accounts again", () => {
+    choose(own({ accountIds: [work], defaultId: work }));
+    const thread = threads.insert(db, { ...conversation, projectId: project.id, claudeAccountId: work });
+    removeAccount(db, work);
+    expect(projects.get(db, project.id)?.settings.claudeAccounts).toEqual(own({ only: false, accountIds: [], defaultId: null }));
+    expect(projectAccountPolicy(db, project.id).restricted).toBe(false);
+    expect(threads.get(db, thread.id)?.claudeAccountId).toBe(DEFAULT_CLAUDE_ACCOUNT);
+  });
+
+  it("gives the project an enabled default among the accounts it has left", () => {
+    choose(own({ accountIds: [work, personal, client], defaultId: work }));
+    claudeAccounts.update(db, { id: personal, enabled: false });
+    removeAccount(db, work);
+    expect(projects.get(db, project.id)?.settings.claudeAccounts).toEqual(own({ accountIds: [personal, client], defaultId: client }));
+  });
+
+  it("refuses the existing CLI login, and the default while no other account is enabled, changing nothing", () => {
+    choose(own({ defaultId: work }));
+    expect(() => removeAccount(db, DEFAULT_CLAUDE_ACCOUNT)).toThrow(/CLI login can't be removed/);
+    claudeAccounts.update(db, { id: work, makeDefault: true });
+    for (const id of [DEFAULT_CLAUDE_ACCOUNT, personal, client]) claudeAccounts.update(db, { id, enabled: false });
+    expect(() => removeAccount(db, work)).toThrow(/Enable another Claude account/);
+    expect(claudeAccounts.defaultId(db)).toBe(work);
+    expect(projects.get(db, project.id)?.settings.claudeAccounts).toEqual(own({ defaultId: work }));
+  });
+
+  it("goes on with a task whose last run was on the account on an earlier run's account that is still there, else its project's default", () => {
+    choose(own());
+    const task = tasks.insert(db, { projectId: project.id, threadId: null, title: "Ship it", spec: null, priority: "none", labels: [], workspaceMode: "current", baseRef: null, parentTaskId: null });
+    const ranOn = (claudeAccountId: string) => runs.insert(db, { ...conversation, id: crypto.randomUUID(), taskId: task.id, threadId: null, claudeAccountId });
+    const next = () => claudeRunAccount(db, { scope: { task, thread: null } });
+    const reply = () => claudeRunAccount(db, { scope: { task: null, thread: null, comment: { id: "reply", task } } });
+    ranOn(work);
+    expect([next(), reply(), commentReplyAccount(db, task)]).toEqual([work, work, work]);
+
+    removeAccount(db, work);
+    expect([next(), reply(), commentReplyAccount(db, task)]).toEqual([personal, personal, personal]);
+
+    ranOn(client);
+    ranOn(personal);
+    removeAccount(db, personal);
+    expect([next(), reply()]).toEqual([client, client]);
+  });
+
+  it("starts work whose chosen account was removed since on the project's default, even while accounts are kept separate", () => {
+    choose(own());
+    removeAccount(db, work);
+    expect(startingAccount(db, project.id, work, "chosen")).toBe(personal);
+    new AppSettingsService(db).set({ claudeAccountsSeparate: true });
+    expect(startingAccount(db, project.id, work, "inherited")).toBe(personal);
+    expect(startingAccount(db, WORKSPACE_ID, work, "unused")).toBe(DEFAULT_CLAUDE_ACCOUNT);
   });
 });

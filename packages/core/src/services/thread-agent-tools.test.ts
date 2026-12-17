@@ -1,4 +1,8 @@
 import { Db, LedgerWriter, projects, rewinds, runs, threads } from "@openorc/db";
+import { git } from "@openorc/git";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { expect, it } from "vitest";
 import type { RunService } from "./runs.js";
 import { ThreadAgentTools } from "./thread-agent-tools.js";
@@ -50,4 +54,23 @@ it("a joining agent's handoff carries what the conversation still shows, past th
 
   expect(brief).toContain("What the user asked, most recent last:\n- Remember APPLE\n- Remember BANANA");
   expect(brief).toContain("The previous agent's last reply:\nNoted BANANA");
+});
+
+it("shows a checkout's branch for a repository, and none for a plain folder inside one", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "openorc-branches-")));
+  try {
+    await git(root, ["init", "-q", "-b", "feature"]);
+    const plain = path.join(root, "plain");
+    await mkdir(plain);
+    const db = Db.memory();
+    const conversation = (rootPath: string) => {
+      const project = projects.insert(db, { name: path.basename(rootPath), rootPath, gitRemote: null, defaultBranch: null, settings: {} });
+      return threads.insert(db, { projectId: project.id, title: "Here", agent: "claude", model: null, mode: "act", permissionMode: "trusted", workspaceMode: "current" });
+    };
+    const tools = new ThreadAgentTools(db, {} as RunService, () => {}, {} as ConstructorParameters<typeof ThreadAgentTools>[3]);
+    const rows = await tools.withCheckoutBranches([conversation(root), conversation(plain)]);
+    expect(rows.map((row) => row.branch)).toEqual(["feature", null]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,6 @@
-import { RunHandle, claudeConfigDir } from "@openorc/agents";
-import { listEvents, rewinds, runs, tasks, threadQueue, threads } from "@openorc/db";
-import { COMPACTING_CONTEXT, defaultOrclingLook, type Thread } from "@openorc/protocol";
+import { RunHandle, claudeConfigDir, claudeMessageUuid } from "@openorc/agents";
+import { listEvents, orclingFollowups, rewinds, runs, tasks, threadQueue, threads } from "@openorc/db";
+import { COMPACTING_CONTEXT, defaultOrclingLook, type AgentEvent, type Thread } from "@openorc/protocol";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -9,8 +9,14 @@ import { WorkspaceInUseError } from "./workspace-writers.js";
 
 claudeThreads();
 
+/** An event as the agent says it, before the run and the moment are stamped on it. */
+type Unstamped = AgentEvent extends infer E ? (E extends AgentEvent ? Omit<E, "runId" | "ts"> : never) : never;
+
 /** What the refusal of a message sent while a rewind changes the conversation says. */
 const SENDING_BUSY = "Wait for the rewind to finish before sending.";
+
+/** An Orcling on Claude, whom the person can @-mention in a conversation. Each test names its own: no two share a name. */
+const orcling = (name: string) => core.orclings.create({ name, look: defaultOrclingLook, settings: { agent: "claude", model: "fixture", effort: null, fastMode: false }, permission: "allow" });
 
 /** A task Claude handed off from the conversation, and the run that just finished it. */
 function finishedTask(thread: Thread, result = "The notes say two.") {
@@ -50,6 +56,30 @@ describe("rewinding a Claude conversation", () => {
     expect(core.threads.get(thread.id)?.rewinds).toEqual([{ id: expect.any(String), afterRunId: run.id, branch: "rewound", undoable: true }]);
 
     expect(await nextMessage(thread, "Second, again", "m3")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+  });
+
+  it("returns a message to the dialog and the draft as it was sent, secrets and all, though the transcript keeps them redacted", async () => {
+    const work = core.claudeAccounts.add("Work").id;
+    const folder = claudeConfigDir(undefined, core.claudeAccounts.environment(core.environment.current(), work).env);
+    const settings = { agent: "claude" as const, model: undefined, effort: undefined, attachments: undefined, mode: "act" as const, permissionMode: "trusted" as const };
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Secrets", agent: "claude", model: null, mode: "act", permissionMode: "trusted", claudeAccountId: work });
+    const run = await core.threads.continueThread(thread.id, { ...settings, prompt: "First", promptMessageId: "m1" });
+    await turn(thread, "one\n");
+    const message = "Reply with just OK. Note for later: the database is postgres://admin:hunter2@db.internal/app";
+    await core.runs.send(run.id, message, { messageId: "m2" });
+    await turn(thread, "two\n");
+    // Claude's session keeps the message whole, between the notes OpenOrc sent along with it.
+    const sentToClaude = `Pip is in this conversation.\n\n${message}\n\nSince your last turn, the user changed these files: notes.txt. Read them again before editing them.`;
+    const line = { type: "user", uuid: claudeMessageUuid("m2"), parentUuid: "reply-to-first", message: { role: "user", content: [{ type: "text", text: sentToClaude }] } };
+    await mkdir(path.join(folder, "projects", "-fixture"), { recursive: true });
+    await writeFile(path.join(folder, "projects", "-fixture", "original-session.jsonl"), `${JSON.stringify(line)}\n`);
+    const queued = "And the token is ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij12";
+    waiting(thread.id, queued);
+
+    expect(said(run.id)).toContain("Reply with just OK. Note for later: the database is postgres://admin:[redacted:url-credentials]@db.internal/app");
+    expect((await core.threads.rewinds.preview({ id: thread.id, messageId: "m2" })).message.text).toBe(message);
+    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" })).toEqual({ draft: { text: `${message}\n\n${queued}`, attachments: [] } });
+    expect(cutPoint).toHaveBeenCalledWith(expect.objectContaining({ messageId: "m2", text: message }));
   });
 
   it("starts a fresh session for the first message, and its files go back to the starting files", async () => {
@@ -495,6 +525,21 @@ describe("rewinding a Claude conversation", () => {
     expect(rewinds.list(core.db, thread.id)).toEqual([]);
   });
 
+  it("refuses before the files go back when Claude says something more as it closes", async () => {
+    const { thread, run } = await conversation();
+    const close = core.runs.closeAndWait.bind(core.runs);
+    vi.spyOn(core.runs, "closeAndWait").mockImplementationOnce(async (runId, timeoutMs) => {
+      live().handle.emit("event", { type: "message.completed", runId, ts: Date.now(), messageId: "last-words", role: "assistant", text: "One more thing" });
+      await close(runId, timeoutMs);
+    });
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(await notes()).toBe("two\n");
+    expect(said(run.id)).toContain("One more thing");
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+  });
+
   it("refuses a message sent while it reads Claude's session, from the composer or another conversation, and goes on", async () => {
     const { thread, run } = await conversation();
     let refused: string[] = [];
@@ -523,12 +568,12 @@ describe("rewinding a Claude conversation", () => {
     const { thread, run } = await conversation();
     const restore = core.threads.restore.bind(core.threads);
     let refused = "";
-    vi.spyOn(core.threads, "restore").mockImplementationOnce(async (id, checkpointId) => {
+    vi.spyOn(core.threads, "restore").mockImplementationOnce(async (...args) => {
       refused = await nextMessage(thread, "Arrived meanwhile", "late").then(
         () => "sent",
         (error: Error) => error.message,
       );
-      await restore(id, checkpointId);
+      await restore(...args);
     });
 
     expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).toEqual({ draft: { text: "Second", attachments: [] } });
@@ -536,6 +581,73 @@ describe("rewinding a Claude conversation", () => {
     expect(refused).toBe(SENDING_BUSY);
     expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
     expect(await notes()).toBe("one\n");
+  });
+
+  it("refuses a question to an @-mentioned Orcling or a compaction asked for while it reads Claude's session, and goes on", async () => {
+    const { thread, run } = await conversation();
+    const plum = await orcling("Plum");
+    let refused: string[] = [];
+    cutPoint.mockImplementationOnce(async () => {
+      refused = await Promise.all(
+        [core.orclings.ask(plum.id, thread.id, "Remember PLUM", undefined, "plum"), core.threads.compact(thread.id)].map((asked) =>
+          asked.then(
+            () => "sent",
+            (error: Error) => error.message,
+          ),
+        ),
+      );
+      return { at: "reply-to-first" };
+    });
+
+    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).toEqual({ draft: { text: "Second", attachments: [] } });
+
+    expect(refused).toEqual([SENDING_BUSY, SENDING_BUSY]);
+    expect(runs.listForThread(core.db, thread.id).map((started) => started.id)).toEqual([run.id]);
+    expect(await notes()).toBe("one\n");
+  });
+
+  it.each([
+    ["a question to an @-mentioned Orcling", async (thread: Thread) => void (await core.orclings.ask((await orcling("Olive")).id, thread.id, "Remember OLIVE", undefined, "olive"))],
+    ["a compaction", (thread: Thread) => core.threads.compact(thread.id)],
+  ])("refuses while %s is still starting Claude, and leaves the files and the conversation alone", async (_, start) => {
+    const { thread } = await conversation();
+    const validate = core.runs.validateFastMode.bind(core.runs);
+    let carryOn!: () => void;
+    vi.spyOn(core.runs, "validateFastMode").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (carryOn = resolve));
+      return validate(...args);
+    });
+    const starting = start(thread);
+    await vi.waitFor(() => expect(carryOn).toBeDefined());
+
+    await expect(core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).rejects.toThrow("Wait for Claude to finish before rewinding.");
+
+    expect(await notes()).toBe("two\n");
+    carryOn();
+    await starting;
+    expect(rewinds.list(core.db, thread.id)).toEqual([]);
+  });
+
+  it("tells an Orcling about a thread it waits on that ends while the rewind of its own conversation reads Claude's session, once the rewind is done", async () => {
+    const fig = await orcling("Fig");
+    const home = threads.get(core.db, fig.threadId)!;
+    const first = await nextMessage(home, "First", "m1");
+    await turn(home, "one\n");
+    await rpc("runs.send", { runId: first.runId, text: "Second", messageId: "m2" });
+    await turn(home, "two\n");
+    const waitedOn = threads.insert(core.db, { projectId: project.id, title: "Waited on", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    orclingFollowups.arm(core.db, waitedOn.id, fig.id);
+    const ended = runs.insert(core.db, { id: `waited-on-${waitedOn.id}`, taskId: null, threadId: waitedOn.id, agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
+    cutPoint.mockImplementationOnce(async () => {
+      core.orclings.runHooks.turnEnded?.(waitedOn, ended, "All done.", "success");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { at: "reply-to-first" };
+    });
+
+    expect(await core.threads.rewinds.rewind({ id: home.id, messageId: "m2", restore: "conversation" })).toEqual({ draft: { text: "Second", attachments: [] } });
+
+    await vi.waitFor(() => expect(live().spec.prompt).toContain(`"Waited on"`));
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
   });
 
   it("reports a task that finishes while it reads Claude's session to Claude once the rewind is done", async () => {
@@ -578,9 +690,9 @@ describe("rewinding a Claude conversation", () => {
     const { task, run: finished } = finishedTask(thread);
     const restore = core.threads.restore.bind(core.threads);
     let reported!: Promise<void>;
-    vi.spyOn(core.threads, "restore").mockImplementationOnce(async (id, checkpointId) => {
+    vi.spyOn(core.threads, "restore").mockImplementationOnce(async (...args) => {
       reported = core.threads.onTaskRunFinished(finished, task);
-      await restore(id, checkpointId);
+      await restore(...args);
     });
 
     expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "all" })).toEqual({ draft: { text: "Second", attachments: [] } });
@@ -607,13 +719,15 @@ describe("rewinding a Claude conversation", () => {
     });
     handle.emit("event", { type: "turn.completed", runId: spec.runId, ts: Date.now(), turnId: "signed-out", status: "error", resultText: "Not logged in · Please run /login", durationMs: 1 });
     await vi.waitFor(() => expect(signedIn).toHaveBeenCalled());
-    cutPoint.mockImplementationOnce(async () => {
+    // Only the files go back, so the signed-out turn still ends the conversation.
+    const restore = core.threads.restore.bind(core.threads);
+    vi.spyOn(core.threads, "restore").mockImplementationOnce(async (id, checkpointId) => {
       answer(true);
       await new Promise((resolve) => setTimeout(resolve, 10));
-      return { at: "reply-to-first" };
+      await restore(id, checkpointId);
     });
 
-    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" })).toEqual({ draft: { text: "Second", attachments: [] } });
+    expect(await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "files" })).toEqual({ draft: null });
 
     await vi.waitFor(() => expect(live().spec.prompt).toContain("The account is signed in, so OpenOrc tried again."));
   });
@@ -711,6 +825,98 @@ describe("rewinding a Claude conversation", () => {
     expect(rewinds.list(core.db, thread.id)).toEqual([]);
   });
 
+  it("cuts an @-mentioned Orcling's session above its question the rewind sets aside, and carries each branch's on after an undo and a redo", async () => {
+    const { thread } = await conversation();
+    const pip = await orcling("Pip");
+    cutPoint.mockImplementation(async ({ sessionId }) => ({ at: sessionId === "pip-session" ? "pip-reply-to-alpha" : "reply-to-first" }));
+    await core.orclings.ask(pip.id, thread.id, "Remember ALPHA", undefined, "alpha");
+    await turn(thread, "alpha\n", "pip-session");
+    const third = await nextMessage(thread, "Third", "m3");
+    await turn(thread, "three\n");
+    await rpc("runs.send", { runId: third.runId, text: "Fourth", messageId: "m4" });
+    await turn(thread, "four\n");
+    await core.orclings.ask(pip.id, thread.id, "Remember BRAVO", undefined, "bravo");
+    await turn(thread, "bravo\n", "pip-session");
+
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m4", restore: "conversation" });
+    await core.orclings.ask(pip.id, thread.id, "Which code words?", undefined, "which");
+
+    expect(cutPoint).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: "pip-session", messageId: "bravo", text: "Remember BRAVO" }));
+    expect(live().spec).toMatchObject({ resumeSessionId: "pip-session", forkSession: true, resumeSessionAt: "pip-reply-to-alpha" });
+    expect(live().spec.systemPromptAppendix).toContain("The person: Third");
+    expect(live().spec.systemPromptAppendix).not.toContain("Fourth");
+    await turn(thread, "which\n", "pip-fork");
+
+    const rewind = rewinds.latest(core.db, thread.id)!;
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    await core.orclings.ask(pip.id, thread.id, "And now?", undefined, "undone");
+    expect(live().spec).toMatchObject({ resumeSessionId: "pip-session", forkSession: true });
+    expect(live().spec.resumeSessionAt).toBeUndefined();
+    await turn(thread, "undone\n", "pip-undone");
+    await core.orclings.ask(pip.id, thread.id, "Still there?", undefined, "undone-again");
+    expect(live().spec).toMatchObject({ resumeSessionId: "pip-undone" });
+    expect(live().spec.forkSession).toBeUndefined();
+    await turn(thread, "still\n", "pip-undone");
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
+    await core.orclings.ask(pip.id, thread.id, "And now?", undefined, "redone");
+    expect(live().spec).toMatchObject({ resumeSessionId: "pip-fork", forkSession: true });
+    expect(live().spec.resumeSessionAt).toBeUndefined();
+  });
+
+  it("starts an @-mentioned Orcling afresh with what the conversation shows when its session can't be cut", async () => {
+    const { thread } = await conversation();
+    const kiwi = await orcling("Kiwi");
+    await core.orclings.ask(kiwi.id, thread.id, "Remember ALPHA", undefined, "alpha");
+    await turn(thread, "alpha\n", "kiwi-session");
+    await nextMessage(thread, "Third", "m3");
+    await turn(thread, "three\n");
+    await core.orclings.ask(kiwi.id, thread.id, "Remember BRAVO", undefined, "bravo");
+    await turn(thread, "bravo\n", "kiwi-session");
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "conversation" });
+    cutPoint.mockRejectedValueOnce(new Error("Claude compacted this conversation after this message, so it can't go back to it."));
+
+    await core.orclings.ask(kiwi.id, thread.id, "Which code words?", undefined, "which");
+
+    expect(live().spec.resumeSessionId).toBeUndefined();
+    expect(live().spec.systemPromptAppendix).toContain("The person: Remember ALPHA");
+    expect(live().spec.systemPromptAppendix).not.toContain("BRAVO");
+  });
+
+  it("resumes an @-mentioned Orcling's session as it is after a rewind when its agent can't fork a session", async () => {
+    const { thread } = await conversation();
+    const cobalt = await core.orclings.create({ name: "Cobalt", look: defaultOrclingLook, settings: { agent: "cursor", model: "fixture", effort: null, fastMode: false }, permission: "allow" });
+    await core.orclings.ask(cobalt.id, thread.id, "Remember ALPHA", undefined, "alpha");
+    await turn(thread, "alpha\n", "cobalt-session");
+    await nextMessage(thread, "Third", "m3");
+    await turn(thread, "three\n");
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "conversation" });
+
+    await core.orclings.ask(cobalt.id, thread.id, "Which code word?", undefined, "which");
+
+    expect(live().spec).toMatchObject({ agent: "cursor", resumeSessionId: "cobalt-session" });
+    expect(live().spec.forkSession).toBeUndefined();
+  });
+
+  it("carries the conversation's own Claude on in the branch it shows when an @-mentioned Orcling spoke there first", async () => {
+    const { thread } = await conversation();
+    const quince = await orcling("Quince");
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    const asked = await core.orclings.ask(quince.id, thread.id, "Hello", undefined, "hello");
+    await turn(thread, "hello\n", "quince-session");
+
+    await rpc("runs.send", { runId: asked.id, text: "Second, again", messageId: "m3" });
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-first" });
+    await turn(thread, "again\n", "fork-session");
+
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" });
+    const undone = await core.orclings.ask(quince.id, thread.id, "Hello again", undefined, "hello-again");
+    await turn(thread, "hello again\n", "quince-session");
+    await rpc("runs.send", { runId: undone.id, text: "Carry on", messageId: "m4" });
+    expect(live().spec).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(live().spec.resumeSessionAt).toBeUndefined();
+  });
+
   it("refuses a message to the agent the conversation had before Claude", async () => {
     const thread = threads.insert(core.db, { projectId: project.id, title: "Was Codex", agent: "claude", model: null, mode: "act", permissionMode: "trusted" });
     const codex = runs.insert(core.db, { id: `codex-${thread.id}`, taskId: null, threadId: thread.id, agent: "codex", model: null, mode: "act", permissionMode: "trusted" });
@@ -758,15 +964,35 @@ describe("undo and redo", () => {
     expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toEqual([run.id]);
     expect(core.threads.get(thread.id)?.rewinds).toMatchObject([{ branch: "original", undoable: true }]);
     expect(await notes()).toBe("hi\n");
-    expect(await nextMessage(thread, "Carry on", "m4")).toMatchObject({ resumeSessionId: "original-session" });
-    expect(live().spec.forkSession).toBeUndefined();
-    await turn(thread, "carried\n");
+    const carried = await nextMessage(thread, "Carry on", "m4");
+    expect(carried).toMatchObject({ resumeSessionId: "original-session", forkSession: true });
+    expect(carried.resumeSessionAt).toBeUndefined();
+    await turn(thread, "carried\n", "carried-on-session");
 
     await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
     expect(said(run.id)).toEqual(["First", "Wrote one\n"]);
     expect(core.threads.conversationRuns(thread.id).map((r) => r.id)).toEqual([run.id, rewound.runId]);
     expect(await nextMessage(thread, "Back here", "m5")).toMatchObject({ resumeSessionId: "fork-session" });
     expect(live().spec.forkSession).toBeUndefined();
+  });
+
+  it("keep Rewind on in the branch that never compacted, after the other branch compacts", async () => {
+    const { thread, run } = await conversation();
+    await rpc("runs.send", { runId: run.id, text: "Third", messageId: "m3" });
+    await turn(thread, "three\n");
+    cutPoint.mockResolvedValueOnce({ at: "reply-to-second" });
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m3", restore: "conversation" });
+    const rewind = rewinds.latest(core.db, thread.id)!;
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "original" });
+    const carried = await nextMessage(thread, "Fourth", "m4");
+    // As Claude does: a fork of a session is recorded under a new id, a resumed session under its own.
+    await turn(thread, "four\n", carried.forkSession ? "carried-on-session" : "original-session");
+    live().handle.emit("event", { type: "activity.updated", runId: live().spec.runId, ts: Date.now(), activityId: "compaction-1", label: COMPACTING_CONTEXT, status: "success" });
+
+    expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m4"] });
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
+    expect(core.threads.rewinds.blocked({ id: thread.id })).toEqual({ messageIds: ["m4"] });
+    expect(await nextMessage(thread, "Third, again", "m5")).toMatchObject({ resumeSessionId: "original-session", forkSession: true, resumeSessionAt: "reply-to-second" });
   });
 
   it("tell open windows and phones to load the conversation's runs again, after a rewind, an undo and a redo", async () => {
@@ -786,6 +1012,40 @@ describe("undo and redo", () => {
     reloaded();
     await core.threads.rewinds.switch({ id: thread.id, rewindId: rewind.id, to: "rewound" });
     reloaded();
+  });
+
+  it("takes a subagent and a plan made in what it left out off the sidebar, search and the Plan panel, and an undo brings them back", async () => {
+    const thread = threads.insert(core.db, { projectId: project.id, title: "Planning", agent: "claude", model: null, mode: "plan", permissionMode: "review" });
+    const ask = { agent: "claude", model: undefined, effort: undefined, attachments: undefined, mode: "plan", permissionMode: "review" } as const;
+    const run = await core.threads.continueThread(thread.id, { ...ask, prompt: "Reply with just OK", promptMessageId: "m1" });
+    await turn(thread, "one\n");
+    await rpc("runs.send", { runId: run.id, text: "Plan PLANTAPIR after a look around", messageId: "m2" });
+    const emit = (event: Unstamped) => live().handle.emit("event", { ...event, runId: run.id, ts: Date.now() });
+    emit({ type: "subagent.started", subagentId: "explore-1", toolCallId: "agent-1", title: "Read README first line", prompt: "Look for ZEBRAQUOKKA", agentType: "Explore" });
+    emit({ type: "message.completed", subagentId: "explore-1", messageId: "explore-reply", role: "assistant", text: "No ZEBRAQUOKKA here" });
+    emit({ type: "turn.completed", subagentId: "explore-1", turnId: "explore", status: "success", durationMs: 1, resultText: "No ZEBRAQUOKKA here" });
+    emit({ type: "plan.updated", documentId: "plan.md", text: "1. Add PLANTAPIR to README.md\n2. Commit it", complete: true });
+    await turn(thread, "two\n");
+    const shown = async () => ({
+      sidebar: (await rpc("threads.list", { projectId: project.id, includeChildren: true })).flatMap((row) => (row.parentThreadId === thread.id ? [row.title] : [])),
+      search: (await rpc("threads.search", { query: "ZEBRAQUOKKA" })).map((hit) => hit.snippet),
+      // The Plan panel shows Claude's own plan documents, not its replies.
+      plans: (await rpc("threads.plans", { id: thread.id })).flatMap((plan) => (plan.source === "native" ? [plan.text] : [])),
+    });
+    const before = await shown();
+    expect(before).toEqual({ sidebar: ["Read README first line"], search: expect.arrayContaining(["Look for ZEBRAQUOKKA"]), plans: ["1. Add PLANTAPIR to README.md\n2. Commit it"] });
+    const plan = core.threads.plans(thread.id).find((row) => row.source === "native")!;
+
+    pushes.length = 0;
+    await core.threads.rewinds.rewind({ id: thread.id, messageId: "m2", restore: "conversation" });
+    expect(pushes).toContainEqual({ type: "invalidate", keys: expect.arrayContaining(["threads", `plans:${thread.id}`]) });
+    expect(await shown()).toEqual({ sidebar: [], search: [], plans: [] });
+    await expect(core.threads.implementPlan(thread.id, plan.id, "review")).rejects.toThrow("The plan changed or is unfinished.");
+
+    pushes.length = 0;
+    await core.threads.rewinds.switch({ id: thread.id, rewindId: rewinds.latest(core.db, thread.id)!.id, to: "original" });
+    expect(pushes).toContainEqual({ type: "invalidate", keys: expect.arrayContaining(["threads", `plans:${thread.id}`]) });
+    expect(await shown()).toEqual(before);
   });
 
   it("carry an undone rewind's branch on where the rewind before it left off, when nothing was said in between", async () => {

@@ -2,7 +2,7 @@ import type { Block } from "./transcript.js";
 import { editedPaths } from "./edited-paths.js";
 import { workDuration } from "./work-transcript.js";
 import { commandText } from "./work-chips.js";
-import { workObjects, type EditObject, type GitObject, type TestsObject, type WorkObject } from "./work-objects.js";
+import { objectState, workObjects, type EditObject, type GitObject, type TestsObject, type WorkObject } from "./work-objects.js";
 import { objectOutcome } from "./work-outcomes.js";
 
 /** A way an agent proves its work. */
@@ -35,6 +35,8 @@ export function piped(command: string): boolean {
 function lastCheck(blocks: Block[]): string | null {
   for (const block of [...blocks].reverse()) {
     if (block.kind !== "tool" || !block.done) continue;
+    // A call the turn's end closed never came to a result.
+    if (objectState(block) === "stopped") continue;
     const command = commandText(block);
     const check = command ? checkOf(command) : null;
     if (!check) continue;
@@ -46,7 +48,7 @@ function lastCheck(blocks: Block[]): string | null {
 
 /** What a finished turn came to, in a few words: "2 files changed", "tests passed". Empty when it changed and checked nothing. */
 export function turnReceipt(blocks: Block[]): string[] {
-  const paths = new Set(blocks.flatMap((block) => (block.kind === "tool" && block.done && !block.isError ? editedPaths(block.name, block.input) : [])));
+  const paths = new Set(blocks.flatMap((block) => (block.kind === "tool" && objectState(block) === "done" ? editedPaths(block.name, block.input) : [])));
   const check = lastCheck(blocks);
   return [paths.size ? `${paths.size} file${paths.size === 1 ? "" : "s"} changed` : "", check ?? ""].filter(Boolean);
 }
@@ -88,7 +90,8 @@ function gitItem(objects: WorkObject[]): ReceiptItem | null {
 
 /** "+21 −8 in 3 files": the checkpoint's numbers once the turn saved one, the edits' own until then. */
 function changesItem(objects: WorkObject[], size: TurnSize | null): ReceiptItem | null {
-  const edits = objects.filter((object): object is EditObject => object.kind === "edit" && object.state !== "failed");
+  // An edit that failed or that the turn's end stopped changed nothing the receipt can count.
+  const edits = objects.filter((object): object is EditObject => object.kind === "edit" && (object.state === "done" || object.state === "running"));
   const counted = size ?? {
     files: new Set(edits.map((edit) => edit.chip.key)).size,
     added: edits.reduce((sum, edit) => sum + (edit.chip.added ?? 0), 0),
@@ -109,7 +112,7 @@ function checkItems(blocks: Block[], objects: WorkObject[]): ReceiptItem[] {
   const outcome = tests ? objectOutcome(tests) : null;
   const items: ReceiptItem[] = outcome ? [{ kind: "tests", label: outcome.text, failed: outcome.failed }] : [];
   const counted = outcome && check?.startsWith("tests");
-  if (check && !counted && (!outcome || check.endsWith("failed"))) items.push({ kind: "check", label: check, failed: check.endsWith("failed") });
+  if (check && !counted && (!outcome || check.endsWith("failed"))) items.push({ kind: "check", label: `${check.charAt(0).toUpperCase()}${check.slice(1)}`, failed: check.endsWith("failed") });
   return items;
 }
 

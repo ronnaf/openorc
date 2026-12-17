@@ -29,6 +29,10 @@ describe("OpenOrc's own tools", () => {
       verb: "Sent message",
       object: "One question about the server half.",
     });
+    // Cut inside inline code, the line closes the code so the row still draws it as code.
+    expect(toolCallPresentation("openorc.thread_send", { id: "t1", text: "Seats coherence is `.local-development/mobile/redesign/activity-rounds/coherence.mjs`, run it" })).toMatchObject({
+      object: "Seats coherence is `.local-development/mobile/redesign/activity-rounds/coherenc…`",
+    });
     expect(toolCallPresentation("openorc.thread_list", {})).toMatchObject({ verb: "Listed threads", object: "" });
     expect(toolCallPresentation("openorc.pull_request_diff", { path: "packages/core/src/mcp-host/core-tools.ts" })).toMatchObject({ verb: "Read the changes to", object: "core-tools.ts" });
     expect(toolCallPresentation("openorc.pull_request_diff", {})).toMatchObject({ verb: "Read the pull request's changes", object: "" });

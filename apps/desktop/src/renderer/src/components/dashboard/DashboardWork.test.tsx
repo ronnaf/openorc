@@ -8,6 +8,7 @@ const runs = vi.hoisted(() => new Map<string, unknown>());
 const call = vi.hoisted(() => vi.fn(async (_method: string, _params: unknown) => null));
 vi.mock("../../lib/client", () => ({ useRun: (id: string | undefined) => (id ? runs.get(id) : undefined), useRpc: () => ({ data: undefined }) }));
 vi.mock("../../lib/rpc", () => ({ core: { call } }));
+vi.mock("../../lib/space-queries", () => ({ useSpaceProjects: () => ({ data: [{ id: "project-1", name: "studio" }] }) }));
 
 /** A thread that waits on the person, asking `ask` in its live run. */
 function waiting(id: string, ask: { approvalKind?: string; input: unknown; reason?: string; toolName?: string }, fields: Partial<ThreadSummary> = {}): ThreadSummary {
@@ -30,7 +31,7 @@ afterEach(() => {
 });
 
 test("a short one-line command is allowed or denied on its row, and the answer goes to its ask", async () => {
-  render(<WaitingSection threads={[waiting("short", { input: { command: "pnpm add zod" } })]} />);
+  render(<WaitingSection projectId={null} threads={[waiting("short", { input: { command: "pnpm add zod" } })]} />);
   expect(row("short").getByText("pnpm add zod")).toBeTruthy();
   expect(buttons("short")).toEqual(["Deny", "Allow once"]);
 
@@ -43,7 +44,12 @@ test("a short one-line command is allowed or denied on its row, and the answer g
 
 test("the agent's reason for a command leads its row, and one too long to show whole is reviewed in the thread", () => {
   const reason = "The install needs the network, which the sandbox blocks.";
-  render(<WaitingSection threads={[waiting("reasoned", { input: { command: "pnpm install" }, reason }), waiting("wordy", { input: { command: "pnpm install" }, reason: `${reason} `.repeat(6) })]} />);
+  render(
+    <WaitingSection
+      projectId={null}
+      threads={[waiting("reasoned", { input: { command: "pnpm install" }, reason }), waiting("wordy", { input: { command: "pnpm install" }, reason: `${reason} `.repeat(6) })]}
+    />,
+  );
   expect(row("reasoned").getByText(reason)).toBeTruthy();
   expect(buttons("reasoned")).toEqual(["Deny", "Allow once"]);
   expect(buttons("wordy")).toEqual(["Review"]);
@@ -52,6 +58,7 @@ test("the agent's reason for a command leads its row, and one too long to show w
 test("a long command, another kind of request, a question, and an ask of someone else's thread are answered in the thread", () => {
   render(
     <WaitingSection
+      projectId={null}
       threads={[
         waiting("long", { input: { command: `pnpm test && ${"x".repeat(160)}` } }),
         waiting("lines", { input: { command: "pnpm test\nrm -rf ~/work" } }),

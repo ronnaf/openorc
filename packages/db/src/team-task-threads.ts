@@ -46,6 +46,10 @@ export const teamTaskThreads = {
       runId,
     );
   },
+  /** The threads in an organization that still hold a column run: ones at work, and ones whose end the server has not heard. */
+  holdingRuns(db: Db, spaceId: string): string[] {
+    return (db.stmt("SELECT thread_id FROM team_task_threads WHERE space_id = ? AND run_id IS NOT NULL").all(spaceId) as { thread_id: string }[]).map((row) => row.thread_id);
+  },
   /** The column run a thread works now, or none once its end is told. */
   working(db: Db, threadId: string, runId: string | null): void {
     db.stmt("UPDATE team_task_threads SET run_id = ? WHERE thread_id = ?").run(runId, threadId);

@@ -35,7 +35,11 @@ const worded = (title: string) => title.trim().toLowerCase();
  * about again only when what the look reads has changed.
  */
 export class WorkSuggestionService {
-  private readonly looking = new Map<string, Promise<void>>();
+  /**
+   * Each project's look while it runs, with the titles of the work the person started meanwhile: the look read the
+   * project before they did, so its answer may offer that work again.
+   */
+  private readonly looking = new Map<string, { done: Promise<void>; started: Set<string> }>();
   private readonly now: () => number;
 
   constructor(private readonly deps: Dependencies) {
@@ -70,18 +74,21 @@ export class WorkSuggestionService {
 
   /** A thread started in a project with these words: a suggestion whose brief they hold was taken up, and leaves the list. */
   started(projectId: string, words: string): void {
-    if (workSuggestions.takeUp(this.deps.db, projectId, words)) this.deps.invalidate(["suggestions"]);
+    const taken = workSuggestions.takeUp(this.deps.db, projectId, words);
+    if (taken.length === 0) return;
+    for (const title of taken) this.looking.get(projectId)?.started.add(worded(title));
+    this.deps.invalidate(["suggestions"]);
   }
 
   /** One look at a project at a time: asking again while one runs joins it. */
   private look(projectId: string): Promise<void> {
     const running = this.looking.get(projectId);
-    if (running) return running;
-    const look = this.lookAt(projectId)
+    if (running) return running.done;
+    const done = this.lookAt(projectId)
       .catch((error: unknown) => this.deps.log.warn(`Suggestions for project ${projectId} were not worked out: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => this.looking.delete(projectId));
-    this.looking.set(projectId, look);
-    return look;
+    this.looking.set(projectId, { done, started: new Set() });
+    return done;
   }
 
   private async lookAt(projectId: string): Promise<void> {
@@ -125,8 +132,8 @@ export class WorkSuggestionService {
   /** Keeps a project's new set in place of its old one, and has the list read again. */
   private keep(projectId: string, signature: string, suggested: SuggestedWork[]): void {
     const { db } = this.deps;
-    // Read now, not before the model was asked: what the person turned down while it thought stays out as well.
-    const taken = new Set(workSuggestions.turnedDown(db, projectId).map(worded));
+    // Read now, not before the model was asked: what the person turned down or started while it thought stays out as well.
+    const taken = new Set([...workSuggestions.turnedDown(db, projectId).map(worded), ...(this.looking.get(projectId)?.started ?? [])]);
     const items = suggested.filter(({ title }) => {
       if (taken.has(worded(title))) return false;
       taken.add(worded(title));

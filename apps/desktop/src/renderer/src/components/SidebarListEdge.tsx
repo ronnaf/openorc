@@ -71,8 +71,8 @@ function roomOver(list: HTMLElement, call: EdgeCall | undefined, stuck: string |
 /**
  * What calls the person past each edge of a scrolling list, measured as it scrolls, resizes and renders, and a press that
  * brings the nearest one past an edge whole into view. `stuck` finds the labels that stick to the list's top while their
- * rows scroll under them: what one covers counts as past the top, `cover` is how much it covers, for the list's fade and
- * top line to start under it, and the one stuck there with rows under it is marked `data-stuck`.
+ * rows scroll under them: what one covers counts as past the top, and `cover` is how much it covers, for the list's fade
+ * and top line to start under it.
  */
 export function useListEdges(calls: readonly EdgeCall[], stuck?: string) {
   const list = useRef<HTMLElement | null>(null);
@@ -80,16 +80,10 @@ export function useListEdges(calls: readonly EdgeCall[], stuck?: string) {
   latest.current = calls;
   const [edges, setEdges] = useState<ListEdges>(NONE);
   const [cover, setCover] = useState(0);
-  const marked = useRef<HTMLElement | null>(null);
   const update = useCallback(() => {
     const element = list.current;
     if (!element) return;
     const head = stuck ? stuckLabel(element, stuck) : NO_HEAD;
-    if (marked.current !== head.label) {
-      marked.current?.removeAttribute("data-stuck");
-      head.label?.setAttribute("data-stuck", "");
-      marked.current = head.label;
-    }
     const next = pastEdges(measure(element, latest.current, head), { top: element.scrollTop + head.cover, bottom: element.scrollTop + element.clientHeight }, LINE);
     setEdges((old) => (same(old, next) ? old : next));
     setCover(head.cover);

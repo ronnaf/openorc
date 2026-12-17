@@ -378,6 +378,15 @@ describe("thread workspace preparation", () => {
     expect((await service.prepareThread(second, project)).branch).toBeNull();
   });
 
+  it("starts a thread in a plain folder inside another repository from the empty tree, not that repository's HEAD", async () => {
+    const inner = path.join(root, "plain");
+    await mkdir(inner);
+    const plain = projects.insert(db, { name: "Plain", rootPath: inner, gitRemote: null, defaultBranch: null, settings: { setupScript: null, worktreeInclude: [] } });
+    const thread = threads.insert(db, { projectId: plain.id, title: "Here", agent: "codex", model: "fixture", mode: "act", permissionMode: "trusted", workspaceMode: "current" });
+    const prepared = await service.prepareThread(thread, plain);
+    expect(prepared).toMatchObject({ baseSha: (await git(root, ["hash-object", "-t", "tree", "--stdin"], { input: "" })).stdout.trim(), branch: null });
+  });
+
   it("won't rebuild a pull request's missing copy as an ordinary worktree on a branch", async () => {
     const review = threads.insert(db, { projectId: project.id, title: "Review #7", agent: "codex", model: "fixture", mode: "plan", permissionMode: "review", workspaceMode: "worktree" });
     const gone = threads.update(db, review.id, { worktreePath: path.join(directory, "pr-7-copy"), baseSha: "a".repeat(40) });

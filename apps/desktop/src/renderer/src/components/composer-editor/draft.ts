@@ -163,7 +163,8 @@ export function $writeDraft(next: string, caret = next.length): void {
 
 /**
  * Leaves as words a mark that ends at the caret and is not already a mark there, so a name typed in full lands only
- * once the caret moves on: Backspace then takes back the last letter typed, not the whole name.
+ * once the caret moves on: Backspace then takes back the last letter typed, not the whole name. A canvas link lands at
+ * once, as it is pasted whole and never typed.
  */
 export function holdAtCaret(pieces: readonly Piece[], caret: number | null, held: readonly Unit[]): Piece[] {
   if (caret === null) return [...pieces];
@@ -177,7 +178,7 @@ export function holdAtCaret(pieces: readonly Piece[], caret: number | null, held
   return pieces.map((piece) => {
     const start = at;
     at += piece.text.length;
-    return piece.mark && at === caret && !kept.has(`${start}:${JSON.stringify(piece)}`) ? { text: piece.text } : piece;
+    return piece.mark && piece.mark.kind !== "canvas" && at === caret && !kept.has(`${start}:${JSON.stringify(piece)}`) ? { text: piece.text } : piece;
   });
 }
 

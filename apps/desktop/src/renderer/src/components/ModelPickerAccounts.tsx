@@ -93,10 +93,12 @@ function useAccountUsage(accounts: PickerAccounts | undefined) {
 
 /**
  * This Mac's Claude accounts in Claude's own section stand in the picker's rail, one mark each in its own color, in
- * place of a list over the models; any other accounts (a cloud thread's, or Claude's under another agent) stay a list.
+ * place of a list over the models; any other accounts (a cloud thread's, Claude's under another agent, or those offered
+ * to a conversation whose own account was removed) stay a list.
  */
 export function railedAccounts(accounts: PickerAccounts | undefined): PickerAccounts | undefined {
-  return accounts && !accounts.cloud && (accounts.section ?? "claude") === "claude" ? accounts : undefined;
+  const railed = accounts && !accounts.cloud && (accounts.section ?? "claude") === "claude";
+  return railed && accounts.accounts.some((account) => account.id === accounts.current) ? accounts : undefined;
 }
 
 /** An account as the rail draws it: its mark's color, what its tip says, and whether it can be chosen now. */

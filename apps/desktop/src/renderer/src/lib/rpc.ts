@@ -2,6 +2,8 @@ import type { CorePush, RpcMethod, RpcParams, RpcResults } from "@openorc/protoc
 import type { ClientPush, CoreConnection } from "@openorc/client";
 
 export type DevicePanelPush = Extract<CorePush, { type: "device.panel" }>;
+export type CanvasChangePush = Extract<CorePush, { type: "canvas.change" }>;
+export type CanvasPanelPush = Extract<CorePush, { type: "canvas.panel" }>;
 export type HostedTerminalPush = Extract<CorePush, { type: "hosted.terminal" }>;
 
 type Listener<T> = (value: T) => void;
@@ -35,6 +37,8 @@ class CoreClient implements CoreConnection {
   private readonly readyListeners = new Set<Listener<{ mcpPort: number }>>();
   private readonly startupListeners = new Set<Listener<string | null>>();
   private readonly devicePanelListeners = new Set<Listener<DevicePanelPush>>();
+  private readonly canvasChangeListeners = new Set<Listener<CanvasChangePush>>();
+  private readonly canvasPanelListeners = new Set<Listener<CanvasPanelPush>>();
   private readonly terminalListeners = new Set<Listener<HostedTerminalPush>>();
   private readonly mediaListeners = new Set<Listener<MessagePort>>();
   private media: MessagePort | null = null;
@@ -100,6 +104,18 @@ class CoreClient implements CoreConnection {
   onDevicePanel(fn: Listener<DevicePanelPush>): () => void {
     this.devicePanelListeners.add(fn);
     return () => this.devicePanelListeners.delete(fn);
+  }
+
+  /** An edit to a canvas, by anyone, as the core applied it: every open canvas hears every one. */
+  onCanvasChange(fn: Listener<CanvasChangePush>): () => void {
+    this.canvasChangeListeners.add(fn);
+    return () => this.canvasChangeListeners.delete(fn);
+  }
+
+  /** An agent drew on a canvas, which its conversation's panel shows. */
+  onCanvasPanel(fn: Listener<CanvasPanelPush>): () => void {
+    this.canvasPanelListeners.add(fn);
+    return () => this.canvasPanelListeners.delete(fn);
   }
 
   call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promise<RpcResults[M]> {
@@ -173,6 +189,12 @@ class CoreClient implements CoreConnection {
         return;
       case "hosted.terminal":
         emit(this.terminalListeners, msg);
+        return;
+      case "canvas.change":
+        emit(this.canvasChangeListeners, msg);
+        return;
+      case "canvas.panel":
+        emit(this.canvasPanelListeners, msg);
         return;
       case "notify": {
         const { type: _push, ...notice } = msg;

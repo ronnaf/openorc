@@ -58,7 +58,6 @@ function mount() {
 it("offers Device on the new tab page and opens its picker in that tab", async () => {
   useLayout.setState({ panelOpen: true });
   mount();
-  fireEvent.click(screen.getByRole("button", { name: "More" }));
   fireEvent.click(screen.getByRole("button", { name: "Device" }));
   expect(await screen.findByRole("region", { name: "Device view picker" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Device" }).getAttribute("aria-selected")).toBe("true");

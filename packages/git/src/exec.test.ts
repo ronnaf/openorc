@@ -33,6 +33,12 @@ it("writes a pack to a file as git makes it, from its input, so another reposito
   }
 });
 
+it("says a program that is not installed did not start, rather than that it was stopped", async () => {
+  const failed = run("openorc-no-such-program", root, ["--version"]);
+  await expect(failed).rejects.toMatchObject({ code: null, notStarted: "ENOENT" });
+  await expect(failed).rejects.toThrow("openorc-no-such-program --version failed (did not start: ENOENT)");
+});
+
 it("says why git failed", async () => {
   await expect(gitToFile(root, ["cat-file", "-p", "no-such-object"], path.join(root, "out"))).rejects.toThrow(/git cat-file -p no-such-object failed \(128\).*no-such-object/s);
 });

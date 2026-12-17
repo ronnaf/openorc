@@ -83,7 +83,7 @@ export function useSpaceThread(id: string, options?: RpcQueryOptions<"threads.ge
   const unavailable = Boolean(useUnavailableThread(id)) || frozen;
   const result = useRpc("threads.get", { id }, { ...options, ...(unavailable && { enabled: false }) });
   const known = useSpaceNavigation((state) => state.inventory.find((space) => space.id === state.current)?.threads.find((thread) => thread.id === id));
-  const start = useThreadStart(starts, id);
+  const start = useThreadStart(starts, id, Boolean(result.data?.hasStarted));
   const starting = result.data ? null : start;
   const awaitingAccess = !unavailable && result.isSuccess && result.data === null && known?.owner?.brain === "hosted";
   const data = result.data && known?.projectId ? { ...result.data, projectId: known.projectId } : result.data;
@@ -118,16 +118,17 @@ export function useSpaceProjects(localOnly = false, includeDetached = false) {
 }
 
 /**
- * Narrows what this computer holds (its servers, what it worked out, its checkouts' pull requests) to the projects of
- * the space that shows. Until that space's projects are known nothing is held back: what is local never waits on the
- * space's list, and still shows when that list cannot be read.
+ * Narrows what this computer holds (its servers, its threads, what it worked out, its checkouts' pull requests) to the
+ * projects of the space that shows, and the Workspace in the person's own. Until that space's projects are known
+ * nothing is held back: what is local never waits on the space's list, and still shows when that list cannot be read.
  */
 export function useInSpace(): (projectId: string) => boolean {
   const projects = useSpaceProjects().data;
+  const personal = useSpaceNavigation((state) => !state.current || state.current === state.personal);
   return useMemo(() => {
-    const ids = projects && new Set(projects.map((project) => project.id));
+    const ids = projects && new Set([...(personal ? [WORKSPACE_ID] : []), ...projects.map((project) => project.id)]);
     return (projectId: string) => !ids || ids.has(projectId);
-  }, [projects]);
+  }, [projects, personal]);
 }
 
 function projectData(scoped: SpaceProject[] | undefined, local: Project[] | undefined, remote: { data: Project | null | undefined; isPending: boolean }[]): Project[] | undefined {

@@ -35,6 +35,36 @@ it("lets the composer send once its settings and history are in, and holds it fo
   expect(conversationSendDisabledReason({ ...ready, permissionReady: false, thread: away })).toBe("OpenOrc Cloud can't be reached.");
 });
 
+describe("a conversation whose Claude account was removed", () => {
+  const ready = { permissionReady: true, historyLoading: false, historyFailed: false, hasModel: true, agent: "claude" as const };
+  const listed = [{ id: "claude-cli" }, { id: "personal" }];
+  const removed = { claudeAccountId: "work", orclingId: null };
+
+  it("can't go on with Claude while accounts are kept separate, Orcling or not", () => {
+    for (const thread of [removed, { ...removed, orclingId: "ada" }])
+      expect(conversationSendDisabledReason({ ...ready, thread, claudeAccounts: { listed, separate: true } })).toBe("This conversation's Claude account was removed, so Claude can't continue it.");
+  });
+
+  it("goes on once another account is chosen when accounts aren't kept separate: the conversation's own, or its Orcling's", () => {
+    expect(conversationSendDisabledReason({ ...ready, thread: removed, claudeAccounts: { listed, separate: false } })).toBe(
+      "This conversation's Claude account was removed. Choose another account to continue.",
+    );
+    expect(conversationSendDisabledReason({ ...ready, thread: { ...removed, orclingId: "ada" }, claudeAccounts: { listed, separate: false } })).toBe(
+      "This Orcling's Claude account was removed. Choose another account for it to continue.",
+    );
+  });
+
+  it("says nothing while its account is listed, before the list is in, for another agent, or on OpenOrc Cloud", () => {
+    const separate = { listed, separate: true };
+    expect(conversationSendDisabledReason({ ...ready, thread: { claudeAccountId: "personal" }, claudeAccounts: separate })).toBeNull();
+    expect(conversationSendDisabledReason({ ...ready, thread: { claudeAccountId: null }, claudeAccounts: separate })).toBeNull();
+    expect(conversationSendDisabledReason({ ...ready, thread: removed })).toBeNull();
+    expect(conversationSendDisabledReason({ ...ready, agent: "codex", thread: removed, claudeAccounts: separate })).toBeNull();
+    const cloud = { ...removed, owner: { brain: "hosted" as const, reach: "live" as const, heardAt: 1 } };
+    expect(conversationSendDisabledReason({ ...ready, thread: cloud, claudeAccounts: separate })).toBeNull();
+  });
+});
+
 it("puts first task direction before active-turn placeholder states", () => {
   expect(conversationPlaceholder({ firstTaskRun: true, working: true, canSteer: true, agent: undefined })).toBe("Add direction, or send to start this task…");
   expect(conversationPlaceholder({ firstTaskRun: false, working: true, canSteer: false, agent: undefined })).toBe("Queue a message for when it finishes…");

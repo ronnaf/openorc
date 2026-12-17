@@ -1,4 +1,4 @@
-import { orclings, projects, retiredTeams, runs, taskComments, tasks, threads, type Db } from "@openorc/db";
+import { claudeAccounts, orclings, projects, retiredTeams, runs, taskComments, tasks, threads, type Db } from "@openorc/db";
 import {
   DEFAULT_CLAUDE_ACCOUNT,
   commentRecipientKey,
@@ -155,9 +155,10 @@ export class TaskCommentService {
     try {
       // Resolve the same task images as execution, without preparing a workspace.
       const images = await new AttachmentService(this.dataDir).forTask(comment.context);
+      const { folder, thread } = await taskSideRunFolder(this.db, task, project);
       await this.runService.start({
-        scope: { task: null, thread: null, comment: { id, task, resumeRunId } },
-        project: { ...project, rootPath: await taskSideRunFolder(this.db, task, project) },
+        scope: { task: null, thread: null, comment: { id, task, resumeRunId, readsIn: thread } },
+        project: { ...project, rootPath: folder },
         ...item.recipient,
         model: item.recipient.model,
         effort: item.recipient.effort ?? undefined,
@@ -392,10 +393,14 @@ function replyRun(db: Db, task: Task, recipient: CommentRecipient, replyTo: stri
   return run?.externalSessionId && !isSessionLost(run.error) && resumesOnReplyAccount(db, task, recipient, run) ? run.id : undefined;
 }
 
-/** A resumed Claude session keeps its account, so while accounts are kept separate one on another account than a fresh reply's starts over. */
+/**
+ * A resumed Claude session keeps its account, so one on an account removed since starts over, as does one on another
+ * account than a fresh reply's while accounts are kept separate.
+ */
 function resumesOnReplyAccount(db: Db, task: Task, recipient: CommentRecipient, run: Run): boolean {
-  if (run.agent !== "claude" || !accountsSeparate(db)) return true;
-  return (run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT) === commentReplyAccount(db, task, recipient.orclingId);
+  if (run.agent !== "claude") return true;
+  const account = run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
+  return accountsSeparate(db) ? account === commentReplyAccount(db, task, recipient.orclingId) : claudeAccounts.has(db, account);
 }
 
 function workOutcomeLabel(status: TurnSettledOutcome["status"]): string {

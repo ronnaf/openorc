@@ -6,6 +6,12 @@ export interface Target {
   window?: string;
 }
 
+/** A window's controls as one read found them. A read the engine cut short holds only the first part of the window. */
+export interface WindowRead {
+  lines: OutlineLine[];
+  complete: boolean;
+}
+
 /** Menubar snapshots and searches contain only refs from that surface. A rooted read alone does not identify the surface. */
 type LookSource = "selector" | "owner" | "menubar";
 
@@ -26,12 +32,12 @@ export function* lookAliases(): Generator<string, never> {
 
 /**
  * What one conversation has seen of the computer: the short name of each look, which gives its refs, and the last
- * outline of each window, which the next look is compared with.
+ * read of each window, which the next look is compared with.
  */
 export class Desk {
   private readonly looks = new Map<string, { id: string; target: Target; menubar: boolean }>();
   private readonly aliases = new Map<string, string>();
-  private readonly outlines = new Map<string, OutlineLine[]>();
+  private readonly reads = new Map<string, WindowRead>();
 
   constructor(private readonly names = lookAliases()) {}
 
@@ -75,15 +81,15 @@ export class Desk {
     return alias ? this.looks.get(alias) : undefined;
   }
 
-  lastOutline(target: Target): OutlineLine[] | null {
-    return this.outlines.get(targetKey(target)) ?? null;
+  lastRead(target: Target): WindowRead | null {
+    return this.reads.get(targetKey(target)) ?? null;
   }
 
-  keepOutline(target: Target, lines: OutlineLine[]): void {
+  keepRead(target: Target, { lines, complete }: WindowRead): void {
     const key = targetKey(target);
-    this.outlines.delete(key);
-    this.outlines.set(key, lines);
-    if (this.outlines.size > KEPT_OUTLINES) this.outlines.delete(this.outlines.keys().next().value!);
+    this.reads.delete(key);
+    this.reads.set(key, { lines, complete });
+    if (this.reads.size > KEPT_OUTLINES) this.reads.delete(this.reads.keys().next().value!);
   }
 
   private forgetOldest(): void {

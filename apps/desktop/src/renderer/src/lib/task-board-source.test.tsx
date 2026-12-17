@@ -133,3 +133,34 @@ it("keeps the statuses, and changes nothing, with no board owner", () => {
   const { result } = renderHook(() => useBoardColumns(null), { wrapper });
   expect(result.current).toMatchObject({ ready: true, union: null, editable: false, notice: null });
 });
+
+it("saves a change made before the last one is answered after it, on top of it, from the revision that one made", async () => {
+  const answers: (() => void)[] = [];
+  vi.mocked(core.call).mockImplementation(async (method: string, input: unknown) => {
+    if (method === "spaces.status" || method === "spaces.refresh") return taskAccess();
+    if (method === "tasks.online.board") return board;
+    if (method !== "tasks.online.saveBoard") throw new Error(`Unexpected board RPC: ${method}`);
+    saves.push(input);
+    await new Promise<void>((answer) => answers.push(answer));
+    const [asked] = (input as { columns: { name: string; stage: BoardColumn["stage"] }[] }).columns;
+    board = { revision: board.revision + 1, columns: [{ ...column("build", asked!.name), stage: asked!.stage }], mayEdit: true };
+    return { state: "saved", ...board };
+  });
+  const { result } = renderHook(() => useBoardColumns(owner), { wrapper });
+  await waitFor(() => expect(result.current.editable).toBe(true));
+  // A rename, then a stage picked straight after it, as a press on a stage does when it takes focus from the name.
+  act(() => result.current.save([{ id: "build", name: "Building", stage: "in_progress" }]));
+  expect(result.current.slots).toEqual([{ id: "build", name: "Building", stage: "in_progress" }]);
+  act(() => result.current.save([{ ...result.current.slots[0]!, stage: "review" }]));
+  await waitFor(() => expect(answers).toHaveLength(1));
+  answers[0]!();
+  await waitFor(() => expect(answers).toHaveLength(2));
+  answers[1]!();
+  await waitFor(() => expect(result.current.saving).toBe(false));
+  expect(saves).toEqual([
+    expect.objectContaining({ ifRevision: 1, columns: [{ id: "build", name: "Building", stage: "in_progress" }] }),
+    expect.objectContaining({ ifRevision: 2, columns: [{ id: "build", name: "Building", stage: "review" }] }),
+  ]);
+  expect(result.current.notice).toBeNull();
+  await waitFor(() => expect(result.current.slots).toMatchObject([{ id: "build", name: "Building", stage: "review" }]));
+});

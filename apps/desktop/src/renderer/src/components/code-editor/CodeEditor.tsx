@@ -4,7 +4,7 @@ import { Annotation, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { bindCaller, createState, loadLanguage, setLineWrapping, setReadOnly } from "./extensions";
 import { replacement } from "./replacement";
-import { findSession, isKept, keepSession, type EditorSession } from "./sessions";
+import { findSession, keepSession, type EditorSession } from "./sessions";
 import type { CodeEditorProps, LineRange } from "./types";
 import { bindIntelligence, refreshIntelligence, releaseIntelligence } from "./intelligence";
 
@@ -16,10 +16,17 @@ interface Mounted {
   session: EditorSession;
 }
 
+/** Sessions an editor shows now. Each belongs to one editor at a time, since it holds what that editor last reported. */
+const showing = new WeakSet<EditorSession>();
+
 function mount(parent: HTMLElement, key: string, props: () => CodeEditorProps): { mounted: Mounted; unmount: () => void } {
   const initial = props();
-  const session = findSession(key) ?? { state: createState(initial.text, initial.path, initial.readOnly, initial.lineWrapping), scroll: null, reported: initial.text, revealed: null };
-  keepSession(key, session);
+  const kept = findSession(key);
+  // A second editor of the same buffer, as in another panel group, gets a session of its own that isn't kept.
+  const second = kept !== undefined && showing.has(kept);
+  const session = kept && !second ? kept : { state: createState(initial.text, initial.path, initial.readOnly, initial.lineWrapping), scroll: null, reported: initial.text, revealed: null };
+  if (!second) keepSession(key, session);
+  showing.add(session);
   let alive = true;
   const view = new EditorView({
     state: session.state,
@@ -42,8 +49,12 @@ function mount(parent: HTMLElement, key: string, props: () => CodeEditorProps): 
     alive = false;
     releaseIntelligence(view);
     props().onReady?.(null);
+    showing.delete(session);
     session.state = view.state;
-    if (isKept(key, session)) keepSession(key, session);
+    // Kept unless another editor still shows the kept session, as when the group that held it closed first. With none
+    // kept, the buffer was closed or evicted and stays that way.
+    const kept = findSession(key);
+    if (kept && !showing.has(kept)) keepSession(key, session);
     view.destroy();
   };
   return { mounted: { view, session }, unmount };

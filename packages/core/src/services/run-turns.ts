@@ -25,7 +25,7 @@ interface RunTurnsDependencies {
   live: ReadonlyMap<string, LiveRun>;
   compactions: ReadonlyMap<string, Promise<void>>;
   isClosing: () => boolean;
-  hooks: Pick<RunHooks, "orclings">;
+  hooks: Pick<RunHooks, "orclings" | "ownSession">;
   turnStarts: Pick<TurnStartCapture, "capture">;
   resetAgentChain: (threadId: string) => void;
   disarmIdle: (runId: string) => void;
@@ -77,7 +77,9 @@ export class RunTurns {
     return !this.mustRestart(entry, thread);
   }
 
+  /** A new process takes the turn, picking up the conversation's session as its next message would, rewinds included. */
   private async restartTurn(entry: LiveRun, thread: Thread, text: string, options: SendOptions): Promise<void> {
+    const session = (await this.deps.hooks.ownSession?.(thread)) ?? { resume: true };
     // A Workspace conversation works in its own folder, not the Workspace root.
     const project = executionProject(this.deps.db, thread);
     await this.deps.start({
@@ -95,7 +97,7 @@ export class RunTurns {
       unprompted: options.unprompted,
       promptMessageId: options.messageId,
       attachments: options.attachments,
-      resume: true,
+      ...session,
     });
   }
 

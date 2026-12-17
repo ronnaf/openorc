@@ -1,5 +1,6 @@
+import { canvasLinkMarkdown } from "@openorc/protocol";
 import { describe, expect, it } from "vitest";
-import { markPieces, piecesText, sourcesKey, type MarkSources } from "./message-marks";
+import { markPieces, piecesText, readableText, sourcesKey, type MarkSources } from "./message-marks";
 
 const paper = { name: "paper", title: "Paper", logo: "data:image/png;base64,AA==" };
 const sources: MarkSources = {
@@ -47,6 +48,21 @@ describe("markPieces", () => {
     const words = ["@Rini", "@paper", "/code-review", "src/app.ts", "x", " ", "\n", "/", "@", "$code-review", "é"];
     for (let i = 0; i < 300; i++) samples.push(Array.from({ length: Math.floor(random() * 12) }, () => words[Math.floor(random() * words.length)]).join(""));
     for (const text of samples) expect(piecesText(markPieces(text, sources))).toBe(text);
+  });
+});
+
+describe("canvas links", () => {
+  const canvasId = "11111111-1111-4111-8111-111111111111";
+  it("reads a link to a layer as the layer's name, a bare one as a link, and nothing inside one as another mark", () => {
+    const text = `fix ${canvasLinkMarkdown("Hero [v2] /code-review", canvasId, "Ab12Cd34Ef56Gh78")} and openorc://canvas/${canvasId}, then @Rini`;
+    const pieces = markPieces(text, sources);
+    expect(pieces.flatMap((piece) => (piece.mark ? [piece.mark] : []))).toEqual([
+      { kind: "canvas", canvasId, layerId: "Ab12Cd34Ef56Gh78", name: "Hero [v2] /code-review" },
+      { kind: "canvas", canvasId, layerId: null, name: "Canvas link" },
+      { kind: "member", key: "rini" },
+    ]);
+    expect(piecesText(pieces)).toBe(text);
+    expect(readableText(text)).toBe("fix Hero [v2] /code-review and Canvas link, then @Rini");
   });
 });
 

@@ -299,6 +299,21 @@ const taskIn = (projectId: string, title: string) =>
   tasks.insert(createdDb!, { projectId, title, spec: `The spec of ${title}.`, priority: "none", labels: [], workspaceMode: "current", baseRef: null, parentTaskId: null, threadId: null });
 let createdDb: Parameters<typeof tasks.insert>[0] | undefined;
 
+it("posts a review as the reviewer app unless the person said to post it as them", async () => {
+  const { core, host, ready } = await fixture();
+  try {
+    const { run, project } = await ready();
+    expect(JSON.parse(await host().appMethods(run, "pulls.review.submit")).params.properties.as).toMatchObject({ default: "app" });
+    const posting = vi.spyOn(core.pullRequests, "submit").mockResolvedValue({ url: null, event: "comment" });
+    const review = { projectId: project.id, number: 7, event: "comment", summary: "Looks right." };
+    await host().app(run, "pulls.review.submit", review);
+    await host().app(run, "pulls.review.submit", { ...review, as: "you" });
+    expect(posting.mock.calls.map(([, input]) => input.as)).toEqual(["app", "you"]);
+  } finally {
+    await core.close();
+  }
+});
+
 it("does what the person could in OpenOrc: reads tasks in full, changes them, and says what it can do", async () => {
   const { core, host, ready } = await fixture();
   try {

@@ -4,15 +4,17 @@ import type { ThreadSummary } from "@openorc/protocol";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act } from "@testing-library/react";
 import { router } from "expo-router";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { fixtureThreads } from "../home/test-fixtures/threads";
 import type { FakeMac } from "../test-fixtures/fake-mac";
 import { nativeProps } from "../test-fixtures/react-native";
 import { SubagentCards } from "./SubagentCards";
 import { SubagentStatusBar } from "./SubagentStatusBar";
 import { Card } from "./cards";
+import { toneLineHeight } from "./markdown-style";
 
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+vi.mock("./Markdown", () => ({ Markdown: ({ text }: { text: string }) => <span>{text}</span> }));
 it("shows a child Stop notice as quiet text instead of an error card", () => {
   render(<Card runId="parent" block={{ id: "stop", kind: "status", tone: "muted", notice: true, text: "Stopped Checker" }} />);
   expect(nativeProps.get(screen.getByText("Stopped Checker"))?.className).toContain("text-ink-4");
@@ -119,12 +121,42 @@ it("opens a linked child and hides its card after deletion", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open Check retry timing" }));
   expect(router.push).toHaveBeenCalledWith({ pathname: "/thread/[id]", params: { id: "child" } });
   fireEvent.click(screen.getByRole("button", { name: "Details for Check retry timing" }));
-  expect(screen.getByText("Read queue.ts")).toBeTruthy();
-  expect(screen.getByText("Retries are bounded.")).toBeTruthy();
+  expect(screen.getByText("Asked").parentElement?.textContent).toBe("AskedRead queue.ts");
+  expect(screen.getByText("Reported").parentElement?.textContent).toBe("ReportedRetries are bounded.");
+  expect(screen.queryByRole("button", { name: "Show the whole brief" })).toBeNull();
   mac.missing = true;
   await mac.phone!.module.client.invalidateTags(["thread:child"]);
   await waitFor(() => expect(screen.queryByRole("button", { name: "Open Check retry timing" })).toBeNull());
   expect(screen.queryByText("Inspect")).toBeNull();
+});
+
+it("gives a row handed another row's view its own head, not the words that view held", () => {
+  const agent = (id: string, status: "running" | "completed"): Extract<Block, { kind: "tool" }> => ({
+    id,
+    kind: "tool",
+    name: "Agent",
+    input: {},
+    done: status === "completed",
+    isError: false,
+    subagent: { nativeId: id, threadId: "child", title: `Agent ${id}`, prompt: "Read queue.ts", status, startedAt: 1, endedAt: status === "completed" ? 2001 : null },
+  });
+  const view = render(<SubagentCards blocks={[agent("a", "running"), agent("b", "running")]} />, { wrapper: mac.phone!.wrapper });
+  expect(screen.getByText("2 agents")).toBeTruthy();
+  // The list reuses the view for a row whose agents are all done: it has no head, as when mounted fresh.
+  view.rerender(<SubagentCards blocks={[agent("c", "completed"), agent("d", "completed")]} />);
+  expect(screen.queryByText("2 agents")).toBeNull();
+});
+
+it("folds a long brief behind a button until asked for whole", async () => {
+  const brief = Array.from({ length: 12 }, (_, index) => `Check case ${index + 1}.`).join("\n");
+  // The page lays nothing out, so the brief reads as tall as its twelve lines are on the phone.
+  const tall = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width: 390, height: 12 * toneLineHeight("brief") }));
+  onTestFinished(() => tall.mockRestore());
+  const card = { nativeId: "a", threadId: "child", title: "Check retry timing", prompt: brief, status: "completed" as const, startedAt: 1, endedAt: 2001 };
+  render(<SubagentCards blocks={[{ id: "agent", kind: "tool", name: "Agent", input: {}, done: true, isError: false, subagent: card }]} />, { wrapper: mac.phone!.wrapper });
+  fireEvent.click(await screen.findByRole("button", { name: "Details for Check retry timing" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show the whole brief" }));
+  expect(screen.getByRole("button", { name: "Show less" })).toBeTruthy();
 });
 
 it("hides Stop while disconnected", () => {

@@ -5,7 +5,8 @@ import { AppUpdater } from "electron-updater";
 import { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppUpdates } from "./app-updates";
-import { configureReleaseFeed, ReleaseFeed } from "./release-feed";
+import { readReleaseFeed, releaseFeedProblem } from "./release-feed";
+import { ReleaseFeed, useReleaseFeed } from "./release-provider";
 
 class TestUpdater extends AppUpdater {
   feed!: ReleaseFeed;
@@ -42,7 +43,11 @@ function fixture(installed: string, published: string, platform: "darwin" | "win
   const directory = mkdtempSync(join(tmpdir(), "openorc-feed-"));
   directories.push(directory);
   const updater = new TestUpdater(installed, directory);
-  const controller = new AppUpdates(updater, null, async () => null);
+  const controller = new AppUpdates(
+    async () => updater,
+    null,
+    async () => null,
+  );
   controllers.push(controller);
   const executor = new ElectronHttpExecutor();
   const root = "/owner/openorc/releases";
@@ -118,7 +123,8 @@ describe("published release discovery with the installed electron-updater", () =
     const config = "provider: github\nowner: publisher\nrepo: release-repo\nchannel: latest-x64\npublisherName:\n  - Test Publisher\nupdaterCacheDirName: openorc-updater\n";
     writeFileSync(path, config);
     const setFeed = vi.spyOn(updater, "setFeedURL");
-    expect(configureReleaseFeed(updater, path)).toBeNull();
+    expect(releaseFeedProblem(path)).toBeNull();
+    useReleaseFeed(updater, readReleaseFeed(path));
     expect(setFeed).toHaveBeenCalledWith({
       provider: "custom",
       updateProvider: ReleaseFeed,
@@ -131,6 +137,6 @@ describe("published release discovery with the installed electron-updater", () =
     expect(updater.channel).toBeNull();
     expect(readFileSync(path, "utf8")).toBe(config);
     writeFileSync(path, "provider: github\nowner: publisher\nrepo: release-repo\nchannel: beta\n");
-    expect(configureReleaseFeed(updater, path)).toContain("Invalid packaged GitHub update feed");
+    expect(releaseFeedProblem(path)).toContain("Invalid packaged GitHub update feed");
   });
 });

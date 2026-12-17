@@ -70,7 +70,7 @@ function fixture(version = "0.2.0", win = windowFixture()) {
     quitAndInstall: vi.fn(),
   });
   const prepare = vi.fn(async (): Promise<string | null> => null);
-  const updates = new AppUpdates(updater, null, prepare);
+  const updates = new AppUpdates(async () => updater, null, prepare);
   const create = vi.fn(() => win as unknown as BrowserWindow);
   const stop = installUpdateControls(updates, join(dir, "updates.json"), (url) => url === "app://main", create);
   const dispose = () => {
@@ -179,7 +179,7 @@ it("shares download progress and refusal to restart during work, then permits an
       }),
   );
   const pending = f.call("download");
-  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   f.updater.emit("download-progress", { percent: 47 });
   expect(f.call("getState")).toMatchObject({ state: { phase: "downloading", percent: 47 }, dismissed: false });
   finish();
@@ -221,7 +221,7 @@ it("lets a download be hidden until ready, and lets an unrecoverable install err
       }),
   );
   const download = f.call("download");
-  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   f.call("dismiss", { kind: "hide", phase: "downloading", version: "0.2.0" });
   f.updater.emit("download-progress", { percent: 50 });
   expect(f.call("getState")).toMatchObject({ state: { phase: "downloading", percent: 50 }, dismissed: true });
@@ -274,7 +274,7 @@ it("ignores a delayed Hide request after the download becomes ready", async () =
       }),
   );
   const download = f.call("download");
-  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(0);
   // Captured by the renderer while it still shows progress, delivered after main finishes downloading.
   const request = { kind: "hide", phase: "downloading", version: "0.2.0" };
   finish();

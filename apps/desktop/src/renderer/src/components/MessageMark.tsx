@@ -2,16 +2,16 @@ import type { ReactNode } from "react";
 import type { Mark } from "../lib/message-marks";
 import { orclingById, useOrclings } from "../lib/orclings";
 import { ConnectorLogo } from "./ConnectorLogo";
-import { FileText } from "./icons";
+import { Canvas, FileText } from "./icons";
 import { OrclingAvatar } from "./OrclingAvatar";
 
 /** A mark's size inside a pill: a hair under the words beside it. */
 const MARK_SIZE = 13;
 
 /**
- * How one mark is drawn, in the composer and in a sent message alike: a skill as blue words, and a file, an Orcling and
- * a connector as a pill of its mark and its name. The message keeps the words the mark stands for (the path, `@Rini`,
- * `@paper`); the pill shows only what a person reads them as. Each kind draws only here.
+ * How one mark is drawn, in the composer and in a sent message alike: a skill as blue words, and a file, an Orcling, a
+ * connector and a canvas link as a pill of its mark and its name. The message keeps the words the mark stands for (the
+ * path, `@Rini`, `@paper`, the link); the pill shows only what a person reads them as. Each kind draws only here.
  */
 export function MessageMark({ text, mark }: { text: string; mark: Mark }) {
   switch (mark.kind) {
@@ -39,6 +39,12 @@ export function MessageMark({ text, mark }: { text: string; mark: Mark }) {
       return (
         <MarkPill data={{ "data-file": mark.path }} glyph={<FileText size={MARK_SIZE} />}>
           {mark.path.split(/[\\/]/).pop() || mark.path}
+        </MarkPill>
+      );
+    case "canvas":
+      return (
+        <MarkPill data={{ "data-canvas": mark.canvasId }} glyph={<Canvas size={MARK_SIZE} />}>
+          {mark.name}
         </MarkPill>
       );
   }

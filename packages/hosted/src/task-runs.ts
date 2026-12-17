@@ -1,7 +1,7 @@
 import { BoardColumnJob, OnlineTaskRun } from "@openorc/protocol";
 import { z } from "zod";
 import type { HostedSpaces } from "./index.js";
-import type { Session } from "./session.js";
+import { Refused, type Session } from "./session.js";
 import type { OnlineTasks } from "./tasks.js";
 import { wireOnlineTask } from "./wire-tasks.js";
 import { organizationsOf, watchPersonNotices } from "./person-notices.js";
@@ -28,6 +28,9 @@ const RUN_ROUTES = {
   claim: (id: string): Route<z.infer<typeof claimed>> => ({ method: "POST", path: `/task-runs/${encodeURIComponent(id)}/claim`, reply: claimed }),
   report: (id: string): Route<z.infer<typeof wireRun>> => ({ method: "POST", path: `/task-runs/${encodeURIComponent(id)}/report`, reply: wireRun }),
 };
+
+/** A card has room for a line or two of why its agent did not start. */
+const REASON_MAX = 300;
 
 type Dependencies = { session: Session; spaces: Pick<HostedSpaces, "status">; tasks: Pick<OnlineTasks, "state"> };
 
@@ -73,7 +76,21 @@ export class TaskRuns {
 
   /** Says the run's agent finished its turn here, so its card stops saying it runs. */
   async finished(spaceId: string, id: string): Promise<void> {
-    await this.deps.session.in(spaceId).request(RUN_ROUTES.report(id), { requestId: crypto.randomUUID(), state: "finished" });
+    await this.#told(spaceId, id, { state: "finished" });
+  }
+
+  /** Says the agent of a run this computer took did not start here, and why, which its card shows. */
+  async failed(spaceId: string, id: string, reason: string): Promise<void> {
+    await this.#told(spaceId, id, { state: "failed", reason: reason.slice(0, REASON_MAX) });
+  }
+
+  /** What became of a run this computer took. One the server keeps no longer, as when its card moved on, has nothing left to be told. */
+  async #told(spaceId: string, id: string, outcome: { state: "finished" } | { state: "failed"; reason: string }): Promise<void> {
+    try {
+      await this.deps.session.in(spaceId).request(RUN_ROUTES.report(id), { requestId: crypto.randomUUID(), ...outcome });
+    } catch (error) {
+      if (!(error instanceof Refused) || error.status !== 404) throw error;
+    }
   }
 
   #emit(spaceIds: readonly string[]): void {

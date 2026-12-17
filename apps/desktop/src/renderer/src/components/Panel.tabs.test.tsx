@@ -54,7 +54,6 @@ it("opens with a launcher, uses its tab for a tool without browser controls, and
   expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(screen.getByRole("tab", { name: "New tab" })).toBeTruthy();
   expect(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Back" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "More" }));
   fireEvent.click(screen.getByRole("button", { name: "Memory" }));
   expect(await screen.findByText("Project memory")).toBeTruthy();
   expect(within(screen.getByRole("tabpanel")).queryByRole("button", { name: "Back" })).toBeNull();
@@ -65,7 +64,6 @@ it("opens with a launcher, uses its tab for a tool without browser controls, and
 
 it("adds and closes tabs, supports arrow navigation, and restores a reopened panel", async () => {
   mount();
-  fireEvent.click(screen.getByRole("button", { name: "More" }));
   fireEvent.click(screen.getByRole("button", { name: "Memory" }));
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
@@ -94,7 +92,6 @@ it("hides the panel when its last New tab page closes", () => {
 it("closes the last tool without showing the replacement launcher until the panel is reopened", async () => {
   render(<ThreadTools threadId={thread.id} />);
   mount();
-  fireEvent.click(screen.getByRole("button", { name: "More" }));
   fireEvent.click(screen.getByRole("button", { name: "Memory" }));
   const tab = screen.getByRole("tab", { name: "Memory" });
   tab.focus();

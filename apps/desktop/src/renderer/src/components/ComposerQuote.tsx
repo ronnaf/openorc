@@ -1,12 +1,14 @@
 import { Popover } from "@base-ui/react/popover";
 import { useRef, useState } from "react";
 import { CoversPreview } from "../lib/browser-preview";
+import { readableText } from "../lib/message-marks";
 import type { Quote } from "@openorc/client";
 import { floatingGround } from "../lib/use-anchor-ground";
 import { speakIntoField } from "../lib/dictation/spoken-field";
 import { ComposerDictation, useComposerDictation, useDictatedSend, type DictatedDraft } from "./ComposerDictation";
 import { composing } from "./composer-editor/shared";
 import { Quote as QuoteIcon, X } from "./icons";
+import { MarkedText } from "./MarkedText";
 import { Button, Textarea } from "./ui";
 
 /**
@@ -33,7 +35,11 @@ export function QuoteNote({ passage, note, focus, onSave }: { passage?: string; 
         save(false);
       }}
     >
-      {passage ? <p className="quote-note-passage">{passage}</p> : null}
+      {passage ? (
+        <p className="quote-note-passage">
+          <MarkedText text={passage} />
+        </p>
+      ) : null}
       <Textarea
         ref={field}
         rows={3}
@@ -65,10 +71,12 @@ export function ComposerQuote({ quote, edit, remove }: { quote: Quote; edit: (no
   return (
     <div className="composer-attachment">
       <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger className="composer-file composer-quote" aria-label={`Quote: ${quote.text}`}>
+        <Popover.Trigger className="composer-file composer-quote" aria-label={`Quote: ${readableText(quote.text)}`}>
           <QuoteIcon size={18} />
           <span className="composer-file-text">
-            <span className="composer-file-name">{quote.text}</span>
+            <span className="composer-file-name">
+              <MarkedText text={quote.text} inert />
+            </span>
             {quote.note ? <span className="composer-file-size composer-quote-note">{quote.note}</span> : null}
           </span>
         </Popover.Trigger>

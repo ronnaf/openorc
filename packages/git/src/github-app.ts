@@ -1,5 +1,6 @@
 import { createSign } from "node:crypto";
-import { githubErrorReason, pullRequestRepository, reviewPayload, type ReviewSubmission } from "./github.js";
+import { githubErrorReason, reviewPayload, type ReviewSubmission } from "./github.js";
+import { pullRequestRepository } from "./pull-request-source.js";
 
 const API = "https://api.github.com";
 const HEADERS = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "OpenOrc" };

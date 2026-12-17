@@ -38,6 +38,7 @@ export function placeWords(place: { stage: BoardStage; columnId: string | null }
 export function actionWords(action: AutomationAction, columns: readonly Pick<BoardColumn, "id" | "name">[]): string {
   if (action.kind === "move") return `Move the task to ${placeWords(action, columns)}`;
   if (action.kind === "task") return `Create a task in ${placeWords(action, columns)}`;
+  if (action.kind === "review") return "Review the pull request and post it as your reviewer app";
   return action.choice ? `Start ${harnessShortName(action.choice.agent)}` : "Start an agent";
 }
 

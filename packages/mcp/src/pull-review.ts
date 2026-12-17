@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { PullRequestReviewEvent } from "@openorc/protocol";
 
 export interface PullReviewComment {
   path: string;
@@ -12,8 +13,9 @@ export interface PullReviewComment {
 
 /**
  * What a model reviewing a pull request can do: read the changes and the draft,
- * and write, change and remove its comments and summary, the user's included.
- * The user decides what reaches GitHub.
+ * write, change and remove its comments, the user's included, and sum the review
+ * up with its verdict. The review reaches GitHub when the user posts it, or by
+ * itself once the model finishes, for one an automation started.
  */
 export interface PullReviewTools {
   /** Whether the run belongs to a conversation reviewing a pull request. */
@@ -25,7 +27,7 @@ export interface PullReviewTools {
   comment(runId: string, comment: PullReviewComment): Promise<string>;
   editComment(runId: string, id: string, body: string): Promise<string>;
   deleteComment(runId: string, id: string): Promise<string>;
-  summary(runId: string, body: string): Promise<string>;
+  summary(runId: string, body: string, verdict: PullRequestReviewEvent): Promise<string>;
 }
 
 const side = z.enum(["old", "new"]);
@@ -94,9 +96,14 @@ export function registerPullReviewTools(mcp: McpServer, tools: PullReviewTools, 
     "pull_request_summary",
     {
       description:
-        "Set the draft review's overall summary: your verdict, what the pull request does, what you ran and what it showed, and the most important findings. Each call replaces your previous summary. A summary the user wrote is kept, and yours is offered beside it.",
-      inputSchema: { body },
+        "Set the draft review's overall summary and its verdict: in the summary, your verdict in words, what the pull request does, what you ran and what it showed, and the most important findings. Each call replaces your previous summary and verdict. A summary the user wrote is kept, and yours is offered beside it.",
+      inputSchema: {
+        body,
+        verdict: PullRequestReviewEvent.describe(
+          "What the review says on GitHub: approve when it is ready to merge, request_changes when something must change before it merges, comment when neither fits",
+        ),
+      },
     },
-    async ({ body }) => text(await tools.summary(runId, body)),
+    async ({ body, verdict }) => text(await tools.summary(runId, body, verdict)),
   );
 }

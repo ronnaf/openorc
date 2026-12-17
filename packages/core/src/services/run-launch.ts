@@ -307,9 +307,14 @@ export class RunLaunch {
       ...(input.agent === "claude" && this.deps.hooks.claudeUserMcpServers?.() === false ? { strictMcp: true } : {}),
       ...(input.agent === "claude" && this.deps.hooks.claudeConnectorsOff?.().length ? { connectorsOff: this.deps.hooks.claudeConnectorsOff() } : {}),
       ...this.offLimits(input),
-      // Decided by the conversation, not its mode, so switching a review to Act keeps it.
-      ...(input.scope.thread && this.deps.hooks.untrustedCheckout?.(input.scope.thread) ? { untrustedCheckout: true } : {}),
+      ...this.untrustedCheckout(input),
     };
+  }
+
+  /** Decided by the conversation whose folder the run is in, not its mode, so switching a review to Act keeps it. */
+  private untrustedCheckout(input: PreparedSession["input"]): Pick<RunSpec, "untrustedCheckout"> {
+    const folderOf = input.scope.thread ?? input.scope.comment?.readsIn ?? null;
+    return folderOf && this.deps.hooks.untrustedCheckout?.(folderOf) ? { untrustedCheckout: true } : {};
   }
 
   private offLimits(input: PreparedSession["input"]): Pick<RunSpec, "offLimits"> {

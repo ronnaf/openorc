@@ -36,6 +36,8 @@ export * from "./worktrees.js";
 export * from "./agent-citations.js";
 export * from "./agent-updates.js";
 export * from "./browser.js";
+export * from "./canvas.js";
+export * from "./canvas-link.js";
 export * from "./cloud.js";
 export * from "./opencode-providers.js";
 export * from "./code-explanations.js";

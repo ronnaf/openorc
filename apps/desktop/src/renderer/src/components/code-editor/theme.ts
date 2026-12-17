@@ -2,12 +2,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
-import { syntaxColors } from "../../lib/syntax-colors";
 
-/** The palette as the `--syntax-*` variables the highlight rules read. */
-export const syntaxVariables = (colors: Record<string, string>) => Object.fromEntries(Object.entries(colors).map(([name, color]) => [`--syntax-${name}`, color]));
-
-/** The app's syntax palette on CodeMirror's tags. Light and dark switch with the app's `.dark` root class. */
+/** The app's syntax palette on CodeMirror's tags, read from the `--syntax-*` variables the theme sets on the document. */
 export const highlight = HighlightStyle.define([
   { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "var(--syntax-comment)" },
   { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword, t.modifier, t.operator, t.unit, t.tagName, t.quote], color: "var(--syntax-structure)" },
@@ -32,8 +28,7 @@ const control = { height: "28px", padding: "0 12px", border: "none", borderRadiu
 
 /** Every surface color is an app token, so the editor follows the palette, appearance and custom colors live. */
 const theme = EditorView.theme({
-  "&": { height: "100%", color: "var(--ink)", backgroundColor: "var(--bg)", fontSize: "var(--text-sm)", ...syntaxVariables(syntaxColors.light) },
-  ".dark &": syntaxVariables(syntaxColors.dark),
+  "&": { height: "100%", color: "var(--ink)", backgroundColor: "var(--bg)", fontSize: "var(--text-sm)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "var(--leading-25)" },
   ".cm-content": { caretColor: "var(--ink)", padding: "14px 0" },

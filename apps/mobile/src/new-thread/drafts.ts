@@ -49,11 +49,22 @@ export function useSheetDraft(projectId: string): [SheetDraft, (update: (draft: 
   return [draft, update];
 }
 
-/** What a start the Mac refused took goes back into its project's draft, after anything written there since. */
-export function returnToSheet(projectId: string, taken: Pick<SheetDraft, "prompt" | "images">): void {
+/**
+ * What a start the Mac refused took goes back into its project's draft, after anything written there since. Returns
+ * how Retry takes it again: the draft as it was, while the sheet holds just what came back.
+ */
+export function returnToSheet(projectId: string, taken: Pick<SheetDraft, "prompt" | "images">): () => void {
   const key = draftKey(projectId);
-  storage.set(key, JSON.stringify(unstarted(taken, readDraft(projectId, storage.getString(key)))));
+  const before = storage.getString(key);
+  const returned = JSON.stringify(unstarted(taken, readDraft(projectId, before)));
+  storage.set(key, returned);
   draftListeners.forEach((listener) => listener());
+  return () => {
+    if (storage.getString(key) !== returned) return;
+    if (before === undefined) storage.remove(key);
+    else storage.set(key, before);
+    draftListeners.forEach((listener) => listener());
+  };
 }
 
 /**

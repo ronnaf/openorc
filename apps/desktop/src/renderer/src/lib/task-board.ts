@@ -1,4 +1,4 @@
-import type { BoardColumn, BoardColumnJob, BoardStage, TaskStatus } from "@openorc/protocol";
+import type { BoardColumnJob, BoardStage, TaskStatus } from "@openorc/protocol";
 import { statusLabel } from "../components/status";
 import { taskNeedsYou, type TaskRecord } from "./task-records";
 
@@ -15,8 +15,8 @@ export type TaskBoardColumn = {
   stage: TaskStatus;
   /** Its place among the columns the project can change. Null for one the board draws only while it holds tasks. */
   slot: number | null;
-  /** The project's own column, which a card is put in by its id. */
-  kept: BoardColumn | null;
+  /** The id of the project's own column, which a card is put in by. Null for a column the project has not saved. */
+  keptId: string | null;
   /** On a board of all projects: each project's own column of this name, by project, null while the project keeps the default columns. */
   members?: ReadonlyMap<string, string | null>;
   /** On a board of all projects: the agent its cards start, where the column has one switched on. */
@@ -53,29 +53,36 @@ export function agentSetupSlot(slots: readonly BoardSlot[], columnId: string | n
 }
 
 /** The columns a project can rename, add to, reorder and remove: its own, or one for each stage until it keeps some. */
-export function boardSlots(kept: readonly BoardColumn[]): BoardSlot[] {
+export function boardSlots(kept: readonly BoardSlot[]): BoardSlot[] {
   return kept.length > 0
     ? kept.map(({ id, name, stage, job, nextColumnId, jobEnabled }) => ({ id, name, stage, job, nextColumnId, jobEnabled }))
     : defaults.map((stage) => ({ name: statusLabel[stage], stage }));
 }
 
 /**
- * The project's columns with their tasks. A task sits in the column it was put in, else in the first column of its
- * status. A status with tasks and no column, a proposal among them, gets a column for as long as it holds one, so
- * nothing leaves the board with its column.
+ * The project's columns with their tasks. `kept` is its columns as the board's settings hold them, so a column's place
+ * here is its place there, also while a change to them is being saved. A task sits in the column it was put in, else in
+ * the first column of its status. A status with tasks and no column, a proposal among them, gets a column for as long
+ * as it holds one, so nothing leaves the board with its column.
  */
-export function taskBoardColumns(tasks: readonly TaskRecord[], kept: readonly BoardColumn[] = [], keeper: BoardKeeper = "local"): TaskBoardColumn[] {
-  const columns: TaskBoardColumn[] = boardSlots(kept).map((slot, index) => {
-    const column = kept[index] ?? null;
-    return { id: slot.id ?? slot.stage, name: slot.name, stage: slot.stage, slot: index, kept: column, job: column?.jobEnabled ? column.job : null, tasks: [] };
-  });
+export function taskBoardColumns(tasks: readonly TaskRecord[], kept: readonly BoardSlot[] = [], keeper: BoardKeeper = "local"): TaskBoardColumn[] {
+  const columns: TaskBoardColumn[] = boardSlots(kept).map((slot, index) => ({
+    // A column not saved yet is told apart by its place, since several can share a stage.
+    id: slot.id ?? `${slot.stage}:${index}`,
+    name: slot.name,
+    stage: slot.stage,
+    slot: index,
+    keptId: slot.id ?? null,
+    job: slot.jobEnabled === false ? null : (slot.job ?? null),
+    tasks: [],
+  }));
   for (const stage of stages) {
     if (columns.some((column) => column.stage === stage) || !tasks.some((record) => record.task.status === stage)) continue;
     const next = columns.findIndex((column) => stages.indexOf(column.stage) > stages.indexOf(stage));
-    columns.splice(next < 0 ? columns.length : next, 0, { id: stage, name: statusLabel[stage], stage, slot: null, kept: null, tasks: [] });
+    columns.splice(next < 0 ? columns.length : next, 0, { id: stage, name: statusLabel[stage], stage, slot: null, keptId: null, tasks: [] });
   }
   for (const record of tasks) {
-    const own = record.kind === keeper && record.task.columnId ? columns.find((column) => column.kept?.id === record.task.columnId) : undefined;
+    const own = record.kind === keeper && record.task.columnId ? columns.find((column) => column.keptId === record.task.columnId) : undefined;
     (own ?? columns.find((column) => column.stage === record.task.status))?.tasks.push(record);
   }
   return settleColumns(columns);
@@ -99,10 +106,19 @@ export function asksForRunner(record: TaskRecord, column: TaskBoardColumn, runs:
   return runs && record.kind === "online" && !record.task.assignee && Boolean(column.job);
 }
 
-/** What a card dropped on `column` saves: the column, when the board keeps it for the card's kind of task, else its stage. */
-export function boardMove(record: TaskRecord, column: TaskBoardColumn, keeper: BoardKeeper): { columnId: string } | { status: TaskStatus } {
+type ColumnMove = { columnId: string } | { status: TaskStatus };
+
+/**
+ * What a card dropped on `column` saves: the column, when the board keeps it for the card's kind of task, else its
+ * stage. This computer's card on an organization's board takes a new stage and none of its project's own columns,
+ * which that board does not show, so none of their agents starts. Dropped at the stage it has, it stays in its column.
+ */
+export function boardMove(record: Extract<TaskRecord, { kind: "online" }>, column: TaskBoardColumn, keeper: BoardKeeper): ColumnMove;
+export function boardMove(record: TaskRecord, column: TaskBoardColumn, keeper: BoardKeeper): ColumnMove | { status: TaskStatus; columnId: null };
+export function boardMove(record: TaskRecord, column: TaskBoardColumn, keeper: BoardKeeper): ColumnMove | { status: TaskStatus; columnId: null } {
   // On a board of all projects a card goes to its own project's column of that name, else to its project's first column of that stage.
   const own = column.members && record.kind === keeper ? column.members.get(record.task.projectId) : null;
   if (own) return { columnId: own };
-  return column.kept && record.kind === keeper ? { columnId: column.kept.id } : { status: column.stage };
+  if (column.keptId && record.kind === keeper) return { columnId: column.keptId };
+  return record.kind === "local" && keeper === "online" && record.task.status !== column.stage ? { status: column.stage, columnId: null } : { status: column.stage };
 }

@@ -7,5 +7,7 @@ import { lazy } from "react";
 export const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
 /** Highlighted lines of a file outside the editor, in the editor's colors. Like the editor, it loads on first use. */
 export const CodeExcerpt = lazy(() => import("./CodeExcerpt").then((m) => ({ default: m.CodeExcerpt })));
+/** An edit's diff rows in the editor's colors, loading with the excerpt. */
+export const DiffExcerpt = lazy(() => import("./CodeExcerpt").then((m) => ({ default: m.DiffExcerpt })));
 export { closeEditorSession } from "./sessions";
 export type { CodeEditorProps, CodeEditorActions, EditorIntelligence, EditorPoint, LineRange } from "./types";

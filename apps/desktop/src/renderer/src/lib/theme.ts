@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { syncWindowAppearance } from "./window-appearance";
 import { toHex } from "./color";
+import { syntaxColors } from "./syntax-colors";
 import {
   themePresets,
   type Mode,
@@ -57,6 +58,8 @@ function apply(choice: ThemeChoice, preset: ThemePreset, custom: CustomColors): 
   root.classList.toggle("dark", resolved === "dark");
   const colors = resolveAccentColors(themePresets.find((p) => p.id === preset)!.colors[resolved], overridesFor(custom, preset, resolved), toHex);
   for (const [key, value] of Object.entries(colors)) root.style.setProperty(key, value);
+  // Code reads in one palette wherever it shows: the editor, a file's excerpt, a command in a turn's work.
+  for (const [name, color] of Object.entries(syntaxColors[resolved])) root.style.setProperty(`--syntax-${name}`, color);
   syncWindowAppearance(choice, preset);
   return resolved;
 }

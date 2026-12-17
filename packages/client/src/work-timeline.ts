@@ -40,7 +40,18 @@ export interface Timeline {
 /** Files that get a lane; the rest stay on the turn's line. */
 const LANES = 6;
 
-const marks: Record<WorkObject["kind"], StepMark> = { read: "read", search: "search", edit: "edit", tests: "test", command: "run", git: "publish", web: "search", fetch: "read", tool: "other" };
+const marks: Record<WorkObject["kind"], StepMark> = {
+  read: "read",
+  search: "search",
+  edit: "edit",
+  tests: "test",
+  command: "run",
+  git: "publish",
+  web: "search",
+  fetch: "read",
+  tool: "other",
+  image: "read",
+};
 
 interface Draft {
   step: Omit<TimelineStep, "lane">;
@@ -51,6 +62,8 @@ function drafts(objects: WorkObject[]): Draft[] {
   return objects.flatMap((object): Draft[] => {
     if (object.kind === "read")
       return object.rows.map((row) => ({ step: { id: `${object.id}:${row.key}`, object, chip: row, mark: "read", state: object.state }, path: row.kind === "file" ? (row.path ?? null) : null }));
+    // Pictures stay on the turn's line: looking at one is not working on its file.
+    if (object.kind === "image") return object.rows.map((row) => ({ step: { id: `${object.id}:${row.key}`, object, chip: row, mark: "read", state: object.state }, path: null }));
     const chip = object.kind === "git" ? null : object.chip;
     return [{ step: { id: object.id, object, chip, mark: marks[object.kind], state: object.state }, path: object.kind === "edit" ? (chip?.path ?? null) : null }];
   });

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ClaudeAdapter, CodexAdapter, RunHandle } from "@openorc/agents";
 import { claudeAccounts, listEvents, memories, projects, runs, settings, tasks, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
-import { DEFAULT_CLAUDE_ACCOUNT, THREAD_EXISTS, type ModelOption, type Project, type RpcParams, type RunSpec } from "@openorc/protocol";
+import { THREAD_EXISTS, type ModelOption, type Project, type RpcParams, type RunSpec } from "@openorc/protocol";
 import { OpenOrc } from "./openorc.js";
 import { pickModel } from "./services/thread-agent-tools.js";
 import { rpcClient } from "./rpc-test-client.js";
@@ -137,6 +137,54 @@ it("starts a thread under the id its owner chose, and refuses that id once it is
   expect(thread.id).toBe(named.id);
   await expect(call("threads.start", { ...named, prompt: "Again" })).rejects.toThrow(THREAD_EXISTS);
   expect(threads.list(core.db, { projectId: project.id }).filter((each) => each.id === named.id)).toHaveLength(1);
+});
+
+it("lets a start take over the thread an earlier try of it made and never started, and sends its first message once", async () => {
+  const named = {
+    id: "7c9d1e2f-3a4b-4c5d-8e6f-0a1b2c3d4e5f",
+    messageId: "user-cut-off",
+    projectId: project.id,
+    agent: "codex",
+    model: "fixture-codex",
+    mode: "act",
+    permissionMode: "trusted",
+    prompt: "Cut off",
+  } as const;
+  // As a quit while the worktree is set up leaves it: the thread, and no turn or message.
+  threads.insert(core.db, { id: named.id, projectId: project.id, title: "Cut off", agent: "codex", model: "fixture-codex", mode: "act", permissionMode: "trusted", workspaceMode: "current" });
+  expect(await call("threads.get", { id: named.id })).toMatchObject({ hasStarted: false });
+  const { thread, run } = await call("threads.start", named);
+  expect(thread.id).toBe(named.id);
+  expect(threads.list(core.db, { projectId: project.id }).filter((each) => each.id === named.id)).toHaveLength(1);
+  expect(runs.listForThread(core.db, named.id)).toHaveLength(1);
+  core.ledger.flush();
+  expect(listEvents(core.db, run!.id).filter((event) => event.type === "message.completed" && event.role === "user")).toEqual([
+    expect.objectContaining({ messageId: "user-cut-off", text: "Cut off" }),
+  ]);
+  await expect(call("threads.start", named)).rejects.toThrow(THREAD_EXISTS);
+});
+
+it("refuses a start that names a thread another start is making now, or one of another project", async () => {
+  const server = await core.mcpServer();
+  let connect!: () => void;
+  const connecting = vi.spyOn(core, "mcpServer").mockReturnValueOnce(
+    new Promise((resolve) => {
+      connect = () => resolve(server);
+    }),
+  );
+  const named = { id: "2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901", projectId: project.id, agent: "codex", model: "fixture-codex", mode: "act", permissionMode: "trusted", prompt: "Once" } as const;
+  const starting = call("threads.start", named);
+  try {
+    await vi.waitFor(() => expect(connecting).toHaveBeenCalled());
+    // Asked of the service itself: a call about a thread being started waits for the start to end.
+    await expect(core.threads.start({ ...named, effort: undefined, attachments: undefined, title: undefined })).rejects.toThrow(THREAD_EXISTS);
+  } finally {
+    connect();
+    await starting;
+  }
+  const other = projects.insert(core.db, { name: "Other", rootPath: path.join(folder, "other"), defaultBranch: "main", gitRemote: null, settings: {} });
+  const elsewhere = threads.insert(core.db, { projectId: other.id, title: "Elsewhere", agent: "codex", model: "fixture-codex", mode: "act", permissionMode: "trusted" });
+  await expect(call("threads.start", { ...named, id: elsewhere.id })).rejects.toThrow(THREAD_EXISTS);
 });
 
 it("holds reads of a thread its starter already shows until the start ends, and keeps its first message under the starter's id", async () => {
@@ -359,12 +407,12 @@ it("keeps the thread and task tools to the agent's own Claude account while acco
   expect(await listed()).toEqual([home.id, same.id, elsewhere.id].sort());
   expect(await taskIds()).toContain(theirs.id);
 
-  const retired = vi.spyOn(core.runs, "retireIdleClaudeSessions");
+  const replaced = vi.spyOn(core.runs, "replaceClaudeSessions");
   await call("app.settings.set", { claudeAccountsSeparate: true });
-  expect(retired.mock.calls.map(([id]) => id).sort()).toEqual([DEFAULT_CLAUDE_ACCOUNT, client].sort());
-  retired.mockClear();
+  expect(replaced).toHaveBeenCalledOnce();
+  replaced.mockClear();
   await call("app.settings.set", { claudeAccountsSeparate: true });
-  expect(retired).not.toHaveBeenCalled();
+  expect(replaced).not.toHaveBeenCalled();
   const later = Date.now() + 60_000;
   for (let index = 0; index < 31; index++) core.db.stmt("UPDATE threads SET last_activity_at = ? WHERE id = ?").run(later + index, conversation(`Client ${index}`, client).id);
   expect(await listed()).toEqual([home.id, same.id].sort());
@@ -375,9 +423,9 @@ it("keeps the thread and task tools to the agent's own Claude account while acco
   expect(await taskIds()).not.toContain(theirs.id);
   expect(await core.threads.toolGet(runId, theirs.id)).toBeNull();
 
-  retired.mockClear();
+  replaced.mockClear();
   await call("app.settings.set", { claudeAccountsSeparate: false });
-  expect(retired.mock.calls.map(([id]) => id).sort()).toEqual([DEFAULT_CLAUDE_ACCOUNT, client].sort());
+  expect(replaced).toHaveBeenCalledOnce();
   expect(await taskIds()).toContain(theirs.id);
 });
 

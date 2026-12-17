@@ -36,6 +36,10 @@ beforeEach(() => {
       return account;
     }
     if (method === "claude.accounts.login" || method === "claude.accounts.cancelLogin") return { started: true };
+    if (method === "claude.accounts.remove") {
+      data.accounts = data.accounts.filter((entry) => entry.id !== params.id);
+      return { movedTo: data.defaultId };
+    }
     if (method === "app.settings.get") return { claudeAccountAutoSwitch: autoSwitch, claudeAccountsSeparate: separate };
     if (method === "app.settings.set") {
       autoSwitch = params.claudeAccountAutoSwitch ?? autoSwitch;
@@ -171,4 +175,42 @@ it("shows a failed action beside its account after the menu closes", async () =>
   const row = screen.getByRole("group", { name: "Personal" });
   expect((await within(row).findByRole("alert")).textContent).toContain("Could not start sign-in");
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+});
+
+it("removes an added account after a confirmation that names the account its work moves to, and offers no removal of the CLI login", async () => {
+  data.accounts.unshift({ ...data.accounts[0]!, id: "claude-cli", name: "Existing CLI login", kind: "cli", createdAt: -1 });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "More for Existing CLI login" }));
+  await screen.findByRole("menuitem", { name: "Rename" });
+  expect(screen.queryByRole("menuitem", { name: "Remove…" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+  fireEvent.click(screen.getByRole("button", { name: "More for Personal" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Remove “Personal”?" });
+  expect(dialog.textContent).toContain("move to “Existing CLI login”");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(screen.getByRole("button", { name: "More for Work" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
+  const confirm = await screen.findByRole("dialog", { name: "Remove “Work”?" });
+  expect(confirm.textContent).toContain("its folder on this Mac is deleted with its settings.");
+  expect(confirm.textContent).toContain("move to “Personal”");
+  fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(mocks.call).toHaveBeenCalledWith("claude.accounts.remove", { id: "work" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Work" })).toBeNull());
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("says a removed account's conversations and Orclings stay with it while accounts are kept separate", async () => {
+  separate = true;
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "More for Work" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Remove “Work”?" });
+  await waitFor(() => expect(dialog.textContent).toContain("deleted with its settings, sessions and memories."));
+  expect(dialog.textContent).toContain("its conversations and Orclings stay with it and can’t continue. Its schedules move to “Personal”");
+  expect(dialog.textContent).not.toContain("Its conversations, Orclings and schedules move");
 });

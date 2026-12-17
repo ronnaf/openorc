@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeCutPoint, claudeMessageUuid } from "./rewind.js";
+import { claudeCutPoint, claudeMessageUuid, claudeSentText } from "./rewind.js";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -296,5 +296,24 @@ describe("claudeCutPoint", () => {
     await expect(claudeCutPoint({ folder, sessionId: "s1", messageId: "m1", text: "Remember APPLE" })).rejects.toThrow(
       "Claude's session for this conversation is gone, so it can't go back to this message.",
     );
+  });
+});
+
+describe("claudeSentText", () => {
+  it("reads what Claude was sent as a message, from before a compaction or while Claude worked", async () => {
+    const session = new Session();
+    session.user("A note\n\nRemember postgres://admin:hunter2@db.internal/app", claudeMessageUuid("m1"));
+    session.reply("OK");
+    session.user("Remember BANANA, then run a command", claudeMessageUuid("m2"));
+    session.tool("42");
+    session.midTurn("Also remember MIDNIGHT", claudeMessageUuid("m3"));
+    session.reply("42");
+    session.compact("The user said: Remember postgres://admin:hunter2@db.internal/app.");
+    const folder = session.write("s1");
+
+    await expect(claudeSentText({ folder, sessionId: "s1", messageId: "m1" })).resolves.toBe("A note\n\nRemember postgres://admin:hunter2@db.internal/app");
+    await expect(claudeSentText({ folder, sessionId: "s1", messageId: "m3" })).resolves.toBe("Also remember MIDNIGHT");
+    await expect(claudeSentText({ folder, sessionId: "s1", messageId: "m4" })).resolves.toBeNull();
+    await expect(claudeSentText({ folder, sessionId: "gone", messageId: "m1" })).resolves.toBeNull();
   });
 });

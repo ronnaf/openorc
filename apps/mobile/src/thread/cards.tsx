@@ -1,21 +1,26 @@
-import { activityIdOf, approvalDetail, approvalSummary, type Block, isImageGeneration, type Question, readQuestions } from "@openorc/client";
+import { activityIdOf, approvalDetail, approvalSummary, type Block, imageGenerationWords, imagePrompt, isImageGeneration, type Question, readQuestions } from "@openorc/client";
 import { harnessShortName, hostedThreadOf, isHarnessId } from "@openorc/protocol";
-import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, useWindowDimensions, View, type FocusEvent, type HostInstance, type LayoutChangeEvent } from "react-native";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { client, cloudAlerts, shownMacId, useRpcMutation } from "../client";
-import { AlertCircle, Check, Hammer, Image as ImageIcon, Terminal, X } from "../generated/icons";
+import { AlertCircle, Check, Hammer, Terminal, X } from "../generated/icons";
 import { takeQueued, useQueuedAnswer } from "../notifications/answers";
 import { askSeen, askStanding, useTogether } from "./cloud-together";
 import { cn } from "../ui/cn";
+import { CodeWords } from "../ui/CodeWords";
 import { haptic } from "../ui/haptics";
 import { HarnessLogo } from "../ui/HarnessLogo";
 import { useColors } from "../ui/mode";
 import { arrive, confirm, ease } from "../ui/motion";
 import { WorkingMark } from "../ui/StateMark";
 import { Text, TextInput } from "../ui/Text";
+import { FoldBody, RowChevron, useFold } from "./fold";
+import { HeldWords } from "./held-words";
+import { toneLineHeight } from "./markdown-style";
 import { ImageTile } from "./images";
 import { ActivityRow } from "./tools";
+import { TranscriptPressable } from "./TranscriptPressable";
 import { useVoice } from "./voices";
 import { ToolCard } from "./work-cards";
 
@@ -158,7 +163,7 @@ export function ApprovalCard({ block, runId }: { block: ApprovalBlock; runId: st
   // Three answers cut "Allow for this run" short in a row at any phone's width; two fit side by side from 420 pt.
   const stacked = !block.onceOnly || width < 420;
   return (
-    <View className="gap-3 rounded-2xl bg-surface p-4">
+    <View className="gap-3 rounded-xl bg-plane-fill p-4">
       <View className="flex-row items-start gap-3">
         <View className="size-9 items-center justify-center rounded-md bg-key">
           <Icon size={16} className="text-ink-3" />
@@ -188,11 +193,11 @@ function askHint(questions: Question[]): string {
 type OptionState = "open" | "picked" | "chosen" | "dropped";
 
 /** The check on a picked or chosen option, landing with an overshoot when picked here and now. */
-function OptionCheck({ chosen, asked }: { chosen: boolean; asked: boolean }) {
+function OptionCheck({ asked }: { asked: boolean }) {
   const still = useReducedMotion();
   return (
     <Animated.View style={asked && !still ? confirm : undefined}>
-      <Check size={16} className={chosen ? "text-accent-fg" : "text-ink"} />
+      <Check size={16} className="text-ink" />
     </Animated.View>
   );
 }
@@ -205,23 +210,28 @@ function optionRole(settled: boolean, multi: boolean): "text" | "checkbox" | "ra
 
 /**
  * One option as a 44 pt r12 row. Picking it marks it with a check that lands with an overshoot; once the answer is
- * sent the chosen rows take the ink pill and the rest step back, one after another. A card that was already answered
- * when it mounted (`asked` false) shows its check at once.
+ * sent the chosen rows lift to the surface inside an ink ring, as the desktop's do, and the rest step back by their
+ * words alone, one after another. A card that was already answered when it mounted (`asked` false) shows its check at once.
  */
 function Option(props: { option: { label: string; description: string }; state: OptionState; index: number; asked: boolean; multi: boolean; onPress: () => void }) {
   const { option, state, index, asked, multi, onPress } = props;
   const palette = useColors();
   const still = useReducedMotion();
-  const background = { open: palette["surface-2"], picked: palette["surface-3"], chosen: palette.accent, dropped: palette["surface-2"] }[state];
+  const background = { open: palette.key, picked: palette["surface-3"], chosen: palette.surface, dropped: "transparent" }[state];
   const chosen = state === "chosen";
-  const settled = chosen || state === "dropped";
+  const dropped = state === "dropped";
+  const settled = chosen || dropped;
   return (
     <Animated.View
       style={{
         backgroundColor: background,
-        opacity: state === "dropped" ? 0.4 : 1,
+        // Every state keeps the ring's width, so the chosen one's ink edge moves nothing.
+        borderWidth: 1.5,
+        borderColor: chosen ? palette.ink : "transparent",
         borderRadius: 12,
-        ...(still ? {} : { transitionProperty: ["backgroundColor", "opacity"], transitionDuration: 220, transitionDelay: state === "dropped" ? index * 40 : 0, transitionTimingFunction: ease.out }),
+        ...(still
+          ? {}
+          : { transitionProperty: ["backgroundColor", "borderColor"], transitionDuration: 220, transitionDelay: state === "dropped" ? index * 40 : 0, transitionTimingFunction: ease.out }),
       }}
     >
       <Pressable
@@ -232,35 +242,64 @@ function Option(props: { option: { label: string; description: string }; state: 
         className="min-h-touch flex-row items-center gap-2.5 p-3"
       >
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className={cn("leading-4", chosen && "text-accent-fg")}>{option.label}</Text>
-          {option.description ? <Text className={cn("text-xs text-ink-3", chosen && "text-accent-fg")}>{option.description}</Text> : null}
+          <Text className={cn("leading-4", dropped && "text-ink-3")}>
+            <CodeWords text={option.label} ink={dropped ? "words" : "code"} />
+          </Text>
+          {option.description ? (
+            <Text className={cn("text-xs text-ink-3", dropped && "text-ink-4")}>
+              <CodeWords text={option.description} size="xs" ink="words" />
+            </Text>
+          ) : null}
         </View>
-        {state === "picked" || chosen ? <OptionCheck chosen={chosen} asked={asked} /> : null}
+        {state === "picked" || chosen ? <OptionCheck asked={asked} /> : null}
       </Pressable>
     </Animated.View>
   );
 }
 
-/** The foot swaps in place: a hint with Decline and Answer while it waits, then where the answer went. */
-function QuestionFoot(props: { decided: string | undefined; asked: boolean; agent: string | null; hint: string; ready: boolean; pending: boolean; onDecline: () => void; onAnswer: () => void }) {
+/** An answer typed in, as the desktop's: on the surface inside the chosen option's ink ring. */
+function TypedAnswer({ text }: { text: string }) {
+  const palette = useColors();
+  return (
+    <View className="rounded-lg bg-surface px-3 py-3.5" style={{ borderWidth: 1.5, borderColor: palette.ink }}>
+      <Text className="leading-4">{text}</Text>
+    </View>
+  );
+}
+
+/**
+ * The foot swaps in place: a hint with Decline and Answer while it waits, then where the answer went. Who asked is said
+ * here once, by `mark`, so every question and option keeps the card's one left edge.
+ */
+function QuestionFoot(props: {
+  decided: string | undefined;
+  asked: boolean;
+  agent: string | null;
+  mark: ReactNode;
+  hint: string;
+  ready: boolean;
+  pending: boolean;
+  onDecline: () => void;
+  onAnswer: () => void;
+}) {
   const still = useReducedMotion();
   if (props.decided)
     return (
-      <Animated.View style={props.asked && !still ? arrive : undefined}>
-        <Text accessibilityRole="text" className="text-xs leading-4 text-ink-4">
-          {props.decided === "deny" ? "Declined" : `Sent to ${props.agent ?? "the agent"}`}
-        </Text>
+      <Animated.View accessibilityRole="text" className="min-h-4 flex-row items-center gap-1.5" style={props.asked && !still ? arrive : undefined}>
+        {props.decided === "deny" ? null : props.mark}
+        <Text className="text-xs leading-4 text-ink-4">{props.decided === "deny" ? "Declined" : `Sent to ${props.agent ?? "the agent"}`}</Text>
       </Animated.View>
     );
   return (
     <View className="flex-row items-center gap-1.5">
+      {props.mark}
       <Text className="min-w-0 flex-1 text-xs leading-4 text-ink-4">{props.hint}</Text>
       <Pressable
         accessibilityRole="button"
         disabled={props.pending}
         onPress={props.onDecline}
         hitSlop={{ top: 4, bottom: 4 }}
-        className="h-control-xl justify-center rounded-full px-3.5 active:bg-surface-2"
+        className="h-control-xl justify-center rounded-full px-3.5 active:bg-key"
       >
         <Text>Decline</Text>
       </Pressable>
@@ -319,13 +358,12 @@ export function QuestionCard({ block, runId }: { block: ApprovalBlock; runId: st
   };
 
   return (
-    <View ref={revealField.card} onLayout={revealField.onCardLayout} className="gap-3 rounded-3xl bg-surface p-4">
-      {questions.map((q, i) => (
+    <View ref={revealField.card} onLayout={revealField.onCardLayout} className="gap-3 rounded-xl bg-plane-fill p-4">
+      {questions.map((q) => (
         <View key={q.key} className="gap-3">
-          <View className="flex-row items-center gap-2">
-            {i === 0 && voice ? <HarnessLogo agent={voice.agent} size={14} /> : null}
-            <Text className="min-w-0 flex-1 text-md leading-5">{q.question || q.header}</Text>
-          </View>
+          <Text className="text-md">
+            <CodeWords text={q.question || q.header} size="md" />
+          </Text>
           <View className="gap-1">
             {q.options?.map((option, index) => (
               <Option key={option.label} option={option} index={index} asked={asked} multi={Boolean(q.multi)} state={stateOf(q, option.label)} onPress={() => toggle(q, option.label)} />
@@ -350,11 +388,7 @@ export function QuestionCard({ block, runId }: { block: ApprovalBlock; runId: st
             {decided && decided !== "deny"
               ? (block.answers?.[q.key] ?? [])
                   .filter((value) => !q.options?.some((option) => option.label === value))
-                  .map((value, index) => (
-                    <View key={index} className="rounded-lg bg-accent px-3 py-3.5">
-                      <Text className="leading-4 text-accent-fg">{q.secret ? "Answer hidden" : value}</Text>
-                    </View>
-                  ))
+                  .map((value, index) => <TypedAnswer key={index} text={q.secret ? "Answer hidden" : value} />)
               : null}
           </View>
         </View>
@@ -363,6 +397,7 @@ export function QuestionCard({ block, runId }: { block: ApprovalBlock; runId: st
         decided={decided}
         asked={asked}
         agent={voice && isHarnessId(voice.agent) ? harnessShortName(voice.agent) : null}
+        mark={voice ? <HarnessLogo agent={voice.agent} size={12} /> : null}
         hint={resolve.error ?? resolve.standing.line ?? askHint(questions)}
         ready={complete && !resolve.pending && resolve.standing.answer}
         pending={resolve.pending}
@@ -373,10 +408,10 @@ export function QuestionCard({ block, runId }: { block: ApprovalBlock; runId: st
   );
 }
 
-/** A failure the person has to act on, in the bad tone. */
+/** A failure the person has to act on: a piece like a notice, its red kept to its mark, as the desktop's. */
 function ErrorCard({ text }: { text: string }) {
   return (
-    <View className="flex-row items-start gap-2.5 rounded-xl bg-bad-soft px-4 py-3">
+    <View className="flex-row items-start gap-2.5 rounded-xl bg-plane-fill px-4 py-3">
       <View className="mt-0.5">
         <AlertCircle size={16} className="text-bad" />
       </View>
@@ -387,24 +422,50 @@ function ErrorCard({ text }: { text: string }) {
   );
 }
 
-function imageWords(status: string): string {
-  if (status === "running") return "Creating image";
-  if (status === "success") return "Created image";
-  return "Image failed";
+/** The words a picture was drawn from, behind a quiet line that opens them. */
+function ImagePrompt({ id, prompt }: { id: string; prompt: string }) {
+  const fold = useFold(`prompt:${id}`, false);
+  return (
+    <View>
+      <TranscriptPressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: fold.shown }}
+        onPress={fold.toggle}
+        hitSlop={12}
+        className="flex-row items-center gap-1 self-start active:opacity-60"
+      >
+        <Text className={cn("text-sm leading-5 text-ink-4", fold.shown && "text-ink-2")}>Image prompt</Text>
+        <RowChevron open={fold.shown} />
+      </TranscriptPressable>
+      {fold.open ? (
+        <FoldBody fold={fold} className="pt-1">
+          <HeldWords id={`prompt:${id}`} lines={7} lineHeight={toneLineHeight("brief")} on="bg" more="Show the whole prompt">
+            <Text prose selectable className="leading-5.5 text-ink-3">
+              {prompt}
+            </Text>
+          </HeldWords>
+        </FoldBody>
+      ) : null}
+    </View>
+  );
 }
 
-/** An image the agent made: a status line, then the image once it is saved on the Mac. */
+/** An image the agent made: a status line, then the image once it is saved on the Mac, and the words it was drawn from. */
 function ImageGeneration({ block, runId }: { block: Extract<Block, { kind: "activity" }>; runId: string }) {
   const running = block.status === "running";
+  const prompt = imagePrompt(block);
   return (
-    <View className="gap-2">
-      <View className="min-h-control-md flex-row items-center gap-2">
-        <ImageIcon size={14} className="text-ink-4" />
-        <Text className="text-ink-4">{imageWords(block.status)}</Text>
-        {running ? <WorkingMark size={14} /> : null}
-      </View>
+    <View className="gap-1.5">
+      {/* A finished picture needs no caption over it; the label says only that one is coming or failed. */}
+      {block.status === "success" ? null : (
+        <View className="min-h-control-md flex-row items-center gap-2">
+          <Text className="text-sm text-ink-4">{imageGenerationWords(block.status)}</Text>
+          {running ? <WorkingMark size={14} /> : null}
+        </View>
+      )}
       {block.status === "success" && block.imagePath ? <ImageTile asset={{ kind: "activity", runId: block.runId ?? runId, activityId: activityIdOf(block.id) }} label="Generated image" /> : null}
       {block.status === "error" && block.text ? <Text className="text-sm text-bad">{block.text}</Text> : null}
+      {prompt ? <ImagePrompt id={block.id} prompt={prompt} /> : null}
     </View>
   );
 }

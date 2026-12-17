@@ -12,6 +12,7 @@ import {
   supportsSkillLists,
   supportsSubthreadStarts,
   supportsCommitReads,
+  supportsStartIds,
   supportsTaskDetails,
   supportsTaskWork,
 } from "@openorc/protocol";
@@ -69,6 +70,12 @@ export const OLDER_MAC_BOARD = "Update OpenOrc on your Mac to see its board’s 
 export const OLDER_MAC_COMMITS = "Update OpenOrc on your Mac to open commits here.";
 export const OLDER_MAC_SUBTHREADS = "Update OpenOrc on your Mac to start subthreads from your phone.";
 export const OLDER_MAC_CLOUD = "Update OpenOrc on your Mac to see OpenOrc Cloud here.";
+const OLDER_MAC_DELIVERY = "Update OpenOrc on your Mac to confirm messages sent from here.";
+/** Whether a message arrived, as an older Mac says it: it keeps no record a phone can ask, so it cannot say. */
+export const unconfirmable = (error: unknown): null => {
+  if (error instanceof Error && error.message === OLDER_MAC_DELIVERY) return null;
+  throw error;
+};
 
 /** What a Mac answers for a method it does not have for phones: an older Mac, for one added since. */
 export const NOT_FROM_PHONE = "This is not available from a phone.";
@@ -86,6 +93,7 @@ const gated: Partial<Record<RpcMethod, Gate>> = {
   "tasks.refine.stop": { supports: supportsTaskWork, refusal: OLDER_MAC_TASK_WORK },
   "tasks.refine.dismiss": { supports: supportsTaskWork, refusal: OLDER_MAC_TASK_WORK },
   "board.columns": { supports: supportsBoardColumns, refusal: OLDER_MAC_BOARD },
+  "runs.delivery": { supports: supportsStartIds, refusal: OLDER_MAC_DELIVERY },
   "git.threadCommit": { supports: supportsCommitReads, refusal: OLDER_MAC_COMMITS },
   "review.threadCommitChanges": { supports: supportsCommitReads, refusal: OLDER_MAC_COMMITS },
   "review.threadCommitFileDiff": { supports: supportsCommitReads, refusal: OLDER_MAC_COMMITS },

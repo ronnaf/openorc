@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 it("opens AGENTS.md first and saves an edit with the version it started from", () => {
-  render(<InstructionsPanel threadId="t1" />);
+  render(<InstructionsPanel of={{ threadId: "t1" }} />);
   expect(screen.getAllByRole("radio").map((option) => option.textContent)).toEqual(["AGENTS.md", "CLAUDE.md", "Personal"]);
   const editor = screen.getByRole("textbox", { name: "AGENTS.md" });
   const save = screen.getByRole("button", { name: "Save" });
@@ -35,7 +35,7 @@ it("opens AGENTS.md first and saves an edit with the version it started from", (
 });
 
 it("keeps a draft per file and names a missing file instead of showing it empty", () => {
-  render(<InstructionsPanel threadId="t1" />);
+  render(<InstructionsPanel of={{ threadId: "t1" }} />);
   fireEvent.change(screen.getByRole("textbox", { name: "AGENTS.md" }), { target: { value: "Draft\n" } });
   fireEvent.click(screen.getByRole("radio", { name: "CLAUDE.md" }));
   expect(screen.getByRole("textbox", { name: "CLAUDE.md" }).getAttribute("placeholder")).toBe("No CLAUDE.md yet");
@@ -45,11 +45,19 @@ it("keeps a draft per file and names a missing file instead of showing it empty"
 
 it("asks before saving over a file that changed after editing began", () => {
   localStorage.setItem("openorc.draft.instructions./repo/AGENTS.md", JSON.stringify({ content: "Mine\n", version: "v1" }));
-  render(<InstructionsPanel threadId="t1" />);
+  render(<InstructionsPanel of={{ threadId: "t1" }} />);
   expect(screen.getByText("AGENTS.md changed after you started editing.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
 
   fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mutate).toHaveBeenCalledWith({ threadId: "t1", path: "/repo/AGENTS.md", content: "Mine\n", version: "v2" }, expect.anything());
+});
+
+it("saves for a thread not started yet with the project and agent its files were read for", () => {
+  const of = { threadId: null, project: { kind: "project" as const, id: "p1" }, agent: "claude" as const, claudeAccountId: "work" };
+  render(<InstructionsPanel of={of} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "AGENTS.md" }), { target: { value: "Use pnpm. Run tests first.\n" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(mutate).toHaveBeenCalledWith({ ...of, path: "/repo/AGENTS.md", content: "Use pnpm. Run tests first.\n", version: "v2" }, expect.anything());
 });

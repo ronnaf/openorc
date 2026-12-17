@@ -134,8 +134,24 @@ export class PersonNode extends MarkNode<"person"> {
   }
 }
 
+/** A link to a canvas or a layer on it, as Copy link puts it: the message carries the link, the draft shows its name. */
+export class CanvasLinkNode extends MarkNode<"canvas"> {
+  static override getType() {
+    return "composer-canvas-link";
+  }
+  static override clone(node: CanvasLinkNode) {
+    return new CanvasLinkNode(node.__text, node.__mark, node.__key);
+  }
+  static override importJSON(json: SerializedMark) {
+    return $applyNodeReplacement(new CanvasLinkNode(json.text, json.mark as Extract<Mark, { kind: "canvas" }>));
+  }
+  constructor(text = "", mark: Extract<Mark, { kind: "canvas" }> = { kind: "canvas", canvasId: "", layerId: null, name: "" }, key?: NodeKey) {
+    super(text, mark, key);
+  }
+}
+
 /** Every node a composer draft holds besides words and line breaks. */
-export const MARK_NODES = [SkillNode, ConnectorNode, MemberNode, FileNode, PersonNode];
+export const MARK_NODES = [SkillNode, ConnectorNode, MemberNode, FileNode, PersonNode, CanvasLinkNode];
 
 /** The node for a marked run, of the class its kind names. */
 export function $createMarkNode(text: string, mark: Mark): LexicalNode {
@@ -150,6 +166,8 @@ export function $createMarkNode(text: string, mark: Mark): LexicalNode {
       return $applyNodeReplacement(new FileNode(text, mark));
     case "person":
       return $applyNodeReplacement(new PersonNode(text, mark));
+    case "canvas":
+      return $applyNodeReplacement(new CanvasLinkNode(text, mark));
   }
 }
 

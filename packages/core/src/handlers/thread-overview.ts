@@ -43,9 +43,9 @@ export function createThreadOverviewHandlers({
       invalidate([`threadpr:${id}`]);
       return null;
     },
-    "threads.pullRequestMerge": async ({ id }) => {
+    "threads.pullRequestMerge": async ({ id, headSha }) => {
       const { thread, project } = threadAndProject(db, id);
-      await review.mergeThreadPr(thread, project);
+      await review.mergeThreadPr(thread, project, headSha);
       invalidate([`threadpr:${id}`]);
       return null;
     },

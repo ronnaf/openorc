@@ -383,15 +383,6 @@
       }
     },
     {
-      "id": "shadercn",
-      "input": "licenses/shadercn-MIT.txt",
-      "source": "https://github.com/shadcn-labs/shadercn/blob/edf7412ac6f7b377b695ca2b2d14535a3be85d44/LICENSE",
-      "sha256": "6ce0c2dc1b054d7f63b7613da7816424be95555f71a09aa4639e8519e612d717",
-      "desktop": {
-        "resource": "licenses/shadercn-MIT.txt"
-      }
-    },
-    {
       "id": "t3code",
       "input": "licenses/t3code-MIT.txt",
       "source": "https://github.com/pingdotgg/t3code/blob/0a3b561bc0901d8fa47e430fc9d8593918cde978/LICENSE",

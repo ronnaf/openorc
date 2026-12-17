@@ -47,6 +47,12 @@ function identity(pid: number): string | null {
     throw new Error(`Could not verify agent process ${pid}. New work is blocked until process ownership can be checked.`, { cause: error });
   }
 }
+/** This process's start time never changes, so every launch's receipt reuses the first read of it. */
+let own: string | null = null;
+function ownIdentity(): string | null {
+  own ??= identity(process.pid);
+  return own;
+}
 function exists(pid: number): boolean {
   try {
     process.kill(-pid, 0);
@@ -92,7 +98,7 @@ export function spawnAgentProcess(binary: string, args: string[], options: Launc
   try {
     if (!proc.pid) throw new Error("Could not start the agent process gate.");
     const started = identity(proc.pid),
-      ownerStarted = identity(process.pid);
+      ownerStarted = ownIdentity();
     if (!started || !ownerStarted) throw new Error("Could not identify the agent process before launch.");
     const receipt: ProcessReceipt = { pid: proc.pid, started, owner: process.pid, ownerStarted };
     const fd = openSync(file, "wx", 0o600);

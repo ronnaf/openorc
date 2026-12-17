@@ -108,6 +108,7 @@ export const Mic = icon(
 export const X = icon("X", <path d="m6 6 12 12 M18 6 6 18" />);
 export const Check = icon("Check", <path d="m5 12 4.5 4.5L19 7" />);
 export const ChevronDown = icon("ChevronDown", <path d="m6 9 6 6 6-6" />);
+export const ChevronUp = icon("ChevronUp", <path d="m6 15 6-6 6 6" />);
 export const ChevronRight = icon("ChevronRight", <path d="m9 6 6 6-6 6" />);
 export const Hash = icon("Hash", <path d="m10 3-3 18m10-18-3 18M4 8h16M3 16h16" />);
 export const Lock = icon(
@@ -175,6 +176,17 @@ export const MoreVertical = icon(
 export const Play = icon("Play", <path d="M7 4.5 20 12 7 19.5Z" />);
 export const Pause = icon("Pause", <path d="M8 5v14 M16 5v14" />);
 export const Square = icon("Square", frame);
+export const Circle = icon("Circle", <circle cx="12" cy="12" r="8.5" />);
+/** A board and a shape on it: the Canvas tool. */
+export const Canvas = icon(
+  "Canvas",
+  <>
+    <rect x="3.5" y="10.5" width="10" height="10" rx="3.5" />
+    <circle cx="16" cy="8" r="4.5" />
+  </>,
+);
+/** The arrow that picks and moves layers on a canvas. */
+export const Pointer = icon("Pointer", <path d="M5.5 4.5 10 19l2.4-6.6L19 10Z" />);
 export const SquarePlus = icon(
   "SquarePlus",
   <>

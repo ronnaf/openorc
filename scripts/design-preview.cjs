@@ -11,8 +11,6 @@ async function main() {
   const { createServer } = await import(require.resolve("vite", { paths: [desktop] }));
   const { default: react } = await import(require.resolve("@vitejs/plugin-react", { paths: [desktop] }));
   const { default: tailwind } = await import(require.resolve("@tailwindcss/vite", { paths: [desktop] }));
-  const typegpuModule = (await import(require.resolve("unplugin-typegpu/vite", { paths: [desktop] }))).default;
-  const typegpu = typeof typegpuModule === "function" ? typegpuModule : typegpuModule.default;
   const server = await createServer({
     configFile: false,
     root: desktop,
@@ -21,7 +19,6 @@ async function main() {
     plugins: [
       react(),
       tailwind(),
-      typegpu(),
       {
         name: "openorc-design-preview",
         configureServer(server) {

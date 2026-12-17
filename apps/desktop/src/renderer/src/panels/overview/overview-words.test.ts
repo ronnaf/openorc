@@ -11,6 +11,7 @@ const pull = (patch: Partial<ThreadPullRequest> = {}): ThreadPullRequest => ({
   reviewDecision: null,
   checks: { total: 6, failed: [], running: 0 },
   autoMerge: false,
+  headSha: "c".repeat(40),
   ...patch,
 });
 

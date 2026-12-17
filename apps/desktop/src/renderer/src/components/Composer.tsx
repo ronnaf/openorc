@@ -201,8 +201,8 @@ export interface ComposerProps {
   /** The person is about to write: they focused the message or started one. */
   onReady?: ((why?: "focus" | "words") => void) | undefined;
   size?: "md" | "lg";
-  /** The landing screen draws the roomier composer, with no Commit chip. A small chat keeps only attach and send. */
-  presentation?: "conversation" | "new-thread" | "small";
+  /** The landing screen draws the roomier composer, with no Commit chip. */
+  presentation?: "conversation" | "new-thread";
   error?: string | null;
   /** What the agent waits on the person for, docked at the top of the composer; the first shows. */
   asks?: WaitingAsk[];
@@ -419,12 +419,8 @@ export function Composer(props: ComposerProps) {
           <div className="composer-tools">
             <ComposerAddMenu onFiles={(chosen) => void addFiles(chosen)} attachmentsBlocked={files.blocked} offers={addOffers(props)} lists={lists} onInsertTask={props.onInsertTask} />
             {composerDestination(props)}
-            {props.presentation === "small" ? null : (
-              <>
-                {composerModelControl(props)}
-                {composerModeControl(props)}
-              </>
-            )}
+            {composerModelControl(props)}
+            {composerModeControl(props)}
           </div>
           <div className="composer-end">
             {activityLabel ? (
@@ -433,7 +429,7 @@ export function Composer(props: ComposerProps) {
               </span>
             ) : null}
             <ComposerAside {...props} folded={Boolean(dictation.phase)} />
-            {props.presentation === "small" ? null : <ComposerDictation dictation={dictation} />}
+            <ComposerDictation dictation={dictation} />
             <ComposerSendCluster
               cluster={cluster}
               quiet={Boolean(dictation.phase)}

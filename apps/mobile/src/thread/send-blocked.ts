@@ -1,5 +1,5 @@
-import { conversationSendDisabledReason } from "@openorc/client";
-import { movingHold, type ThreadSummary } from "@openorc/protocol";
+import { conversationSendDisabledReason, type ConversationClaudeAccounts } from "@openorc/client";
+import { movingHold, type AgentKind, type ThreadSummary } from "@openorc/protocol";
 import { threadLinkReason } from "../connection/link-reason";
 import type { LinkState } from "../connection/manager";
 
@@ -9,10 +9,11 @@ import type { LinkState } from "../connection/manager";
  */
 export function sendBlocked(
   link: LinkState,
-  settings: { permissionReady: boolean; choice: unknown },
+  settings: { permissionReady: boolean; choice: { agent: AgentKind } | null | undefined },
   runs: { isLoading: boolean; error: unknown },
   thread: ThreadSummary | null,
   ownCloud: boolean,
+  claudeAccounts?: ConversationClaudeAccounts,
 ): string | null {
   return (
     movingHold(thread?.moving, link.kind === "unpaired" ? "" : link.mac.name) ??
@@ -23,6 +24,8 @@ export function sendBlocked(
       historyFailed: Boolean(runs.error),
       hasModel: Boolean(settings.choice),
       thread,
+      agent: settings.choice?.agent,
+      claudeAccounts,
     })
   );
 }

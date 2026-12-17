@@ -20,7 +20,7 @@ export class AgentUpdateGate {
     return () => {
       if (this.replacing.get(id) !== settled) return;
       this.replacing.delete(id);
-      this.generations.set(id, this.generation(id) + 1);
+      this.advance(id);
       settle();
     };
   }
@@ -38,6 +38,11 @@ export class AgentUpdateGate {
   /** Advances each time a replacement of `agent` ends. A process launched under an earlier one may run the old version. */
   generation(agent: string): number {
     return this.generations.get(agent) ?? 0;
+  }
+
+  /** Marks every process of `agent` running now as launched on what it no longer starts with, without holding launches. */
+  advance(agent: HarnessId): void {
+    this.generations.set(agent, this.generation(agent) + 1);
   }
 
   get any(): boolean {

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { highlightCode } from "@lezer/highlight";
-import { syntaxColors } from "../../lib/syntax-colors";
-import { highlight, syntaxVariables } from "./theme";
+import type { DiffRow } from "@openorc/client";
+import { DiffRows } from "../DiffRows";
+import { highlight } from "./theme";
 import "./excerpt.css";
 
 type Token = { text: string; classes: string };
@@ -15,16 +16,12 @@ const KEPT = 6;
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 let styled = false;
-/** Excerpts live outside any editor, so they mount the editor's syntax classes and colors themselves. */
+/** Excerpts live outside any editor, so they mount the editor's syntax classes themselves. */
 function mountStyles(): void {
   if (styled) return;
   styled = true;
-  const variables = (colors: Record<string, string>) =>
-    Object.entries(syntaxVariables(colors))
-      .map(([name, value]) => `${name}:${value}`)
-      .join(";");
   const style = document.createElement("style");
-  style.textContent = `${highlight.module?.getRules() ?? ""}\n.code-excerpt{${variables(syntaxColors.light)}}\n.dark .code-excerpt{${variables(syntaxColors.dark)}}`;
+  style.textContent = highlight.module?.getRules() ?? "";
   document.head.append(style);
 }
 
@@ -95,4 +92,11 @@ export function CodeExcerpt({ text, path, start, end, wrap }: { text: string; pa
       ))}
     </pre>
   );
+}
+
+/** An edit's diff rows, highlighted in the editor's colors as lines of the file they belong to. */
+export function DiffExcerpt({ hunks, path }: { hunks: DiffRow[][]; path: string }) {
+  const text = useMemo(() => hunks.flatMap((hunk) => hunk.map((row) => row.text)).join("\n"), [hunks]);
+  const tokens = useHighlighted(text, path);
+  return <DiffRows hunks={hunks} tokens={tokens} />;
 }

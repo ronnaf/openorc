@@ -69,6 +69,26 @@ export function redact(text: string): RedactResult {
   return { text: out, redacted: hit.size > 0, rules: [...hit] };
 }
 
+/**
+ * The original of `redacted`, read back from `source`, a copy that kept its secrets: on its own, or among other parts
+ * each set off by a blank line, as a prompt that carries notes along with the message. Null when no part of `source`
+ * redacts to `redacted`. Each placeholder takes the shortest secret after it that lets the rest follow, found with plain
+ * searches, so a message of any length is read back in one pass from each place it could start.
+ */
+export function unredact(redacted: string, source: string): string | null {
+  const text = `\n\n${source}\n\n`;
+  const [head = "", ...rest] = `\n\n${redacted}\n\n`.split(/\[redacted:[\w-]+\]/);
+  for (let start = text.indexOf(head); start >= 0; start = text.indexOf(head, start + 1)) {
+    const end = rest.reduce((after, part) => {
+      const at = after < 0 ? -1 : text.indexOf(part, after + 1);
+      return at < 0 ? -1 : at + part.length;
+    }, start + head.length);
+    const found = end < 0 ? null : text.slice(start + 2, end - 2);
+    if (found !== null && redact(found).text === redacted) return found;
+  }
+  return null;
+}
+
 export interface RedactValueResult<T> {
   value: T;
   redacted: boolean;

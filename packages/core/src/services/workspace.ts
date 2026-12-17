@@ -1,6 +1,6 @@
 import { stopProcess, waitForProcessGroup } from "@openorc/agents";
 import { audit, retiredTeams, tasks, threads, type Db } from "@openorc/db";
-import { diskUsage, emptyTree, fetch, git, repoInfo, revParse, worktree } from "@openorc/git";
+import { diskUsage, emptyTree, fetch, git, headBranch, headCommit, revParse, worktree } from "@openorc/git";
 import { WORKSPACE_ID, type BranchLoss, type Project, type RemovalImpact, type Task, type Thread, type WorkspaceMode } from "@openorc/protocol";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,7 +8,7 @@ import { access, copyFile, glob, lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Logger } from "../transport.js";
 import { checkoutBranch } from "./checkout-branch.js";
-import { assertCanBranch, projectGit } from "./project-git.js";
+import { assertCanBranch, hasGit, projectGit } from "./project-git.js";
 import { inUnvettedCopy } from "./review-copies.js";
 import { assertSafeParentPath } from "./safe-parent-path.js";
 import { workspaceWriters, type WorkspaceLease, type WorkspaceWriters } from "./workspace-writers.js";
@@ -36,9 +36,18 @@ export function assertLossAccepted(loss: RemovalImpact, accepted: BranchLoss | u
  * commit never replaces. Tasks keep HEAD alone: their commit list and base need a commit.
  */
 async function checkoutStart(project: Project): Promise<{ headSha: string | null; start: string; branch: string | null }> {
-  if ((await projectGit(project)) === "none") return { headSha: null, start: await emptyTree(project.rootPath), branch: null };
-  const info = await repoInfo(project.rootPath);
-  return { headSha: info.headSha, start: info.headSha ?? (await emptyTree(project.rootPath)), branch: info.branch };
+  // A thread's start waits on these reads, so they run together. They only read, so HEAD and its branch can be asked
+  // before git says the folder is a repository of its own; they count only when it is.
+  const [repository, head, branch] = await Promise.allSettled([hasGit(project), headCommit(project.rootPath), headBranch(project.rootPath)]);
+  if (!settled(repository)) return { headSha: null, start: await emptyTree(project.rootPath), branch: null };
+  const headSha = settled(head);
+  return { headSha, start: headSha ?? (await emptyTree(project.rootPath)), branch: settled(branch) };
+}
+
+/** A settled read's value, or its error thrown. */
+function settled<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === "rejected") throw result.reason;
+  return result.value;
 }
 
 /**
@@ -251,7 +260,7 @@ export class WorkspaceService {
 
   /** A thread in the checkout works on whatever branch the checkout is on now, so each turn records that branch, not the one it started on. */
   private async followCheckout(thread: Thread, project: Project): Promise<Thread> {
-    const branch = (await projectGit(project)) === "none" ? null : await checkoutBranch(project.rootPath);
+    const branch = (await hasGit(project)) ? await checkoutBranch(project.rootPath) : null;
     this.assertOpen();
     return branch === thread.branch ? thread : threads.update(this.db, thread.id, { branch });
   }

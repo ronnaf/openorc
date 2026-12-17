@@ -167,10 +167,10 @@ export class TaskRefineService {
   private async run(refine: TaskRefine, task: Task, { earlier, resumeRunId, edited, claudeAccountId }: RunOptions) {
     try {
       const project = projects.get(this.db, task.projectId)!;
-      const folder = await taskSideRunFolder(this.db, task, project);
+      const { folder, thread } = await taskSideRunFolder(this.db, task, project);
       const images = await new AttachmentService(this.dataDir).forTask(task.spec ?? "");
       await this.runService.start({
-        scope: { task: null, thread: null, comment: { id: refine.id, task, ...(resumeRunId ? { resumeRunId } : {}), refine: true } },
+        scope: { task: null, thread: null, comment: { id: refine.id, task, ...(resumeRunId ? { resumeRunId } : {}), refine: true, readsIn: thread } },
         project: { ...project, rootPath: folder },
         ...refine.recipient,
         effort: refine.recipient.effort ?? undefined,

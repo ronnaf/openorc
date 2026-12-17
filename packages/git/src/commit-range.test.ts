@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { git } from "./exec.js";
-import { commitPage } from "./github.js";
+import { commitPage } from "./pull-request-source.js";
 import { commitNamed, commitPatch, commitRange, onRemote } from "./repo.js";
 
 let root: string;

@@ -1,5 +1,5 @@
-import { composerActivity, conversationPlaceholder, type ClientState } from "@openorc/client";
-import type { ThreadSummary } from "@openorc/protocol";
+import { composerActivity, conversationAccountRemoved, conversationPlaceholder, type ClientState, type ConversationClaudeAccounts } from "@openorc/client";
+import { placeOf, type FileScope, type ThreadSummary } from "@openorc/protocol";
 import { useImperativeHandle, useState, type Ref } from "react";
 import { Pressable, View, type LayoutChangeEvent } from "react-native";
 import { FootFade } from "../ui/ScrollFade";
@@ -42,6 +42,8 @@ export interface ComposerProps extends Omit<ComposerInput, "threadId" | "notes">
    */
   to?: string;
   handle?: Ref<ComposerHandle>;
+  /** The Mac's Claude accounts, once listed, for a conversation whose next message goes to Claude there. */
+  claudeAccounts?: ConversationClaudeAccounts;
 }
 
 /** What holds the composer back, in words: a failure in red, else why its send is dimmed. */
@@ -64,6 +66,12 @@ function promptPlaceholder(to: string | undefined, phone: boolean, input: Pick<C
   if (to) return `Message ${to}`;
   if (phone && !input.working) return "Message OpenOrc";
   return conversationPlaceholder({ firstTaskRun: false, working: input.working, canSteer: input.canSteer, agent: settings.choice?.agent ?? thread.agent });
+}
+
+/** Whose skills the composer offers. Claude's are read as the conversation's account, so not before that account is known, nor once it was removed. */
+function skillScope(thread: ThreadSummary, settings: Settings, claudeAccounts: ConversationClaudeAccounts | undefined): FileScope | null {
+  const accountless = settings.choice?.agent === "claude" && !placeOf(thread).elsewhere && (!claudeAccounts || conversationAccountRemoved(thread, claudeAccounts.listed));
+  return accountless ? null : { kind: "thread", id: thread.id };
 }
 
 function SecondaryActions({ composer, companion, threadId }: { composer: ReturnType<typeof useComposer>; companion: boolean; threadId: string }) {
@@ -104,7 +112,7 @@ function SecondaryActions({ composer, companion, threadId }: { composer: ReturnT
  * bar of attach, model and mode on the left, and activity, Queue, Stop and the send pill on the right. What a send does
  * (into the turn, after it, the warm process or a new one) is the desktop's send tree.
  */
-export function Composer({ thread, settings, generatingImage, onLayout, to, handle, ...input }: ComposerProps) {
+export function Composer({ thread, settings, generatingImage, onLayout, to, handle, claudeAccounts, ...input }: ComposerProps) {
   const insets = useSafeAreaInsets();
   const phone = !useSplit();
   const notes = useComposerNotes(thread);
@@ -131,7 +139,7 @@ export function Composer({ thread, settings, generatingImage, onLayout, to, hand
             activity={activity}
             primaryAction={<SendButton state={primary} disabled={!primaryEnabled} onPress={primary === "stop" ? composer.primary : send} onDimPress={composer.explainDim} />}
             composerId={thread.id}
-            skillScope={{ kind: "thread", id: thread.id }}
+            skillScope={skillScope(thread, settings, claudeAccounts)}
             settings={settings}
             draft={composer.draft}
             uploading={composer.uploading}

@@ -8,7 +8,7 @@ The before-pack hook also avoids shipping original copies of libraries already c
 
 Before copying, an AST audit checks imports in the compiled main, preload, and renderer files. A new uncovered external import or nonliteral `require`/dynamic import stops packaging for review. When changing runtime imports, update the runtime roots if needed and rerun the packaged checks. The copy fixtures cover scoped and nested dependencies, notice preservation, unchanged development files, and the shared native/source-map exclusions.
 
-Node WebGPU bindings (`webgpu/dist/*.dawn.node`) are excluded for every target. The orb renderer imports the browser entrypoint of `vgpu`, which uses Electron's built-in `navigator.gpu`; the app does not use `vgpu/node`. The browser animation code, Electron graphics engine, installed development dependencies, and package metadata/notices remain intact. The release inventory check rejects Node WebGPU bindings even when their OS and architecture match.
+Node WebGPU bindings (`webgpu/dist/*.dawn.node`) are excluded for every target. No dependency installs them today; a page that draws with WebGPU uses Electron's built-in `navigator.gpu`. The release inventory check rejects Node WebGPU bindings even when their OS and architecture match.
 
 Debugging source maps (`*.map`) stay in the development checkout and any build output that generates them. The shared file-copy filter excludes them from packaged app output and dependencies; the release check rejects a package that still contains them. Development tooling and source-map generation settings are unchanged.
 

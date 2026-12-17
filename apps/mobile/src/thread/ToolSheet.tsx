@@ -1,4 +1,5 @@
 import {
+  commandScript,
   lineCall,
   lineEnd,
   lineWords,
@@ -8,7 +9,6 @@ import {
   stateLabel,
   testReport,
   toolCallPresentation,
-  toolInputView,
   workObjects,
   type ActLine,
   type EditObject,
@@ -18,15 +18,19 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRunHolding } from "../client";
 import { cn } from "../ui/cn";
-import { Mono } from "../ui/Mono";
+import { CodeWords } from "../ui/CodeWords";
+import { FootFade, FADE } from "../ui/ScrollFade";
 import { WorkingMark } from "../ui/StateMark";
 import { Text } from "../ui/Text";
+import { useReducedMotion } from "../ui/reduced-motion";
+import { resizing } from "./fold";
 import { End, Mark } from "./lines";
-import { Call, Calls, InputPart, Reading, usePrinted } from "./sheet-call";
-import { EditLines, Fetched, GitView, Links, More, Screen, TestsView, Whole } from "./sheet-parts";
+import { Call, Calls, Reading, usePrinted } from "./sheet-call";
+import { Console, EditLines, Fetched, GitView, Links, More, TestsView } from "./sheet-parts";
 import { createSheetWindow, SheetWindowContext, windowScroll } from "./sheet-window";
 import { toolIcons, toolState, type ToolBlock } from "./tools";
 
@@ -54,19 +58,29 @@ function namesMessage(object: WorkObject): boolean {
   return call ? ownToolView(call)?.kind === "sent" : false;
 }
 
-/** The line as the sheet's title: its mark, what was done and to what, and how it came out. */
+/**
+ * The line as the sheet's title: its mark, what was done and to what, and how it came out. The mark and the result
+ * keep to the title's first line, however many it wraps to.
+ */
 function LineHead({ line }: { line: ActLine }) {
   const words = lineWords(line);
   const title = namesMessage(line.object) ? { verb: null, name: words.verb ?? words.name, code: false } : words;
+  const firstLine = cn("h-5.5 flex-row items-center gap-2", title.code && "h-5");
   return (
-    <View className="flex-row items-center gap-2.5">
-      <Mark object={line.object} />
+    <View className="flex-row items-start gap-2.5">
+      <View className={firstLine}>
+        <Mark object={line.object} />
+      </View>
       <Text accessibilityRole="header" numberOfLines={2} className={cn("min-w-0 flex-1 text-lg", title.code && "font-mono text-base")}>
         {title.verb ? <Text className={cn("text-lg text-ink-4", title.code && "font-mono text-base")}>{`${title.verb} `}</Text> : null}
-        {title.name}
+        {title.code ? title.name : <CodeWords text={title.name} size="lg" />}
       </Text>
       {/* A test run's results say how it came out, cell by cell. */}
-      {line.object.kind === "tests" ? null : <End result={lineEnd(line).result} />}
+      {line.object.kind === "tests" ? null : (
+        <View className={firstLine}>
+          <End result={lineEnd(line).result} />
+        </View>
+      )}
     </View>
   );
 }
@@ -87,43 +101,34 @@ function CallHead({ block }: { block: ToolBlock }) {
   );
 }
 
-/** The command a run was given, as the steps it ran. */
-function Command({ call }: { call: ToolBlock }) {
-  const input = useMemo(() => toolInputView(call), [call]);
-  return input.kind === "command" && input.steps.length ? <InputPart view={input} /> : null;
-}
+/** The steps a run's command took, as it was written. */
+const useSteps = (call: ToolBlock | undefined) => useMemo(() => (call ? commandScript(call) : []), [call]);
 
-/** A command as it ran: a screen with the last lines it printed, and under it the command. */
+/** A command as it ran: the command and the last lines it printed, in one block. */
 function RunBody({ object }: { object: Extract<WorkObject, { kind: "command" }> }) {
   const call = lineCall(object);
   const { text, state } = usePrinted(call ?? undefined);
+  const steps = useSteps(call ?? undefined);
   if (!call) return null;
   return (
     <>
-      <Screen text={text || object.tail.join("\n")} />
+      <Console steps={steps} text={text || object.tail.join("\n")} />
       <Reading state={state} />
-      <Command call={call} />
     </>
   );
 }
 
-/** A test run as its results; its screen only when its output named no file to draw, since the results are that output read. */
+/** A test run as its results, then its command, with what it printed behind a press when the results read it. */
 function TestsBody({ tests }: { tests: TestsObject }) {
   const call = toolBlocks(tests).at(-1);
   const { text, state } = usePrinted(call);
   const files = useMemo(() => testReport(text), [text]);
+  const steps = useSteps(call);
   return (
     <>
       <TestsView tests={tests} files={files} />
       <Reading state={state} />
-      {files.length ? (
-        <Whole label="Whole output">
-          <Mono text={text} />
-        </Whole>
-      ) : (
-        <Screen text={text} />
-      )}
-      {call ? <Command call={call} /> : null}
+      <Console steps={steps} text={text} closed={files.length > 0} />
     </>
   );
 }
@@ -131,7 +136,17 @@ function TestsBody({ tests }: { tests: TestsObject }) {
 /** An edit as a few of the lines it took out and put in; the whole change is one press away. One that failed shows the call, which says why. */
 function EditBody({ edit }: { edit: EditObject }) {
   const [whole, setWhole] = useState(false);
-  if (whole || !edit.lines.length || edit.state === "failed") return <Calls blocks={toolBlocks(edit)} />;
+  const still = useReducedMotion();
+  if (!edit.lines.length || edit.state === "failed") return <Calls blocks={toolBlocks(edit)} />;
+  return (
+    // Pressed, the box moves its edge from the few lines to where the whole change ends.
+    <Animated.View layout={still ? undefined : resizing} className="overflow-hidden">
+      {whole ? <Calls blocks={toolBlocks(edit)} /> : <EditExcerpt edit={edit} onWhole={() => setWhole(true)} />}
+    </Animated.View>
+  );
+}
+
+function EditExcerpt({ edit, onWhole }: { edit: EditObject; onWhole: () => void }) {
   return (
     <View className="gap-2">
       {edit.chip.path ? (
@@ -141,7 +156,7 @@ function EditBody({ edit }: { edit: EditObject }) {
         </Text>
       ) : null}
       <EditLines lines={edit.lines} />
-      <More label="Whole change" onPress={() => setWhole(true)} />
+      <More label="Whole change" onPress={onWhole} />
     </View>
   );
 }
@@ -188,10 +203,10 @@ export function ToolSheet() {
   const found = index === undefined ? undefined : run?.blocks[index];
   const block = found?.kind === "tool" ? found : undefined;
   const [sheet] = useState(createSheetWindow);
-  if (!lines.length && !block) return <View className="flex-1 bg-bg" />;
+  if (!lines.length && !block) return <View className="flex-1 bg-surface" />;
   return (
     <SheetWindowContext.Provider value={sheet}>
-      <ScrollView className="flex-1 bg-bg" {...windowScroll(sheet)} onAccessibilityEscape={() => router.back()}>
+      <ScrollView className="flex-1 bg-surface" {...windowScroll(sheet)} onAccessibilityEscape={() => router.back()}>
         <View ref={sheet.content} className="gap-8 px-5 pt-6" style={{ paddingBottom: insets.bottom + 24 }}>
           {lines.map((line) => (
             <View key={line.object.id} className="gap-4">
@@ -207,6 +222,8 @@ export function ToolSheet() {
           )}
         </View>
       </ScrollView>
+      {/* What runs past the sheet's foot fades into it; the room under the last line is more than the fade, so the end reads clear. */}
+      <FootFade on="surface" height={insets.bottom + FADE} />
     </SheetWindowContext.Provider>
   );
 }

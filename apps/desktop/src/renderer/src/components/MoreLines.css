@@ -1,0 +1,48 @@
+/* A quiet line in a box of code that opens what the box holds back: words about the code, so not in its type. */
+.more-lines {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  text-align: start;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--leading-22);
+  color: var(--ink-4);
+  transition: color var(--duration-quick) var(--ease-out);
+}
+.more-lines-label {
+  display: inline-flex;
+  align-items: center;
+}
+/* Its two words share one place, each starting on the line's edge. */
+.more-lines > .motion-swap {
+  justify-items: start;
+}
+.more-lines svg {
+  flex: none;
+}
+/* Pointing up once what it opened shows above it. */
+.more-lines svg[data-up] {
+  rotate: 180deg;
+}
+/* Under code the chevron takes the two characters a command's `$ ` takes, so its words start where a command's do. */
+.more-lines[data-under="code"] svg {
+  width: 2ch;
+  font-family: var(--font-mono);
+}
+/* In a command's output the chevron centres on the "$" a command line starts with, its words still on the code. */
+.work-output > .more-lines svg {
+  margin-inline: -0.5ch 0.5ch;
+}
+/* Under words the chevron ends them, as it ends a turn's sentence. */
+.more-lines[data-under="words"] .more-lines-label {
+  gap: 6px;
+}
+.more-lines:hover {
+  color: var(--ink-2);
+}
+.more-lines:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}

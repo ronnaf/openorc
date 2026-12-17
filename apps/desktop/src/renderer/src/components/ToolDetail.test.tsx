@@ -46,7 +46,7 @@ it("folds a long output to its first lines, and says when a command printed noth
   const output = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n");
   const { container } = render(<ToolDetail block={call("Bash", { command: "node build.mjs" })} output={output} />);
   expect(container.querySelectorAll(".tool-view-printed-lines > div")).toHaveLength(14);
-  fireEvent.click(screen.getByRole("button", { name: "Show all 30 lines" }));
+  fireEvent.click(screen.getByRole("button", { name: "16 more lines" }));
   expect(container.querySelectorAll(".tool-view-printed-lines > div")).toHaveLength(30);
   cleanup();
   render(<ToolDetail block={call("Bash", { command: "mkdir -p out" })} output="(Bash completed with no output)" />);

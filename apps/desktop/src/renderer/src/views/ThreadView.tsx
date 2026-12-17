@@ -1,4 +1,5 @@
 import { useSpaceThread, useUnavailableThread } from "../lib/space-queries";
+import { conversationAccountRemoved } from "@openorc/client";
 import { isSubagentThread } from "@openorc/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Conversation } from "../components/Conversation";
@@ -50,6 +51,7 @@ function AccessibleThread({ threadId, first, last, focused, onClose }: ThreadVie
   };
   const t = thread.data?.teamInstanceId ? null : thread.data;
   const p = project.data;
+  const claudeAccounts = useRpc("claude.accounts.list", {}, { enabled: Boolean(t) && t?.owner?.brain !== "hosted" }).data;
 
   // Opening a thread brings the sidebar's filter to its project, unless the filter shows every project. Only opening
   // it does: the thread's own updates leave a filter the user moved since where they put it.
@@ -74,8 +76,9 @@ function AccessibleThread({ threadId, first, last, focused, onClose }: ThreadVie
     );
   }
 
+  // A removed account is none to read models or settings as: the Mac's default stands in until another is chosen.
   return (
-    <ClaudeAccountScope id={t.claudeAccountId ?? "claude-cli"}>
+    <ClaudeAccountScope id={conversationAccountRemoved(t, claudeAccounts?.accounts) ? undefined : (t.claudeAccountId ?? "claude-cli")}>
       {!isSubagentThread(t) && t.owner?.brain !== "hosted" ? <RevealEmittedPlan key={threadId} threadId={threadId} focused={focused} /> : null}
       <main className="workspace-main well flex-1 min-w-0 flex flex-col">
         <ThreadHeader

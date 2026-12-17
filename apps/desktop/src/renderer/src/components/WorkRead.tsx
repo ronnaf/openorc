@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { PreviewCard } from "@base-ui/react/preview-card";
-import { languageFor, type ReadObject, type WorkChip } from "@openorc/client";
+import { failedRows, languageFor, type ReadObject, type WorkChip } from "@openorc/client";
 import type { FileEntry, FileRead, FileScope, FolderPath } from "@openorc/protocol";
 import { fileReference } from "../../../shared/file-reference";
 import { cn } from "../lib/cn";
@@ -8,11 +8,11 @@ import { useRpc } from "../lib/client";
 import { relativeFilePath } from "../lib/file-explorer";
 import { CoversPreview } from "../lib/browser-preview";
 import { floatingGround } from "../lib/use-anchor-ground";
-import { FileGlyph } from "./FileGlyph";
 import { ChevronRight, Folder } from "./icons";
 import { ThreadLink, useThreadMedia } from "./ThreadImages";
 import { Code } from "./ToolPrinted";
-import { OpenedCall, type RenderBlocks } from "./WorkMarks";
+import { ChipIcon, FileMark, OpenedCall, type RenderBlocks } from "./WorkMarks";
+import { MoreLines } from "./MoreLines";
 
 const ROWS = 6;
 
@@ -24,37 +24,36 @@ export function fileHref(chip: WorkChip): string {
   return `${path}#L${lines.line}${lines.endLine && lines.endLine !== lines.line ? `-L${lines.endLine}` : ""}`;
 }
 
-const failed = (chip: WorkChip) => chip.blocks.some((block) => block.kind === "tool" && (block.isError || block.status === "error"));
-
 /**
  * Files read and folders listed; past six, the rest wait behind a count. A file opens where it was read, and holding
  * the pointer on it shows the lines the agent saw. A folder grows into what it listed.
  */
 export function ReadView({ read, renderBlocks }: { read: ReadObject; renderBlocks: RenderBlocks }) {
   const [all, setAll] = useState(false);
+  const failed = useMemo(() => failedRows(read), [read]);
   const shown = all ? read.rows : read.rows.slice(0, ROWS);
   return (
     <div className="work-chips">
-      {shown.map((row) => (row.kind === "folder" ? <FolderRow key={row.key} chip={row} renderBlocks={renderBlocks} /> : <FileRow key={row.key} chip={row} />))}
+      {shown.map((row) => (row.kind === "folder" ? <FolderRow key={row.key} chip={row} renderBlocks={renderBlocks} /> : <FileRow key={row.key} chip={row} failed={failed.has(row.key)} />))}
       {read.rows.length > shown.length ? (
-        <button type="button" className="work-more" onClick={() => setAll(true)}>
+        <MoreLines className="work-more" onPress={() => setAll(true)}>
           {read.rows.length - shown.length} more
-        </button>
+        </MoreLines>
       ) : null}
     </div>
   );
 }
 
-function FileRow({ chip }: { chip: WorkChip }) {
+function FileRow({ chip, failed }: { chip: WorkChip; failed: boolean }) {
   const content = (
     <>
-      <FileGlyph path={chip.label} size={14} className="work-chip-icon" />
+      <ChipIcon chip={chip} size={14} />
       <span className="work-chip-label">{chip.label}</span>
       <span className="work-chip-detail" aria-hidden={chip.path ? true : undefined}>
         {chip.detail}
       </span>
       {chip.note ? <span className="work-chip-note">{chip.note}</span> : null}
-      {failed(chip) ? (
+      {failed ? (
         <span className="work-chip-note" data-tone="bad">
           Failed
         </span>
@@ -62,7 +61,7 @@ function FileRow({ chip }: { chip: WorkChip }) {
     </>
   );
   return (
-    <FilePeek chip={chip} className="work-chip">
+    <FilePeek chip={chip} failed={failed} className="work-chip">
       {chip.path ? <ThreadLink href={fileHref(chip)}>{content}</ThreadLink> : content}
     </FilePeek>
   );
@@ -70,11 +69,11 @@ function FileRow({ chip }: { chip: WorkChip }) {
 
 /**
  * Its children as what a peek at the file hangs from: holding the pointer there shows the chip's lines. Without a
- * file it can read, the children stand alone.
+ * file it can read, or when reading it failed, the children stand alone.
  */
-export function FilePeek({ chip, className, children }: { chip: WorkChip; className: string; children: ReactNode }) {
+export function FilePeek({ chip, failed = false, className, children }: { chip: WorkChip; failed?: boolean; className: string; children: ReactNode }) {
   const { fileScope } = useThreadMedia();
-  if (!chip.path || !fileScope || failed(chip))
+  if (!chip.path || !fileScope || failed)
     return (
       <span className={className} data-kind={chip.kind} data-tip={chip.title}>
         {children}
@@ -111,7 +110,7 @@ function ReadPeek({ chip, href, scope }: { chip: WorkChip; href: string; scope: 
   return (
     <>
       <div className="read-peek-head" data-tip={chip.path}>
-        <FileGlyph path={chip.label} size={14} className="work-chip-icon" />
+        <ChipIcon chip={chip} size={14} />
         <span className="read-peek-name">{chip.label}</span>
         <span className="read-peek-folder">{chip.detail}</span>
         {chip.note ? <span className="read-peek-note">{chip.note}</span> : null}
@@ -197,9 +196,9 @@ function FolderTree({ scope, path }: { scope: FileScope; path: string }) {
       ))}
       {entries.length > shown.length ? (
         <li>
-          <button type="button" className="work-more" onClick={() => setAll(true)}>
+          <MoreLines className="work-more" onPress={() => setAll(true)}>
             {entries.length - shown.length} more
-          </button>
+          </MoreLines>
         </li>
       ) : null}
       {!entries.length ? <li className="read-peek-quiet">Empty</li> : null}
@@ -213,7 +212,7 @@ function TreeEntry({ entry, scope }: { entry: FileEntry; scope: FileScope }) {
     return (
       <li className="work-tree-entry" data-ignored={entry.ignored || undefined}>
         <ThreadLink href={entry.path}>
-          <FileGlyph path={entry.name} size={14} className="work-chip-icon" />
+          <FileMark name={entry.name} />
           <span className="work-chip-label">{entry.name}</span>
         </ThreadLink>
       </li>

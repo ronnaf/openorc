@@ -90,9 +90,12 @@ export class ThreadMessageQueue {
     return threadQueue.list(this.db, id);
   }
 
-  /** OpenOrc's own message, such as an automation's or a board column's, which the person did not write. */
-  queueAutomatic(id: string, text: string): QueuedMessage[] {
-    this.publicQueueFollowUp({ threadId: id, text, requestKey: randomUUID(), origin: "automatic" });
+  /**
+   * OpenOrc's own message, such as an automation's or a board column's, which the person did not write. One that may be
+   * passed here again, as a team answer is until the server hears it arrived, names itself with `requestKey` and is queued once.
+   */
+  queueAutomatic(id: string, text: string, requestKey: string = randomUUID()): QueuedMessage[] {
+    this.publicQueueFollowUp({ threadId: id, text, requestKey, origin: "automatic" });
     return threadQueue.list(this.db, id);
   }
 

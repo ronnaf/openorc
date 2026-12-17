@@ -96,7 +96,7 @@ export function syncWindowAppearance(choice: WindowAppearance["theme"], preset: 
   palette = preset;
   theme = choice;
   const preference = read(paletteKey(preset));
-  const transparent = preference === "true" || (preference !== "false" && preset === "openorc");
+  const transparent = preference !== "false";
   if (useWindowAppearance.getState().transparent !== transparent) useWindowAppearance.setState({ transparent });
   const request = ++revision;
   const root = document.documentElement;

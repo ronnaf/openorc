@@ -1,4 +1,4 @@
-import { ClaudeAdapter, CodexAdapter, RunHandle, type RewindCut } from "@openorc/agents";
+import { AcpAdapter, ClaudeAdapter, CodexAdapter, RunHandle, type RewindCut } from "@openorc/agents";
 import { listEvents, threadQueue, threads } from "@openorc/db";
 import { commitAll, git } from "@openorc/git";
 import type { Project, RpcResults, RunSpec, Thread } from "@openorc/protocol";
@@ -10,7 +10,7 @@ import { OpenOrc } from "../../openorc.js";
 import type { Broadcast } from "../../transport.js";
 
 /*
- * A core whose Claude conversations, and Codex ones, run on a stand-in for the agent's process, in a project whose
+ * A core whose Claude conversations, and Codex and ACP agents' ones, run on a stand-in for the agent's process, in a project whose
  * agent writes `notes.txt`. A test file calls `claudeThreads()` once to set it up, then reads these bindings, which each
  * test renews.
  */
@@ -67,6 +67,7 @@ export function claudeThreads(): void {
     };
     vi.spyOn(ClaudeAdapter.prototype, "start").mockImplementation(start);
     vi.spyOn(CodexAdapter.prototype, "start").mockImplementation(start);
+    vi.spyOn(AcpAdapter.prototype, "start").mockImplementation(start);
     cutPoint = vi.spyOn(ClaudeAdapter.prototype, "cutPoint").mockImplementation(async (): Promise<RewindCut> => ({ at: "reply-to-first" }));
   });
 

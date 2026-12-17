@@ -85,6 +85,10 @@ it("takes an account under the id another host gave it, renaming and enabling it
   expect(claudeAccounts.put(db, { id: made.id, name: "Client" })).toMatchObject({ name: "Client", enabled: true, createdAt: made.createdAt });
   expect(claudeAccounts.put(db, { id: "claude-cli", name: "Personal" })).toMatchObject({ id: "claude-cli", name: "Personal", kind: "cli" });
   expect(claudeAccounts.list(db).map((account) => account.id)).toEqual(["claude-cli", made.id]);
+  claudeAccounts.remove(db, made.id, { app: "claude-cli", project: () => "claude-cli", keepConversations: false });
+  expect(claudeAccounts.list(db).map((account) => account.id)).toEqual(["claude-cli"]);
+  expect(claudeAccounts.put(db, { id: made.id, name: "Work" })).toMatchObject({ name: "Work", enabled: true });
+  expect(claudeAccounts.list(db).map((account) => account.id)).toEqual(["claude-cli", made.id]);
 });
 
 it("keeps an account's color, gives Claude's own back for null, and leaves it alone when another thing changes", () => {
@@ -98,4 +102,31 @@ it("keeps an account's color, gives Claude's own back for null, and leaves it al
   expect(claudeAccounts.update(db, { id: work.id, color: null }).color).toBeUndefined();
   expect(claudeAccounts.get(db, work.id).color).toBeUndefined();
   expect(() => claudeAccounts.update(db, { id: work.id, color: "blue" })).toThrow();
+});
+
+it("lists the sessions a removed account's folder owes other accounts: those of conversations that went on with an account still there", () => {
+  const { db, project } = fixture();
+  const [work, personal] = ["Work", "Personal"].map((name) => claudeAccounts.add(db, name).id) as [string, string];
+  const session = (threadId: string, claudeAccountId: string, sessionId: string) => {
+    const run = runs.insert(db, { ...threadInput, id: sessionId, taskId: null, threadId, claudeAccountId });
+    runs.update(db, run.id, { externalSessionId: sessionId, state: "success" });
+  };
+  const moving = threads.insert(db, { ...threadInput, projectId: project.id, claudeAccountId: work });
+  session(moving.id, work, "moving-session");
+  const switched = threads.insert(db, { ...threadInput, projectId: project.id, claudeAccountId: personal });
+  session(switched.id, work, "switched-session");
+  session(switched.id, personal, "personal-session");
+  expect(claudeAccounts.sessionsElsewhere(db, work)).toEqual([{ sessionId: "switched-session", accountId: personal }]);
+  expect([claudeAccounts.has(db, work), claudeAccounts.removed(db)]).toEqual([true, []]);
+
+  claudeAccounts.remove(db, work, { app: "claude-cli", project: () => "claude-cli", keepConversations: false });
+  expect(claudeAccounts.sessionsElsewhere(db, work)).toEqual([
+    { sessionId: "moving-session", accountId: "claude-cli" },
+    { sessionId: "switched-session", accountId: personal },
+  ]);
+  expect([claudeAccounts.has(db, work), claudeAccounts.has(db, "never-added"), claudeAccounts.removed(db)]).toEqual([false, false, [work]]);
+
+  // Conversations kept on a removed account have nowhere to take their sessions; the one that moved earlier still does.
+  claudeAccounts.remove(db, personal, { app: "claude-cli", project: () => "claude-cli", keepConversations: true });
+  expect(claudeAccounts.sessionsElsewhere(db, personal)).toEqual([{ sessionId: "moving-session", accountId: "claude-cli" }]);
 });

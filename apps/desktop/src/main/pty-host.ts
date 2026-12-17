@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import os from "node:os";
 import { basename, isAbsolute } from "node:path";
+import { promisify } from "node:util";
 import { COMMAND_SETTLE_MS, commandSettleWatcher, type CommandSettleWatcher } from "../shared/command-settle";
 import { hostDistro } from "./host";
 import { loginShellEnv } from "./shell-env";
@@ -24,6 +26,7 @@ export interface PtyListener {
  * to adapt at the call site.
  */
 export interface PtyProcess {
+  readonly pid: number;
   onData(cb: (data: string) => void): PtyListener;
   onExit(cb: (event: { exitCode: number }) => void): PtyListener;
   write(data: string): void;
@@ -218,6 +221,7 @@ export class PtyHost {
     private readonly folder: (cwd: string) => string = (cwd) => cwd,
     /** The program every shell here runs, by its file name. */
     private readonly shell: string | null = null,
+    private readonly holds: (pid: number) => Promise<boolean> = holdsTerminal,
   ) {}
 
   private updating = false;
@@ -291,6 +295,18 @@ export class PtyHost {
     if (!session || session.exited) return;
     session.commands.input(data);
     session.pty.write(data);
+  }
+
+  /**
+   * Types `data` at the shell's own prompt, and answers whether it did. A program the shell started, such as ssh or a
+   * REPL, would take the keys for its own, so nothing is typed while one holds the terminal.
+   */
+  async type(id: string, data: string): Promise<boolean> {
+    const session = this.sessions.get(id);
+    if (!session || session.exited || !(await this.holds(session.pty.pid))) return false;
+    if (this.sessions.get(id) !== session || session.exited) return false;
+    this.write(id, data);
+    return true;
   }
 
   resize(id: string, cols: number, rows: number): void {
@@ -448,6 +464,23 @@ export function terminalShellName(): string | null {
   return hostDistro() ? null : basename(terminalShell()).replace(/\.exe$/i, "");
 }
 
+/**
+ * Whether a shell holds its own terminal: the terminal's foreground process group is then the shell's own, and any
+ * other is a program it started there. The group is asked for by number, because a shell's name is not its own to
+ * keep: /bin/sh on macOS runs as bash. Windows has no such groups, and where ps cannot say, the shell is taken to
+ * hold it.
+ */
+export async function holdsTerminal(pid: number, platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  if (platform === "win32") return true;
+  try {
+    const { stdout } = await promisify(execFile)("ps", ["-o", "tpgid=", "-p", String(pid)]);
+    const group = Number(stdout.trim());
+    return !Number.isInteger(group) || group <= 0 || group === pid;
+  } catch {
+    return true;
+  }
+}
+
 function currentAccountShell(): string | null {
   try {
     return os.userInfo().shell;
@@ -591,6 +624,8 @@ export function installPtyHost(ipcMain: Electron.IpcMain, options: { getWindow: 
   ipcMain.on("terminal:write", (_event, id: unknown, data: unknown) => {
     if (typeof id === "string" && typeof data === "string") live.write(id, data);
   });
+  ipcMain.handle("terminal:type", (_event, id: unknown, data: unknown) => typeof id === "string" && typeof data === "string" && live.type(id, data));
+  ipcMain.handle("terminal:shell", () => terminalShellName());
   ipcMain.on("terminal:resize", (_event, id: unknown, cols: unknown, rows: unknown) => {
     if (typeof id === "string" && typeof cols === "number" && typeof rows === "number") live.resize(id, cols, rows);
   });

@@ -3,54 +3,15 @@
    Class names stay under steps, work-line, work-phase, work-group and work-chip:
    app.css already owns .work-row and .work-section for the window layout, and .work-row draws a window drag
    region. */
-/* With a plan, a head with "Step k of n" over a 2px track. */
 .work-written {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
-.steps-head {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.steps-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.steps-name {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-base);
-  line-height: var(--leading-18);
-  color: var(--ink);
-}
-.steps-count {
-  justify-items: end;
-  font-size: var(--text-xs);
-  line-height: var(--leading-18);
-  color: var(--ink-4);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.steps-track {
-  display: flex;
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.steps-track > span {
-  border-radius: inherit;
-  background: var(--ink);
-  transition: inline-size var(--duration-resize) var(--ease-out);
-}
 .work-lines {
   display: grid;
-  gap: 14px;
+  gap: 18px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -118,11 +79,6 @@
   }
 }
 
-.work-more:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
 /* A step's name reads in full, on as many lines as it takes. */
 .work-line-text {
   min-width: 0;
@@ -134,18 +90,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-elapsed {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-size: var(--text-xs);
-  color: var(--ink-4);
-  font-variant-numeric: tabular-nums;
-}
 
+/* What the step's name says more about: the agent's words, in the reply's reading ink under a name in title ink. */
 .work-phase-detail {
+  margin: 0;
   font-size: var(--text-base);
   line-height: var(--leading-23);
-  color: var(--ink-3);
+  color: var(--prose-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -155,13 +106,6 @@
 .work-rail-blocks > .transcript-block:first-child,
 .work-group-blocks > .transcript-block:first-child {
   margin-top: 0;
-}
-/* What the agent wrote at a step's head reads in full, a step quieter than a reply. */
-.work-lines .journal-response .prose-chat,
-.work-phase-narration .text-prose {
-  font-size: var(--text-base);
-  line-height: var(--leading-25);
-  color: var(--ink-2);
 }
 .work-rail-blocks {
   grid-column: 1 / -1;
@@ -173,12 +117,14 @@
   margin-top: 0;
 }
 
-/* Codex's reasoning titles inside a phase: the steps it took, quieter than what it touched. */
-/* A step's thoughts, shown under it when asked for: quiet prose, each titled one led by its title. */
+/* A step's thoughts, shown under it when asked for: quiet prose, each titled one led by its title, set in from a
+   hairline so they read as the agent's own words rather than more rows. */
 .work-thoughts {
   display: grid;
   gap: 8px;
-  padding: 2px 0;
+  margin: 2px 0 6px;
+  padding-left: 12px;
+  border-left: 1.5px solid var(--line);
   font-size: var(--text-sm);
   line-height: var(--leading-23);
   color: var(--ink-3);
@@ -209,7 +155,7 @@
   padding: 0 8px;
   border-radius: var(--radius-md);
   color: var(--ink-2);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-18);
   text-align: left;
 }
@@ -281,7 +227,6 @@ button.work-chip:focus-visible {
 .work-stat-added,
 .work-stat-removed {
   flex-shrink: 0;
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -292,14 +237,12 @@ button.work-chip:focus-visible {
   color: var(--bad);
 }
 .work-more {
-  justify-self: start;
   height: 28px;
-  padding-left: 22px;
-  font-size: var(--text-xs);
-  color: var(--ink-4);
 }
-.work-more:hover {
-  color: var(--ink);
+/* Under a list, the chevron takes the column the rows' marks take, so its words start where the rows' do. */
+.more-lines.work-more svg {
+  width: 14px;
+  margin-right: 8px;
 }
 
 /* A pressed chip grows into its call: one fill from the chip down, the chip its head, the call set under its name.
@@ -350,28 +293,44 @@ button.work-chip:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* The plan's steps, each a 30px row; the one it is on in ink. */
+/* The plan: a quiet checklist on a piece of its own, each step a 32px row. The step it is on is bright, the steps
+   ahead wait behind a ring, and a finished one goes quiet behind its check. */
 .work-plan-items {
   display: grid;
   margin: 0;
-  padding: 0;
+  padding: 10px 17px;
   list-style: none;
+  border-radius: var(--radius-xl);
 }
 .work-plan-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  font-size: var(--text-base);
-  line-height: var(--leading-18);
+  gap: 12px;
+  min-height: 32px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-21);
   color: var(--ink-2);
   transition: color var(--duration-arrive) var(--ease-out);
 }
-.work-plan-item[data-status="in_progress"] {
+.work-plan-item[data-state="now"] {
   color: var(--ink);
 }
-.work-plan-item > .step-mark {
+.work-plan-item[data-state="done"] {
+  color: var(--ink-3);
+}
+.work-plan-mark {
+  display: grid;
   flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+.work-plan-item[data-state="ahead"] > .work-plan-mark::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1.5px var(--ink-4);
 }
 
 /* The folded work's line: the cube at work and what is happening now, under the receipt. */
@@ -413,7 +372,8 @@ button.work-chip:focus-visible {
   margin-bottom: 0;
 }
 
-/* A step: its name, then one quiet line of what it came to. Finished steps step back; the one under way is in ink. */
+/* A step: what the agent said, in the reply's own size and ink, then its lines, or once done one quiet sentence of
+   them. */
 .work-line {
   display: grid;
   min-width: 0;
@@ -430,52 +390,152 @@ button.work-chip:focus-visible {
     translate: 0 var(--arrive-rise);
   }
 }
+/* What a fold opens comes in as its box grows over it: only the box's height moves, its spacing there from the start,
+   and each part comes out of the blur and rise a stagger step after the part above, in place of the box's own fade.
+   Only while the fold opens, so a step that starts later never waits its turn. */
+[data-unfolding].motion-collapse:not([hidden]) {
+  transition-property: height;
+}
+/* A fold in a grid keeps to its own height: stretched to its row, it grows as a share of a row growing with it, and
+   opens short of what follows. */
+:is(.work-line, .work-opened) > .motion-collapse {
+  align-self: start;
+}
+:is([data-unfolding] > .work-written > .work-lines, [data-unfolding] > .work-acts, .work-act-body[data-unfolding]) > * {
+  transition:
+    opacity var(--duration-arrive) var(--ease-out),
+    filter var(--duration-arrive) var(--ease-out),
+    translate var(--duration-arrive) var(--ease-out);
+  transition-delay: calc(min(sibling-index() - 1, 8) * var(--stagger));
+}
+@starting-style {
+  :is([data-unfolding] > .work-written > .work-lines, [data-unfolding] > .work-acts, .work-act-body[data-unfolding]) > * {
+    opacity: 0;
+    filter: blur(var(--arrive-blur));
+    translate: 0 var(--arrive-rise);
+  }
+}
+/* A step's name when the agent gave it one in a word or two: a heading, so in title ink as a reply's headings are. */
 .work-name {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-prose);
+  line-height: var(--text-prose--line-height);
+  letter-spacing: var(--text-prose--letter-spacing);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* A sentence the agent said before the step reads in the reply's ink, as its longer words do; a name stays a heading. */
+.work-name[data-said] {
+  color: var(--prose-ink);
+}
+/* A finished step's lines, said as one quiet sentence; pressed, it brightens and its lines open under it. */
+/* An activity on a line of its own reads as a step's sentence does: quiet, red when it failed. */
+.work-sentence,
+.work-notice {
   display: flex;
+  justify-self: start;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  min-height: 24px;
+  min-height: 30px;
   text-align: left;
-  font-size: var(--text-base);
-  line-height: var(--leading-23);
+  font-size: var(--text-sm);
+  line-height: var(--leading-21);
+  color: var(--ink-4);
+  transition: color var(--duration-quick) var(--ease-out);
+}
+.work-line > * + .work-sentence {
+  margin-top: 4px;
+}
+.work-sentence:hover,
+.work-sentence[aria-expanded="true"],
+.work-notice:enabled:hover,
+.work-notice[aria-expanded="true"] {
   color: var(--ink-2);
-  transition: color var(--duration-arrive) var(--ease-out);
 }
-.work-line[data-state="running"] > .work-name,
-button.work-name:enabled:hover {
-  color: var(--ink);
+.work-sentence [data-tone="bad"],
+.work-notice[data-tone="bad"] {
+  color: var(--bad);
 }
-.work-name > .work-chevron {
-  flex-shrink: 0;
-  opacity: 0;
+.work-sentence-text {
+  min-width: 0;
 }
-/* A step is open unless the reader folded it, so its chevron shows only under the pointer or once it is folded. */
-button.work-name:is(:hover, :focus-visible, [aria-expanded="false"]) > .work-chevron {
-  opacity: 1;
+.work-sentence-end {
+  white-space: nowrap;
 }
-button.work-name:focus-visible {
+.work-sentence-end > .work-chevron {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: -1px;
+}
+.work-sentence:focus-visible,
+.work-notice:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-/* What the step came to, a size down and quiet: words for what it changed or ran, counts for its looking around. */
-.work-came {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 12px;
+
+/* What a notice said, and its way back, under it at the step's edge. */
+.work-notice-text {
+  font-size: var(--text-sm);
+  line-height: var(--leading-21);
+  color: var(--ink-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-notice-detail {
   min-width: 0;
-  margin: 0;
+}
+/* How a notice was cut short, a step quieter than its words. */
+.work-notice-end {
+  flex: none;
   font-size: var(--text-xs);
-  line-height: var(--leading-25);
-  color: var(--ink-4);
+}
+/* What a notice with no words of its own carries, as it arrived. */
+.work-notice-raw {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-18);
+  color: var(--ink-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-/* An opened step: its things as words, in the order they happened, then the count that opens its calls. */
+/* A step's lines; a running step's earliest fold into a sentence above them. */
 .work-opened {
+  display: grid;
   min-width: 0;
-  padding: 2px 0 4px;
+  padding-top: 2px;
+}
+.work-opened:first-child {
+  padding-top: 0;
+}
+/* Opened from its sentence, a step's lines sit in one outline, drawn by the fold itself: its edge closes under the
+   rows at every height as it grows, with nothing painted past it, a call opening inside it included. The edge comes
+   in with the rows, so a fold with no height yet draws no line. */
+.work-opened[data-outline] {
+  padding-top: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  overflow-clip-margin: 0;
+  clip-path: inset(0 round var(--radius-xl));
+}
+.work-opened[data-outline]:not([hidden]) {
+  margin-top: 8px;
+}
+[data-unfolding].work-opened[data-outline]:not([hidden]) {
+  transition:
+    height var(--duration-resize) var(--ease-out),
+    border-color var(--duration-arrive) var(--ease-out);
+}
+@starting-style {
+  .work-opened[data-outline]:not([hidden]) {
+    border-color: transparent;
+  }
 }
 /* Rows that stand on their own between steps read at the size of a step's lines. */
 :is(.work-rail-blocks, .work-phase-extras, .work-group-blocks) :is(.thinking-head, .tool-row) {
@@ -487,23 +547,46 @@ button.work-name:focus-visible {
   width: 14px;
   height: 14px;
 }
-/* A quiet pill under the work: the way from the sentences to the timeline and back. */
+/* The work head's other end, as quiet as the receipt: the way from the sentences to the timeline and back. */
 .work-view-swap {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  justify-self: start;
-  align-self: start;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px 0 8px;
-  border-radius: var(--radius-pill);
-  background: var(--control-fill);
+  min-height: 16px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
-  color: var(--ink-3);
-  transition: color var(--duration-quick) var(--ease-out);
+  line-height: var(--leading-18);
+  color: var(--ink-4);
+  transition:
+    color var(--duration-quick) var(--ease-out),
+    opacity var(--duration-arrive) var(--ease-out),
+    filter var(--duration-arrive) var(--ease-out),
+    display var(--duration-arrive) allow-discrete;
+}
+/* It arrives with the work it changes the view of and leaves with it, as the receipt's items do. */
+.work-view-swap[hidden] {
+  display: none;
+  opacity: 0;
+  filter: blur(var(--arrive-blur));
+  transition-duration: var(--duration-quick), var(--duration-leave), var(--duration-leave), var(--duration-leave);
+}
+@starting-style {
+  .work-view-swap:not([hidden]) {
+    opacity: 0;
+    filter: blur(var(--arrive-blur));
+  }
+}
+/* Its two words swap in place, each with its mark, kept to the row's end. */
+.work-view-swap > .motion-swap {
+  justify-items: end;
+}
+.work-view-swap > .motion-swap > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .work-view-swap:hover {
-  color: var(--ink);
+  color: var(--ink-2);
 }
 .work-view-swap:focus-visible {
   outline: 2px solid var(--ring);

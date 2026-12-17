@@ -46,10 +46,14 @@ export interface Outbox<D> {
   subscribe(key: string, listener: () => void): () => void;
   add(key: string, message: Outgoing<D>, deliver?: () => Promise<void>): void;
   change(key: string, id: string, change: (message: Outgoing<D>) => Outgoing<D>): void;
+  /** A send whose answer never came: it stays on its way, saved, for the conversation's watch to ask the Mac about. */
+  unanswered(key: string, id: string): void;
+  /** Whether a call failed for want of an answer, the Mac out of reach, rather than refused by it. */
+  noAnswer(error: unknown): boolean;
   remove(key: string, id: string): void;
   forget(matches: (key: string) => boolean): void;
   recover(key: string, id: string, action: (message: Outgoing<D>) => void | Promise<void>): void;
-  watchPending(key: string, accepted: (id: string) => Promise<boolean>): () => void;
+  watchPending(key: string, accepted: Ask): () => void;
   serve(key: string, actions: OutboxActions): () => void;
   retry(key: string, id: string): void;
   edit(key: string, id: string): void;
@@ -64,6 +68,18 @@ export interface OutboxStore<D> {
   /** Desktop windows share recovery actions as well as storage. Closing a window releases its lock. */
   exclusive?(key: string, id: string, action: () => Promise<void>, wait?: boolean): void;
 }
+
+/**
+ * Whether the Mac holds a message, by the id it was sent under. Only its answer says a send landed or did not: a call
+ * that got no answer is asked again, any other refusal counts as a no; null means this Mac keeps no record to ask.
+ */
+type Ask = (id: string) => Promise<boolean | null>;
+
+/** How long a question the Mac did not answer waits before it is asked again. */
+export const ASK_AGAIN_MS = 3000;
+
+const NOT_RECEIVED = "The message wasn’t received.";
+const UNCONFIRMED = "Couldn’t confirm this message arrived.";
 
 const NONE: readonly never[] = [];
 
@@ -85,7 +101,20 @@ function withSaved<D>(held: readonly Outgoing<D>[], saved: readonly Outgoing<D>[
   return [...pending, ...saved.filter((message) => !ids.has(message.id))].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 }
 
-export function createOutbox<D>(store?: OutboxStore<D>): Outbox<D> {
+/** Saves a message that did not go. One its store cannot take stays this renderer's, and says its original is still saved. */
+function keepFailed<D>(store: OutboxStore<D> | undefined, owned: WeakSet<Outgoing<D>>, key: string, message: Outgoing<D>): Outgoing<D> {
+  try {
+    store?.put(key, message);
+    return message;
+  } catch {
+    const local = { ...message, error: message.error + " The original message is still saved." };
+    owned.add(local);
+    return local;
+  }
+}
+
+/** `noAnswer` tells a call the Mac never answered from one it refused. Without it, every failure is the Mac's answer. */
+export function createOutbox<D>(store?: OutboxStore<D>, noAnswer: (error: unknown) => boolean = () => false): Outbox<D> {
   const lists = new Map<string, readonly Outgoing<D>[]>();
   const listeners = new Map<string, Set<() => void>>();
   // These rows belong to this renderer until its send settles or its failed write can be recovered.
@@ -96,16 +125,6 @@ export function createOutbox<D>(store?: OutboxStore<D>): Outbox<D> {
   const read = (key: string) => {
     if (!lists.has(key)) lists.set(key, savedRows(store, key));
     return lists.get(key) ?? NONE;
-  };
-  const keep = (key: string, message: Outgoing<D>) => {
-    try {
-      storeOf(message)?.put(key, message);
-      return message;
-    } catch {
-      const local = { ...message, error: message.error + " The original message is still saved." };
-      owned.add(local);
-      return local;
-    }
   };
   const refresh = (key: string) => {
     if (!store) return;
@@ -153,7 +172,7 @@ export function createOutbox<D>(store?: OutboxStore<D>): Outbox<D> {
         remove(key, id);
         return;
       }
-      if (next.error !== undefined) next = keep(key, next);
+      if (next.error !== undefined) next = keepFailed(saved, owned, key, next);
       else if (next.landedAt !== undefined) saved?.remove(key, id);
       else {
         saved?.put(key, next);
@@ -163,6 +182,12 @@ export function createOutbox<D>(store?: OutboxStore<D>): Outbox<D> {
       lists.set(key, updated);
       notify(key);
     },
+    unanswered(key, id) {
+      const row = read(key).find((each) => each.id === id);
+      if (!row || !owned.delete(row)) return;
+      notify(key);
+    },
+    noAnswer,
     remove,
     forget(matches) {
       for (const key of [...lists.keys()]) {
@@ -181,7 +206,7 @@ export function createOutbox<D>(store?: OutboxStore<D>): Outbox<D> {
   };
 }
 
-function watchPending<D>(outbox: Outbox<D>, store: OutboxStore<D> | undefined, owned: WeakSet<Outgoing<D>>, key: string, accepted: (id: string) => Promise<boolean>) {
+function watchPending<D>(outbox: Outbox<D>, store: OutboxStore<D> | undefined, owned: WeakSet<Outgoing<D>>, key: string, accepted: Ask) {
   if (!store) return () => {};
   const checking = new Set<string>();
   let open = true;
@@ -195,15 +220,18 @@ function watchPending<D>(outbox: Outbox<D>, store: OutboxStore<D> | undefined, o
       const check = async () => {
         try {
           if (!stillPending()) return;
-          const received = await accepted(row.id);
+          const received = await accepted(row.id).catch((error: unknown) => {
+            if (outbox.noAnswer(error)) throw error;
+            return false;
+          });
           if (!stillPending()) return;
           if (received) outbox.remove(key, row.id);
-          else outbox.change(key, row.id, (item) => ({ ...item, place: "conversation", error: "The message wasn’t received." }));
+          else outbox.change(key, row.id, (item) => ({ ...item, place: "conversation", error: received === null ? UNCONFIRMED : NOT_RECEIVED }));
         } catch {
           // An unavailable Mac has not answered the question. Try again while the composer is open.
           if (open) {
             clearTimeout(timer);
-            timer = setTimeout(scan, 3000);
+            timer = setTimeout(scan, ASK_AGAIN_MS);
           }
         } finally {
           checking.delete(row.id);
@@ -330,7 +358,11 @@ const SETTLE_MS = 2000;
 /** How long a send behind another waits to see that one take hold before planning on what it sees. */
 const CATCH_UP_MS = 3000;
 
-type Submitter = { status(request: Omit<SubmitRequest, "now">, id: string): Promise<boolean>; submit(request: SubmitRequest, message: OutgoingMessage): Promise<SubmitPlan["kind"]> };
+type Submitter = {
+  /** Whether the Mac holds a message, as `Ask` says. */
+  status(request: Omit<SubmitRequest, "now">, id: string): Promise<boolean | null>;
+  submit(request: SubmitRequest, message: OutgoingMessage): Promise<SubmitPlan["kind"]>;
+};
 /** Where a message goes instead of to the conversation's agent, such as to an Orcling it asks by name. */
 export type Route = (message: OutgoingMessage) => Promise<void>;
 
@@ -364,11 +396,38 @@ function restoreDraft<D>(outbox: Outbox<D>, key: string, message: Outgoing<D>, f
   }
 }
 
+/** Retry and Edit on this conversation's messages that did not go, served while its composer is open. */
+function useServedActions<D>(outbox: Outbox<D>, key: string, enqueue: (message: Outgoing<D>) => Promise<void>, restore: (message: Outgoing<D>, failure: string | null) => void) {
+  useEffect(
+    () =>
+      outbox.serve(key, {
+        retry(id) {
+          outbox.recover(key, id, (message) => {
+            // Sent again now, as the Mac will record it: the turn it starts counts from here.
+            const { error: _error, failedAt: _failedAt, ...failed } = message;
+            const again = { ...failed, at: Date.now() };
+            outbox.change(key, id, () => again);
+            return enqueue(again);
+          });
+        },
+        edit(id) {
+          outbox.recover(key, id, (message) => {
+            restore(message, null);
+          });
+        },
+      }),
+    [outbox, key, enqueue, restore],
+  );
+}
+
 /**
  * Sends the way a chat does. A message shows as sent the moment it is sent, in the conversation or in the queue while a
  * turn runs, and the composer is free again. Sends go out one at a time, each planned on the conversation as it stands
- * once the one before has taken hold, so two quick messages never start two processes. A message that does not go
- * stays where it shows with Retry and Edit; one that could not join the queue goes back to the composer with the reason.
+ * once the one before has taken hold, so two quick messages never start two processes. Whether a send landed is the
+ * Mac's to say: a failed call is asked after by its id, since its answer may have been lost on the way back. One the Mac
+ * holds landed; one it does not stays where it shows with Retry and Edit, or, refused by the queue, goes back to the
+ * composer with the reason. Without an answer it stays on its way under its id, and is asked after until one comes:
+ * words go back to the composer, to be sent under a new id, only once the Mac has said it does not hold them.
  */
 export function useOutbox<D>(outbox: Outbox<D>, { key, submitter, request, newId, giveBack, route }: OutboxSends<D>) {
   // A queued callback can outlive its screen. Only renders of its original scope update its destination.
@@ -389,21 +448,38 @@ export function useOutbox<D>(outbox: Outbox<D>, { key, submitter, request, newId
       const going: SubmitRequest = { ...now, now: message.now, ...(message.task && { task: message.task }) };
       delivery.landed = false;
       const outgoing = { ...message.message, messageId: message.id };
-      try {
-        const to = delivery.current.route?.(outgoing);
-        const kind = to ? (await to(outgoing), "continue") : await delivery.current.submitter.submit(going, outgoing);
+      const landed = (place: Outgoing<D>["place"]) => {
         delivery.landed = true;
-        const place = kind === "queue" ? "queue" : "conversation";
         outbox.change(key, message.id, (shown) => ({ ...shown, place, landedAt: Date.now() }));
         setTimeout(() => {
           if (outbox.read(key).find((row) => row.id === message.id)?.landedAt !== undefined) outbox.remove(key, message.id);
         }, SETTLE_MS);
+      };
+      let routed = false;
+      let failure: string;
+      try {
+        const to = delivery.current.route?.(outgoing);
+        routed = Boolean(to);
+        const kind = to ? (await to(outgoing), "continue") : await delivery.current.submitter.submit(going, outgoing);
+        return landed(kind === "queue" ? "queue" : "conversation");
       } catch (error) {
-        const failure = error instanceof Error ? error.message : "Message couldn’t send.";
-        if (message.place === "conversation") return outbox.change(key, message.id, (shown) => ({ ...shown, error: failure, failedAt: Date.now() }));
-        if (!outbox.read(key).some((each) => each.id === message.id)) return;
-        restore(message, failure);
+        failure = error instanceof Error ? error.message : "Message couldn’t send.";
       }
+      // A failed call may have landed all the same, its answer lost on the way back: only the Mac can say. Somewhere
+      // else a message was routed to keeps no record to ask.
+      let held: boolean | null = false;
+      if (!routed) {
+        try {
+          held = await delivery.current.submitter.status(delivery.current.request, message.id);
+        } catch (error) {
+          // A refusal is the Mac's answer, and settles as a no.
+          if (outbox.noAnswer(error)) return outbox.unanswered(key, message.id);
+        }
+      }
+      if (!outbox.read(key).some((each) => each.id === message.id)) return;
+      if (held) return landed(message.place);
+      if (message.place === "conversation") return outbox.change(key, message.id, (shown) => ({ ...shown, error: failure, failedAt: Date.now() }));
+      restore(message, failure);
     },
     [outbox, key, delivery, restore],
   );
@@ -446,26 +522,7 @@ export function useOutbox<D>(outbox: Outbox<D>, { key, submitter, request, newId
     [outbox, key, newId, enqueue, delivery],
   );
 
-  useEffect(
-    () =>
-      outbox.serve(key, {
-        retry(id) {
-          outbox.recover(key, id, (message) => {
-            // Sent again now, as the Mac will record it: the turn it starts counts from here.
-            const { error: _error, failedAt: _failedAt, ...failed } = message;
-            const again = { ...failed, at: Date.now() };
-            outbox.change(key, id, () => again);
-            return enqueue(again);
-          });
-        },
-        edit(id) {
-          outbox.recover(key, id, (message) => {
-            restore(message, null);
-          });
-        },
-      }),
-    [outbox, key, enqueue, restore],
-  );
+  useServedActions(outbox, key, enqueue, restore);
 
   return { send };
 }

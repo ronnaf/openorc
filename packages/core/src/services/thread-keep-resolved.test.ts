@@ -168,6 +168,27 @@ describe("a project that keeps resolved threads resolved", () => {
     expect([archivedAt(root.id), archivedAt(child.id)]).toEqual([expect.any(Number), expect.any(Number)]);
   });
 
+  it("files a quiet tree by its age without a thread at work or waiting on the person started under one resolved on its own", () => {
+    const own = project({ keepResolved: true });
+    const tree = (title: string, { quiet }: { quiet: boolean }) => {
+      const root = thread(own, title, { quiet: true });
+      const child = under(thread(own, `${title}: started under it`, { quiet: true }), root);
+      const apart = under(thread(own, `${title}: resolved on its own`, { quiet: true }), root);
+      resolve(apart.id);
+      // Started under it after it went, so the list shows it on its own, apart from the root's tree.
+      const below = under(thread(own, `${title}: started under that`, { quiet }), apart);
+      return { root, child, apart: [apart.id, archivedAt(apart.id)] as const, below };
+    };
+    const asking = tree("Asking", { quiet: true });
+    vi.spyOn(core.runs, "pending").mockReturnValue([{ runId: "run", taskId: null, threadId: asking.below.id, approvalId: "approval", detail: "" }]);
+    const working = tree("Working", { quiet: false });
+    for (const { root, child, apart, below } of [asking, working]) {
+      expect(core.threads.staysResolved(child.id)).toBe(true);
+      expect([root, child].map((t) => archivedAt(t.id))).toEqual([expect.any(Number), expect.any(Number)]);
+      expect([archivedAt(apart[0]), archivedAt(below.id)]).toEqual([apart[1], null]);
+    }
+  });
+
   it("refuses an agent's message to a quiet thread rather than bringing it back, and delivers one the person relays", async () => {
     const own = project({ keepResolved: true });
     const from = thread(own, "Sender");

@@ -1,4 +1,4 @@
-import { Component, memo, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, memo, useEffect, useMemo, useState, type ComponentProps, type ErrorInfo, type ReactNode } from "react";
 import { defaultTranslations, Streamdown, type CustomRenderer, type DiagramPlugin, type IconMap, type StreamdownProps } from "streamdown";
 import { createCodePlugin } from "@streamdown/code";
 import { math } from "@streamdown/math";
@@ -86,6 +86,21 @@ export interface RichTextProps extends StreamdownProps {
   renderers?: CustomRenderer[];
 }
 
+type SpanProps = ComponentProps<"span"> & { node?: unknown; "data-sd-animate"?: unknown };
+
+/**
+ * A word of a streaming reply. Streamdown wraps every word in a span with its fade, and once a word has been shown it
+ * keeps the span with a fade of no length, which ends where a plain word is (rich-text.css). Hundreds of those per
+ * reply each held a finished animation and a style of their own, restyled and collected with every frame. A shown
+ * word drops them, as it looks the same without.
+ */
+function StreamedWord({ node: _node, ...props }: SpanProps) {
+  const { "data-sd-animate": fades, style, ...plain } = props;
+  const fade = style as Record<string, unknown> | undefined;
+  const shown = fades !== undefined && fade?.["--sd-duration"] === "0ms" && Object.keys(fade).every((key) => key.startsWith("--sd-"));
+  return shown ? <span {...plain} /> : <span {...props} />;
+}
+
 /** One streaming-safe renderer for replies, task reports, and document previews. */
 export const RichText = memo(function RichText({ children, renderers, ...props }: RichTextProps) {
   const hasDiagram = /(?:^|\n)\s*(?:`{3,}|~{3,})mermaid\b/.test(children ?? "");
@@ -107,6 +122,8 @@ export const RichText = memo(function RichText({ children, renderers, ...props }
   }, [hasDiagram, mermaid]);
   const plugins = useMemo(() => ({ code, math, mermaid, ...(renderers && { renderers }) }), [mermaid, renderers]);
   const look = useTheme((s) => s.resolved);
+  const { animated, components: given } = props;
+  const components = useMemo(() => (animated ? { span: StreamedWord, ...given } : given), [animated, given]);
   return (
     <FormattingBoundary text={children ?? ""}>
       <Streamdown
@@ -118,6 +135,7 @@ export const RichText = memo(function RichText({ children, renderers, ...props }
         tableMaxHeight="480px"
         mermaid={diagramLooks[look]}
         {...props}
+        components={components}
         icons={icons}
       >
         {children}

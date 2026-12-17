@@ -425,8 +425,12 @@ export interface TurnFileChanges {
 /** What going back to one of the user's messages would change, for its confirmation. */
 export interface RewindPreview {
   message: { text: string; attachments: string[] };
-  /** What putting the files back changes in each, in lines; null counts for a binary file. */
+  /** What putting the files in the conversation's folder back changes in each, in lines; null counts for a binary file. */
   files: TurnFileChanges["files"];
+  /** The same for files Claude's own tools changed outside the folder, by absolute path, which go back from Claude's backups of them. */
+  outside: TurnFileChanges["files"];
+  /** Files Claude's own tools changed outside the folder that Claude kept no copy of from before the message, by absolute path: they stay as they are. */
+  outsideStays: string[];
   /** Why the files can't go back, which leaves only the conversation; null when they can. */
   filesBlocked: string | null;
   /** Commands the agent left running, which a rewind stops. */

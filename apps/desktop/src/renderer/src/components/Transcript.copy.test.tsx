@@ -13,7 +13,6 @@ vi.mock("./ThreadImages", () => ({
   isImageView: () => false,
   isImageGeneration: () => false,
 }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 vi.mock("./TaskCard", () => ({ TaskCard: () => null }));
 vi.mock("./QuestionCard", () => ({ QuestionCard: () => null }));
 

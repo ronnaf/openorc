@@ -43,7 +43,7 @@ export function FrozenOrganization({
 }) {
   return (
     <>
-      <TopBar orcling={false}>{organization.name}</TopBar>
+      <TopBar>{organization.name}</TopBar>
       <section className="organization-frozen" aria-label={organization.name}>
         {menu ? (
           <div className="page-column list-page organization-frozen-head">

@@ -1,4 +1,4 @@
-import { checkpoints, listEvents, redact, runCosts, runs, snapshots, tasks, threads, type Db, type LedgerWriter } from "@openorc/db";
+import { checkpoints, listEvents, redact, runCosts, runs, snapshots, subagents, tasks, threads, type Db, type LedgerWriter } from "@openorc/db";
 import { diffStat, pinObject, treeHash, worktree } from "@openorc/git";
 import type { OpenOrcMcpServer } from "@openorc/mcp";
 import { DEFAULT_CLAUDE_ACCOUNT, type Project, type Run, type Task, type Thread, type ThreadSession } from "@openorc/protocol";
@@ -8,7 +8,7 @@ import { checkpointRefs, snapshotRefs } from "./checkpoint-refs.js";
 import type { McpAppService } from "./mcp-apps.js";
 import { noticeLine } from "./notice-text.js";
 import { projectGit } from "./project-git.js";
-import { capturedTurnOutcome, providerTurnStatus, type CompletedTurn, type LiveRun, type Notification, type RunHooks, type RunScope, type TurnSettledOutcome } from "./run-types.js";
+import { capturedTurnOutcome, providerTurnStatus, working, type CompletedTurn, type LiveRun, type Notification, type RunHooks, type RunScope, type TurnSettledOutcome } from "./run-types.js";
 import { staysResolved } from "./thread-keep-resolved.js";
 
 /** The provider forgot the session: the words its CLIs use when a resume finds nothing. */
@@ -32,6 +32,22 @@ export function onLeftClaudeAccount(db: Db, run: Run): boolean {
   if (run.agent !== "claude" || run.orclingId || !run.threadId) return false;
   const thread = threads.get(db, run.threadId);
   return thread !== null && (thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT) !== (run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT);
+}
+
+/** The state of the provider session behind a thread, from its live process among `entries` or the fate of the last run it shows. */
+export function threadSession(db: Db, entries: ReadonlyMap<string, LiveRun>, threadId: string): ThreadSession {
+  const child = subagents.byThread(db, threadId);
+  if (child) {
+    const status = { running: "live", completed: "idle", stopped: "idle", failed: "error", no_updates: "idle" } as const;
+    return { status: status[child.status], message: child.status === "failed" ? child.result : null };
+  }
+  const live = [...entries.values()].find((entry) => entry.run.threadId === threadId);
+  if (live && (!live.failed || working(live))) return { status: "live", message: null };
+  const shown = live ? null : runs.lastShown(db, threadId);
+  const ended = shown?.ends ? shown.run : null;
+  const last = live ? { ...live.run, error: live.failed } : ended;
+  if (!last || (!live && last.state !== "error") || onLeftClaudeAccount(db, last)) return { status: "idle", message: null };
+  return failedSession(db, last);
 }
 
 /** A reply as one line, short enough for a notification. */

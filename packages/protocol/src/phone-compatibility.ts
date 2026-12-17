@@ -43,7 +43,11 @@ export const supportsBoardColumns = (capabilities: readonly string[] = []): bool
 /** A Mac that shares it finds the commit an id names and reads one commit's changes for a phone; an older Mac refuses `git.threadCommit`, `review.threadCommitChanges` and `review.threadCommitFileDiff`. */
 export const COMMIT_READS = "commit-reads";
 export const supportsCommitReads = (capabilities: readonly string[] = []): boolean => capabilities.includes(COMMIT_READS);
-/** A Mac that shares it starts a phone's thread under the ids the phone made for it and its first message; an older Mac refuses `threads.start` with `id`. */
+/**
+ * A Mac that shares it starts a phone's thread under the ids the phone made for it and its first message, and answers
+ * `runs.delivery`, which says whether it holds a message the phone sent; an older Mac refuses `threads.start` with `id`,
+ * and the method.
+ */
 export const START_IDS = "start-ids";
 export const supportsStartIds = (capabilities: readonly string[] = []): boolean => capabilities.includes(START_IDS);
 /**

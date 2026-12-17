@@ -2,17 +2,21 @@ import {
   isLive,
   reasoningSections,
   subagentGroups,
+  turnAsking,
   turnReply,
   turnShowsSender,
   turnStatus,
   turnStatusWords,
   turnShowsVoice,
   visualizationFromTool,
+  workMarkKind,
   workParts,
   workTiming,
   lastRecordedTurn,
   workTurns,
   type Block,
+  type ThreadMarkKind,
+  type TurnAsk,
 } from "@openorc/client";
 import type { ThreadNote, ThreadPerson, Visualization } from "@openorc/protocol";
 import { height } from "../generated/tokens";
@@ -32,7 +36,7 @@ export type WorkNow = Block | "reply" | null;
 /**
  * One row of the phone transcript: the units a turn reads as on the desktop, in its order. A person's message, then the
  * turn's head where it has one, its folded work, what follows the work (the reply, an approval, a question, an error)
- * and the turn's end; the agent's presence ends the transcript. `gap` is the space above the row.
+ * and the turn's end. `gap` is the space above the row.
  */
 export type Row = { key: string; gap: number } & (
   | { kind: "prompt"; block: MessageBlock }
@@ -43,7 +47,7 @@ export type Row = { key: string; gap: number } & (
    * (`sender`; null: a former member).
    */
   | { kind: "head"; voice: Voice | null; sender: ThreadPerson | null | undefined }
-  | { kind: "work"; turnId: string; runId: string; work: Block[]; live: boolean; now: WorkNow }
+  | { kind: "work"; turnId: string; runId: string; work: Block[]; live: boolean; now: WorkNow; agents: Block[] }
   /**
    * A piece of a reply: long replies are drawn a piece per row, so the list lays them out a piece at a time. The piece
    * still streaming reads its words from the run as they arrive (`source`), so the list itself holds still.
@@ -56,7 +60,7 @@ export type Row = { key: string; gap: number } & (
   /** An explanation the agent drew with the visualize tool, in a web view of its own. */
   | { kind: "visualization"; runId: string; block: ToolBlock; visualization: Visualization }
   /**
-   * Where a turn stands, "Working 12s" while it runs and "Worked for 41s" once done, then Copy for its reply once done:
+   * Where a turn stands, "Working 12s" while it runs and "Done in 41s" once done, then Copy for its reply once done:
    * one row from the turn's start to its end, so finishing swaps words in place and moves nothing. Its words are worked
    * out from primitives, so a streaming reply leaves the row alone.
    */
@@ -67,10 +71,13 @@ export type Row = { key: string; gap: number } & (
       startedAt: number | undefined;
       durationMs: number | undefined;
       outcome: string | undefined;
+      /** The kind of work under way while the turn runs, which its mark moves as. */
+      work: ThreadMarkKind;
+      /** What the running turn waits on the reader for. */
+      asking: TurnAsk | null;
       /** The reply Copy copies, once the turn is done. */
       text: string | null;
     }
-  | { kind: "presence"; working: boolean }
   /** A note in a cloud thread: words for the people it tags, beside the agent's work and never to it. */
   | { kind: "note"; note: ThreadNote }
 );
@@ -85,7 +92,12 @@ const GAP = { part: 14, prompt: 28, turn: 24, end: 10 };
  * line and below what it shows; the gaps beside it give that back.
  */
 const WORK_SPACE = (44 - 16) / 2;
-const spaceBelow = (row: Unspaced | undefined) => (row?.kind === "work" ? WORK_SPACE : 0);
+/**
+ * Space a row keeps inside itself below what it shows, which the row under it gives back. Sub agents' cards keep a
+ * part's gap, so a row whose agents' threads are all gone draws nothing and leaves no space.
+ */
+const SPACE_BELOW: Partial<Record<Unspaced["kind"], number>> = { work: WORK_SPACE, subagents: GAP.part };
+const spaceBelow = (row: Unspaced | undefined) => (row ? (SPACE_BELOW[row.kind] ?? 0) : 0);
 
 export type RowKind = Row["kind"];
 
@@ -104,6 +116,8 @@ export interface RowMemo {
   /** The last pass's rows, handed back whole when no row changed. */
   rows: Row[];
 }
+
+const NO_AGENTS: Block[] = [];
 
 export const emptyRowMemo = (): RowMemo => ({ turns: new Map(), top: { key: "", rows: [] }, rows: [] });
 
@@ -155,12 +169,20 @@ const sameAs: { [K in RowKind]: (a: RowOf<K>, b: RowOf<K>) => boolean } = {
   subagents: (a, b) => sameItems(a.blocks, b.blocks),
   waiting: (a, b) => a.runId === b.runId && a.title === b.title,
   visualization: sameBlock,
-  end: (a, b) => a.live === b.live && a.writing === b.writing && a.startedAt === b.startedAt && a.durationMs === b.durationMs && a.outcome === b.outcome && a.text === b.text,
-  presence: (a, b) => a.working === b.working,
+  end: (a, b) =>
+    a.live === b.live &&
+    a.writing === b.writing &&
+    a.startedAt === b.startedAt &&
+    a.durationMs === b.durationMs &&
+    a.outcome === b.outcome &&
+    a.work === b.work &&
+    a.asking === b.asking &&
+    a.text === b.text,
   note: (a, b) => a.note.id === b.note.id && a.note.read === b.note.read,
   head: (a, b) => sameVoice(a.voice, b.voice) && samePerson(a.sender, b.sender),
   // A streamed delta the row does not draw keeps the row, so the list and the open steps card hold still.
-  work: (a, b) => a.live === b.live && a.runId === b.runId && sameNow(a.now, b.now) && a.work.length === b.work.length && a.work.every((block, i) => drawnSame(block, b.work[i]!)),
+  work: (a, b) =>
+    a.live === b.live && a.runId === b.runId && sameNow(a.now, b.now) && sameItems(a.agents, b.agents) && a.work.length === b.work.length && a.work.every((block, i) => drawnSame(block, b.work[i]!)),
   // A streaming piece reads its own words, so only a change of shape makes it a new row.
   reply: (a, b) => a.streaming === b.streaming && (a.streaming || a.text === b.text) && a.proofs === b.proofs,
 };
@@ -276,13 +298,24 @@ function turnParts(turn: { id: string; blocks: Block[] }, live: boolean, fallbac
   const sent = turnShowsSender(sender, messageAuthor(names.senders, prompt)) ? sender : undefined;
   if (spoke && (names.voice || sent !== undefined)) rows.push({ kind: "head", key: `head:${turn.id}`, voice: names.voice, sender: sent });
   const cards = after.filter((block) => block.kind === "approval");
+  // The agents the turn sent out show as cards after its work, and its last work row's receipt counts them.
+  const agents = after.filter((block) => block.kind === "tool" && block.subagent);
   const segments = workSegments(turn.blocks, work, cards);
   const last = segments.findLastIndex((segment) => segment.length > 0);
   segments.forEach((segment, index) => {
     if (segment.length) {
       const key = index ? `${turn.id}:${index}` : turn.id;
       const live = timing.live && index === last;
-      rows.push({ kind: "work", key: `work:${key}`, turnId: key, runId, work: segment, live, now: index === last ? workNow(turn.blocks, after, timing.live) : null });
+      rows.push({
+        kind: "work",
+        key: `work:${key}`,
+        turnId: key,
+        runId,
+        work: segment,
+        live,
+        now: index === last ? workNow(turn.blocks, after, timing.live) : null,
+        agents: index === last ? agents : NO_AGENTS,
+      });
     }
     const card = cards[index];
     if (card) rows.push(...afterRows(card, runId));
@@ -290,11 +323,7 @@ function turnParts(turn: { id: string; blocks: Block[] }, live: boolean, fallbac
   rows.push(...noteRows(notesAfter(notes, work)));
   const rest = after.filter((block) => block.kind !== "approval");
   rows.push(...afterTurnRows(rest, runId, timing.live ? null : work));
-  const reply = turnReply(after.filter((block) => !providerError(block)));
-  const writing = after.some((block) => block.kind === "message" && block.role === "assistant" && block.streaming);
-  const end = { live: timing.live, writing, startedAt: timing.startedAt, durationMs: timing.durationMs, outcome: timing.outcome };
-  // A finished turn that neither took a time nor said anything to copy has nothing to end on.
-  if (spoke && (turnStatusWords(turnStatus(end, 0)) || reply)) rows.push({ kind: "end", key: `end:${turn.id}`, ...end, text: !timing.live && reply ? reply.text : null });
+  if (spoke) rows.push(...endRows(turn, timing, after));
   // What follows the work, and any block the turn does not draw, has its notes after the turn's end.
   const placed = new Set([...before, ...work]);
   rows.push(
@@ -306,6 +335,23 @@ function turnParts(turn: { id: string; blocks: Block[] }, live: boolean, fallbac
     ),
   );
   return rows;
+}
+
+/** A turn's end row. A finished turn that neither took a time nor said anything to copy has nothing to end on. */
+function endRows(turn: { id: string; blocks: Block[] }, timing: ReturnType<typeof workTiming>, after: Block[]): Unspaced[] {
+  const reply = turnReply(after.filter((block) => !providerError(block)));
+  const writing = after.some((block) => block.kind === "message" && block.role === "assistant" && block.streaming);
+  const end = {
+    live: timing.live,
+    writing,
+    startedAt: timing.startedAt,
+    durationMs: timing.durationMs,
+    outcome: timing.outcome,
+    work: timing.live ? workMarkKind(turn.blocks.findLast(isLive)) : ("working" as const),
+    asking: timing.live ? turnAsking(turn.blocks) : null,
+  };
+  if (!turnStatusWords(turnStatus(end, 0)) && !reply) return [];
+  return [{ kind: "end", key: `end:${turn.id}`, ...end, text: !timing.live && reply ? reply.text : null }];
 }
 
 const noteRows = (notes: readonly ThreadNote[]): Unspaced[] => notes.map((note) => ({ kind: "note", key: `note:${note.id}`, note }));
@@ -349,13 +395,9 @@ function turnRows(turn: { id: string; blocks: Block[] }, live: boolean, fallback
   return turnParts(turn, live, fallbackRunId, names, notes).map((row, index, rows) => ({ ...row, gap: gapAbove(row, rows[index - 1], opening) }) as Row);
 }
 
-/**
- * What the thread screen knows of the conversation's activity, as the desktop passes it: `live` while the newest turn
- * may still run, and `working` while the thread is busy, which counts background work its turn left running.
- */
+/** What the thread screen knows of the conversation's activity, as the desktop passes it: `live` while the newest turn may still run. */
 export interface TranscriptActivity {
   live: boolean;
-  working: boolean;
 }
 
 /**
@@ -364,7 +406,7 @@ export interface TranscriptActivity {
  * array back. So a streamed word changes no row at all (the streaming piece reads its words itself), and a frame that
  * updates a step hands the list that one new row.
  */
-export function transcriptRows(blocks: Block[], { live, working }: TranscriptActivity, runId: string, memo: RowMemo, { voices, senders }: TurnNames = NO_NAMES, notes: NotePlaces = NO_NOTES): Row[] {
+export function transcriptRows(blocks: Block[], { live }: TranscriptActivity, runId: string, memo: RowMemo, { voices, senders }: TurnNames = NO_NAMES, notes: NotePlaces = NO_NOTES): Row[] {
   const turns = workTurns(blocks);
   const liveId = live ? lastRecordedTurn(turns) : undefined;
   const next: RowMemo["turns"] = new Map();
@@ -394,7 +436,6 @@ export function transcriptRows(blocks: Block[], { live, working }: TranscriptAct
     rows.push(...fresh);
   });
   memo.turns = next;
-  if (turns.length) rows.push(presenceRow(memo, working, GAP.part - spaceBelow(rows.at(-1))));
   if (sameItems(rows, memo.rows)) return memo.rows;
   memo.rows = rows;
   return rows;
@@ -408,33 +449,22 @@ function topNoteRows(memo: RowMemo, notes: NotePlaces): Row[] {
 }
 
 /**
- * What waits on the person outside the loaded conversation, after it and before the agent's presence: a head for each
- * run, then a card for each approval or question it asks.
+ * What waits on the person outside the loaded conversation, after it: a head for each run, then a card for each
+ * approval or question it asks.
  */
 export function withWaitingApprovals(rows: Row[], waiting: readonly WaitingApproval[]): Row[] {
   if (!waiting.length) return rows;
-  const presence = rows.at(-1)?.kind === "presence" ? rows.at(-1) : undefined;
-  const added: Row[] = presence ? rows.slice(0, -1) : rows.slice();
+  const added: Row[] = rows.slice();
   for (const { runId, task, blocks } of waiting) {
     const above = added.at(-1);
     added.push({ kind: "waiting", key: `waiting:${runId}`, gap: above ? GAP.turn - spaceBelow(above) : 0, runId, title: task });
     for (const block of blocks) added.push({ kind: "card", key: `card:${runId}:${block.id}`, gap: GAP.part, runId, block });
   }
-  if (presence) added.push({ ...presence, gap: GAP.part });
   return added;
 }
 
-/** The agent at the end of the conversation, working while the thread is, the same row object until that changes. */
-function presenceRow(memo: RowMemo, working: boolean, gap: number): Row {
-  const last = memo.rows.at(-1);
-  return last?.kind === "presence" && last.working === working && last.gap === gap ? last : { kind: "presence", key: "presence", gap, working };
-}
-
-/**
- * The newest row, the one the New chip watches: the agent's presence always ends the list, and a running turn's end
- * stays below what the turn adds, so neither is news; a turn that finished is.
- */
-export const newestRow = (rows: Row[]): Row | null => rows.findLast((row) => row.kind !== "presence" && !(row.kind === "end" && row.live)) ?? null;
+/** The newest row, the one the New chip watches: a running turn's end stays below what the turn adds, so it is not news; a turn that finished is. */
+export const newestRow = (rows: Row[]): Row | null => rows.findLast((row) => !(row.kind === "end" && row.live)) ?? null;
 
 /** What the end of the conversation holds: its newest row, and how much the newest reply has said so far. */
 export interface EndMark {
@@ -458,10 +488,10 @@ export function unsentRows(rows: Row[]): string[] {
 
 /**
  * Rows that are always this tall below their gap, so the list places them exactly before they draw: a turn's head where
- * it keeps one, a waiting run's head, a turn's end (one control, live or done) and the agent's presence. Their views
+ * it keeps one, a waiting run's head and a turn's end (one control, live or done). Their views
  * take these heights from here.
  */
-export const FIXED_HEIGHT = { head: 16, waiting: 16, end: height["control-md"], presence: 36 } as const satisfies Partial<Record<RowKind, number>>;
+export const FIXED_HEIGHT = { head: 16, waiting: 16, end: height["control-md"] } as const satisfies Partial<Record<RowKind, number>>;
 
 export function fixedHeight(row: Row): number | undefined {
   const fixed: number | undefined = (FIXED_HEIGHT as Partial<Record<RowKind, number>>)[row.kind];

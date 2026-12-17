@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { Session, SessionChange } from "./session.js";
+import { Refused, type Session, type SessionChange } from "./session.js";
 import { TaskRuns } from "./task-runs.js";
 import { SOCKET } from "./wire.js";
 
@@ -96,4 +96,27 @@ it("asks a server that runs no column agents for nothing", async () => {
   const server = standIn(() => []);
   expect(await new TaskRuns({ session: server.session, spaces, tasks: runs(false) }).waiting("org-1")).toEqual([]);
   expect(server.asked).toEqual([]);
+});
+
+it("says a run this computer took finished, or failed to start with why, and takes a run the server no longer keeps as told", async () => {
+  const run = { id: "run-1", columnId: "c", state: "finished", runner: { userId: "me", name: "Me" }, requestedAt: "2026-11-26T10:00:00.000Z" };
+  let answer: () => unknown = () => run;
+  const server = standIn(() => answer());
+  const taskRuns = new TaskRuns({ session: server.session, spaces, tasks: runs(true) });
+  await taskRuns.finished("org-1", "run-1");
+  await taskRuns.failed("org-1", "run-1", `Codex is turned off. ${"x".repeat(400)}`);
+  const said = server.asked.map(({ path, body }) => [path, (body as { state: string }).state, (body as { reason?: string }).reason ?? null]);
+  expect(said).toEqual([
+    ["/task-runs/run-1/report", "finished", null],
+    ["/task-runs/run-1/report", "failed", expect.stringMatching(/^Codex is turned off\. x{279}$/)],
+  ]);
+  // The card moved on and its run went with it.
+  answer = () => {
+    throw new Refused("That run isn't here.", 404);
+  };
+  await expect(taskRuns.finished("org-1", "run-1")).resolves.toBeUndefined();
+  answer = () => {
+    throw new Refused("Slow down.", 429);
+  };
+  await expect(taskRuns.finished("org-1", "run-1")).rejects.toThrow("Slow down.");
 });

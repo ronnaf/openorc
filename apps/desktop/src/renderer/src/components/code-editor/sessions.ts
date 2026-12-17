@@ -33,8 +33,3 @@ export function keepSession(key: string, session: EditorSession): void {
 export function closeEditorSession(key: string): void {
   sessions.delete(key);
 }
-
-/** Whether `session` is still the one kept under `key`: false once it was closed or evicted. */
-export function isKept(key: string, session: EditorSession): boolean {
-  return sessions.get(key) === session;
-}

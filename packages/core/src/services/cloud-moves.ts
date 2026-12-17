@@ -334,13 +334,17 @@ export class CloudMoves {
     }
   }
 
-  /** A thread's runs as turns: each person's message and what followed it, as one turn. What a rewind took out stays behind. */
+  /**
+   * A thread's runs as turns: each person's message and what followed it, as one turn. What a rewind took out stays
+   * behind, and so does where the agent took each message in, which only a rewind here reads.
+   */
   private *turnsOf(thread: Thread): Generator<Extract<ArrivalLine, { kind: "turn" }>> {
     const settings = this.settingsOf(thread);
     for (const run of runs.listForThread(this.deps.db, thread.id)) {
       const outcome = OUTCOMES[run.state] ?? "success";
       let turn: Extract<ArrivalLine, { kind: "turn" }> | null = null;
       for (const event of listEvents(this.deps.db, run.id, { limit: Number.MAX_SAFE_INTEGER })) {
+        if (event.type === "message.received") continue;
         const at = new Date(event.ts).toISOString();
         if (event.type === "message.completed" && event.role === "user") {
           if (turn) yield turn;

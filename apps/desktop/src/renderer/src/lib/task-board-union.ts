@@ -104,7 +104,7 @@ export function unionBoardColumns(tasks: readonly TaskRecord[], union: readonly 
     name: column.name,
     stage: column.stage,
     slot: index,
-    kept: null,
+    keptId: null,
     members: new Map(column.members.map((member) => [member.projectId, member.columnId])),
     job: column.jobEnabled ? column.job : null,
     tasks: [],
@@ -112,7 +112,7 @@ export function unionBoardColumns(tasks: readonly TaskRecord[], union: readonly 
   for (const stage of statuses) {
     if (columns.some((column) => column.stage === stage) || !tasks.some((record) => record.task.status === stage)) continue;
     const next = columns.findIndex((column) => statuses.indexOf(column.stage) > statuses.indexOf(stage));
-    columns.splice(next < 0 ? columns.length : next, 0, { id: stage, name: statusLabel[stage], stage, slot: null, kept: null, tasks: [] });
+    columns.splice(next < 0 ? columns.length : next, 0, { id: stage, name: statusLabel[stage], stage, slot: null, keptId: null, tasks: [] });
   }
   const byProject = new Map(boards.map((board) => [board.projectId, board]));
   for (const record of tasks) cardColumn(record, columns, byProject, keeper)?.tasks.push(record);

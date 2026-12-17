@@ -7,7 +7,6 @@ import { TranscriptContents } from "./Transcript";
 
 vi.mock("../lib/rpc", () => ({ core: { call: vi.fn(), onReady: vi.fn(), onPush: () => () => {} } }));
 vi.mock("./TaskCard", () => ({ TaskCard: () => null }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 afterEach(() => {
   cleanup();
   runs.reset();

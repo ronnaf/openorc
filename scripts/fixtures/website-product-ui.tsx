@@ -891,7 +891,7 @@ function pageStates({ mode, now, project, orclings, patch }: { mode: string; now
         body: "Connect a project, then start a conversation.\n\n- A short welcome\n- One clear next step",
         headSha: "a".repeat(40),
         baseSha: "b".repeat(40),
-        forkOwner: null,
+        fork: null,
         viewer: "you",
       };
     if (method === "pulls.diff") return { patch, headSha: "a".repeat(40) };

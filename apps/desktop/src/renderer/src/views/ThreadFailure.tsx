@@ -18,7 +18,7 @@ export function ThreadFailure({ failure, first, last, onClose }: { failure: Fail
   ) : null;
   return (
     <main className="workspace-main well flex-1 min-w-0 flex flex-col">
-      <TopBar windowDragSurface tabs={first} inSplit={!first} rightmost={last} orcling={false} actions={close}>
+      <TopBar windowDragSurface tabs={first} inSplit={!first} rightmost={last} actions={close}>
         {first ? <ThreadTabs /> : <span />}
       </TopBar>
       <div className="flex-1 min-h-0">

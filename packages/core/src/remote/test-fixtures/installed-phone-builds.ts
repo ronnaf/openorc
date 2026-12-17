@@ -48,6 +48,7 @@ export function everyEvent(runId: string): AgentEvent[] {
     { type: "session.started", agent: "claude", externalSessionId: "session-one", model: "fixture-model", capabilities: ["steer"], tools: ["Bash", "Read"] },
     { type: "turn.started", turnId: "turn-one" },
     { type: "message.completed", messageId: "prompt", role: "user", text: "Why does the retry test time out?", attachments: ["/attachments/shot.png"] },
+    { type: "message.received", messageId: "prompt" },
     { type: "thinking.started", messageId: "thought" },
     { type: "thinking.delta", messageId: "thought", text: "Look at the queue first." },
     { type: "thinking.completed", messageId: "thought", text: "Look at the queue first." },

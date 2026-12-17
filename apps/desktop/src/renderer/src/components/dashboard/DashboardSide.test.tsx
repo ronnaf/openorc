@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { LocalServer, LocalThread, OpenPull, ProjectOpenPulls } from "@openorc/protocol";
+import { WORKSPACE_ID, type LocalServer, type LocalThread, type OpenPull, type ProjectOpenPulls } from "@openorc/protocol";
 import { PullsSection, ServersSection, ThreadsSection, usePullBrief } from "./DashboardSide";
 
 const stop = vi.hoisted(() => vi.fn());
@@ -47,7 +47,7 @@ const open = (...numbers: number[]): ProjectOpenPulls[] => [{ projectId: "projec
 /** The Pull requests list as the Dashboard draws it from its read. */
 function Pulls() {
   const pulls = usePullBrief(null);
-  return <PullsSection listed={pulls.listed} open={pulls.open} failure={pulls.failure} />;
+  return <PullsSection projectId={null} listed={pulls.listed} open={pulls.open} failure={pulls.failure} />;
 }
 
 afterEach(() => {
@@ -101,6 +101,12 @@ test("every project's list says whose each thread is, and a thread at rest in on
   everywhere.unmount();
   const one = render(<ThreadsSection projectId="project-1" />);
   expect(one.container.querySelector(".dash-place")).toBeNull();
+});
+
+test("every project's list names a Workspace thread's place as the sidebar does", () => {
+  read.threads = [{ ...load("thread-1", 300, 0), projectId: WORKSPACE_ID }];
+  const { container } = render(<ThreadsSection projectId={null} />);
+  expect(container.querySelector(".dash-place")?.textContent).toBe("No project");
 });
 
 test("no thread's agent running leaves the list out", () => {

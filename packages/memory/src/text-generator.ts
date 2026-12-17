@@ -9,6 +9,10 @@ const TITLE_PROMPT = `Name this conversation between a user and a coding agent.
 Return ONLY minified JSON, no prose, no code fences: {"title":string}
 Rules: 2 to 4 words and at most 28 characters, sentence case, no quotes and no trailing period. Name the subject, not the request: "Sidebar traffic lights", not "Fix the sidebar".`;
 
+/** A title's whole input is its prompt, so the namer needs none of the agent's own setup. */
+const TITLE_SYSTEM =
+  'You name conversations between a user and a coding agent. A name is usually 2 or 3 plain words naming the subject, like "Sidebar traffic lights", "Release signing keys" or "Login form errors". Never start with a verb, never use Markdown, and never go over 28 characters.';
+
 /** Codex enforces this schema on the title reply. */
 const TITLE_SCHEMA = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string" } } };
 
@@ -23,12 +27,16 @@ export interface TextGeneratorOptions {
   /** Complete immutable environment paired with `binary` by the core. */
   env?: Readonly<NodeJS.ProcessEnv>;
   timeoutMs?: number;
-  /** Limit reasoning on small background jobs without changing distillation. */
+  /**
+   * Limit reasoning on small background jobs without changing distillation. On Claude, low is its smallest thinking
+   * budget: a title thought over that briefly keeps to its rules, and one not thought over at all often runs long.
+   */
   effort?: "low";
   /**
    * Who the agent is for a job whose whole input is the prompt. On Claude it replaces Claude Code's agent prompt: with no
-   * tools and no extended thinking the answer comes straight back; offered tools, a model reaches for a file it already
-   * has. Codex takes it as its developer instructions, and OpenCode and Oh My Pi as their agent's prompt.
+   * tools and, unless `effort` allows a little, no extended thinking the answer comes straight back; offered tools, a
+   * model reaches for a file it already has. Codex takes it as its developer instructions, and OpenCode and Oh My Pi as
+   * their agent's prompt.
    */
   system?: string;
 }
@@ -48,7 +56,7 @@ export class TextGenerator {
   /** A short name for a thread from its first exchange, or null when the model cannot be reached. */
   async title(exchange: { request: string; reply: string | null }): Promise<string | null> {
     const prompt = [TITLE_PROMPT, "", `User: ${clip(exchange.request, 1500)}`, ...(exchange.reply ? [``, `Assistant: ${clip(exchange.reply, 1500)}`] : [])].join("\n");
-    const raw = await this.ask(prompt, TITLE_SCHEMA);
+    const raw = await this.ask(prompt, TITLE_SCHEMA, { system: TITLE_SYSTEM });
     return raw ? parseTitle(raw) : null;
   }
 
@@ -58,16 +66,17 @@ export class TextGenerator {
    * on a harness whose catalog entry says it makes pictures.
    */
   complete(prompt: string, schema: object, pictures?: string): Promise<string | null> {
-    return this.ask(prompt, schema, pictures);
+    return this.ask(prompt, schema, { pictures });
   }
 
-  /** Each harness needs its own one-shot invocation; a harness without one cannot generate text. */
-  protected ask(prompt: string, schema: object, pictures?: string): Promise<string | null> {
+  /** Each harness needs its own one-shot invocation; a harness without one cannot generate text. A job's own `system` stands in for the generator's. */
+  protected ask(prompt: string, schema: object, job: { system?: string; pictures?: string } = {}): Promise<string | null> {
+    const system = job.system ?? this.options.system;
     const runners: Record<HarnessId, () => Promise<string | null>> = {
-      claude: () => this.runClaude(prompt),
-      codex: () => this.runCodex(prompt, schema, pictures),
-      opencode: () => this.runOpenCode(prompt),
-      omp: () => this.runOmp(prompt),
+      claude: () => this.runClaude(prompt, system),
+      codex: () => this.runCodex(prompt, schema, system, job.pictures),
+      opencode: () => this.runOpenCode(prompt, system),
+      omp: () => this.runOmp(prompt, system),
       cursor: () => Promise.resolve(null),
       pi: () => Promise.resolve(null),
       antigravity: () => Promise.resolve(null),
@@ -77,16 +86,16 @@ export class TextGenerator {
   }
 
   /** The prompt goes over stdin, like the other harnesses', so conversation text never appears in a command line other accounts can read. */
-  private runClaude(prompt: string): Promise<string | null> {
+  private runClaude(prompt: string, system: string | undefined): Promise<string | null> {
     const binary = this.options.binary ?? agentBinary("claude");
     const model = this.options.model ?? "claude-haiku-4-5-20251001";
     // Only the user's own settings: project settings come from the working folder, which is not the user's project here.
-    const { system } = this.options;
     const tools = system === undefined ? ["--disallowed-tools", "Bash", "Edit", "Write", "WebFetch", "WebSearch"] : ["--tools", "", "--system-prompt", system];
     const args = ["-p", "--model", model, "--output-format", "json", "--max-turns", "1", "--setting-sources", "user", "--strict-mcp-config", ...tools];
     const env: NodeJS.ProcessEnv = { ...(this.options.env ?? process.env) };
     delete env["CLAUDECODE"];
-    if (system !== undefined) env["MAX_THINKING_TOKENS"] = "0";
+    if (this.options.effort === "low") env["MAX_THINKING_TOKENS"] = "1024";
+    else if (system !== undefined) env["MAX_THINKING_TOKENS"] = "0";
     if (this.options.apiKey) env["ANTHROPIC_API_KEY"] = this.options.apiKey;
     return this.spawn({
       binary,
@@ -107,7 +116,7 @@ export class TextGenerator {
    * A run that may draw prints its events instead, which name the session
    * whose pictures are then taken.
    */
-  private async runCodex(prompt: string, schema: object, pictures?: string): Promise<string | null> {
+  private async runCodex(prompt: string, schema: object, system: string | undefined, pictures?: string): Promise<string | null> {
     const binary = this.options.binary ?? agentBinary("codex");
     const dir = await mkdtemp(join(tmpdir(), "openorc-distill-"));
     const schemaPath = join(dir, "schema.json");
@@ -116,7 +125,7 @@ export class TextGenerator {
       await writeFile(schemaPath, JSON.stringify(schema));
       const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}", "--output-schema", schemaPath, "-o", outPath, "-"];
       if (pictures) args.splice(1, 0, "--json");
-      if (this.options.system !== undefined) args.splice(1, 0, "-c", `developer_instructions=${JSON.stringify(this.options.system)}`);
+      if (system !== undefined) args.splice(1, 0, "-c", `developer_instructions=${JSON.stringify(system)}`);
       if (this.options.effort) args.splice(1, 0, "-c", `model_reasoning_effort="${this.options.effort}"`);
       if (this.options.model) args.splice(1, 0, "--model", this.options.model);
       const env: NodeJS.ProcessEnv = { ...(this.options.env ?? process.env), NO_COLOR: "1" };
@@ -130,7 +139,7 @@ export class TextGenerator {
     }
   }
 
-  private runOpenCode(prompt: string): Promise<string | null> {
+  private runOpenCode(prompt: string, system: string | undefined): Promise<string | null> {
     // Require an explicit resolved model: OpenCode's conversation default may be expensive.
     if (!this.options.model) return Promise.resolve(null);
     const binary = this.options.binary ?? agentBinary("opencode");
@@ -142,7 +151,7 @@ export class TextGenerator {
       OPENCODE_CONFIG_CONTENT: JSON.stringify({
         share: "disabled",
         permission: "deny",
-        agent: { [agent]: { mode: "primary", steps: 1, permission: "deny", prompt: this.options.system ?? "Return only the text requested by the user. Do not use tools." } },
+        agent: { [agent]: { mode: "primary", steps: 1, permission: "deny", prompt: system ?? "Return only the text requested by the user. Do not use tools." } },
       }),
     };
     return this.spawn({
@@ -166,10 +175,9 @@ export class TextGenerator {
    * Oh My Pi's print mode with no tools, extensions, skills, rules or context files, and no saved session: the prompt
    * in, the answer out. An explicit model avoids using an expensive default.
    */
-  private runOmp(prompt: string): Promise<string | null> {
+  private runOmp(prompt: string, system: string | undefined): Promise<string | null> {
     if (!this.options.model) return Promise.resolve(null);
     const binary = this.options.binary ?? agentBinary("omp");
-    const system = this.options.system ?? "Return only the text requested by the user. Do not use tools.";
     const args = [
       "-p",
       "--no-session",
@@ -183,7 +191,7 @@ export class TextGenerator {
       "--no-lsp",
       "--no-title",
       "--system-prompt",
-      system,
+      system ?? "Return only the text requested by the user. Do not use tools.",
     ];
     if (this.options.effort) args.push("--thinking", this.options.effort);
     return this.spawn({ binary, args, env: { ...(this.options.env ?? process.env), NO_COLOR: "1" }, read: (stdout) => stdout.trim() || null, stdin: prompt });

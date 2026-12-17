@@ -1,4 +1,4 @@
-import { Db, projects, threads } from "@openorc/db";
+import { Db, projects, teamTaskThreads, threadQueue, threads } from "@openorc/db";
 import type { WaitingTaskRun } from "@openorc/hosted";
 import type { SpaceProject } from "@openorc/protocol";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,6 +16,8 @@ let listener: ((spaceId: string) => void) | null;
 const claim = vi.fn(async (_spaceId: string, _id: string) => true);
 const noFolder = vi.fn(async (_spaceId: string, _id: string) => {});
 const finished = vi.fn(async (_spaceId: string, _id: string) => {});
+const failed = vi.fn(async (_spaceId: string, _id: string, _reason: string) => {});
+const activity = vi.fn((_threadId: string): "idle" | "running" | "waiting" => "idle");
 const start = vi.fn();
 const queue = vi.fn();
 
@@ -30,6 +32,7 @@ const account = {
     claim,
     noFolder,
     finished,
+    failed,
   },
   spaces: { projects: async () => paired },
 };
@@ -63,10 +66,17 @@ afterEach(() => {
   db.close();
   rmSync(folder, { recursive: true, force: true });
   vi.clearAllMocks();
+  activity.mockImplementation(() => "idle");
 });
 
 const runner = (staysResolved = () => false) =>
-  new TeamColumnRuns({ db, account: () => account as never, threads: { start, queueAutomatic: queue, staysResolved } as never, log: { info: () => {}, warn: () => {}, error: () => {} } as never });
+  new TeamColumnRuns({
+    db,
+    account: () => account as never,
+    threads: { start, queueAutomatic: queue, staysResolved } as never,
+    activity,
+    log: { info: () => {}, warn: () => {}, error: () => {} } as never,
+  });
 
 it("claims a run waiting for this person and starts its column's agent in the project's folder here, told the task and where it goes next", async () => {
   waiting = [item("run-1")];
@@ -130,14 +140,18 @@ it("looks in each organization as it starts, and again whenever told runs may be
   expect(listener).toBeNull();
 });
 
+const startedThread = async () => ((await start.mock.results[0]!.value) as { thread: { id: string } }).thread.id;
+
 it("tells the server once when a column agent's turn ends, also for a card that came back", async () => {
   waiting = [item("run-1")];
   const team = runner();
   await team.check("org-1");
-  const threadId = ((await start.mock.results[0]!.value) as { thread: { id: string } }).thread.id;
+  const threadId = await startedThread();
   team.finished(threadId);
   team.finished(threadId);
   team.finished("a-thread-of-its-own");
+  await vi.waitFor(() => expect(teamTaskThreads.ofThread(db, threadId)?.runId).toBeNull());
+  team.finished(threadId);
   expect(finished.mock.calls).toEqual([["org-1", "run-1"]]);
   waiting = [item("run-2")];
   await team.check("org-1");
@@ -146,4 +160,75 @@ it("tells the server once when a column agent's turn ends, also for a card that 
     ["org-1", "run-1"],
     ["org-1", "run-2"],
   ]);
+});
+
+it("says nothing at a turn's end while the agent goes on: with background work, or a message waiting to start its next turn", async () => {
+  waiting = [item("run-1")];
+  const team = runner();
+  await team.check("org-1");
+  const threadId = await startedThread();
+  activity.mockImplementation(() => "running");
+  team.finished(threadId);
+  activity.mockImplementation(() => "idle");
+  const message = threadQueue.enqueue(db, { threadId, text: "This task is back.", attachments: [], requestKey: "back" });
+  team.finished(threadId);
+  expect(finished).not.toHaveBeenCalled();
+  threadQueue.update(db, message.id, "delivered");
+  team.finished(threadId);
+  expect(finished.mock.calls).toEqual([["org-1", "run-1"]]);
+});
+
+it("keeps a run the server could not be told of, and tells it on the next look", async () => {
+  waiting = [item("run-1")];
+  const team = runner();
+  await team.check("org-1");
+  const threadId = await startedThread();
+  waiting = [];
+  finished.mockRejectedValueOnce(new Error("OpenOrc Cloud can't be reached."));
+  team.finished(threadId);
+  await vi.waitFor(() => expect(finished).toHaveBeenCalledTimes(1));
+  expect(teamTaskThreads.ofThread(db, threadId)?.runId).toBe("run-1");
+  await team.check("org-1");
+  await vi.waitFor(() => expect(teamTaskThreads.ofThread(db, threadId)?.runId).toBeNull());
+  expect(finished.mock.calls).toEqual([
+    ["org-1", "run-1"],
+    ["org-1", "run-1"],
+  ]);
+});
+
+it("tells on a look the end of a run whose turn was cut off, as by the app quitting, and leaves one still at work", async () => {
+  waiting = [item("run-1"), item("run-2", "Build", "task-2")];
+  await runner().check("org-1");
+  const [cutOff, atWork] = await Promise.all(start.mock.results.map(async (result) => ((await result.value) as { thread: { id: string } }).thread.id));
+  waiting = [];
+  activity.mockImplementation((threadId) => (threadId === atWork ? "running" : "idle"));
+  // The app starts again: nothing told the first thread's run had ended.
+  await runner().check("org-1");
+  await vi.waitFor(() => expect(teamTaskThreads.ofThread(db, cutOff!)?.runId).toBeNull());
+  expect(finished.mock.calls).toEqual([["org-1", "run-1"]]);
+  expect(teamTaskThreads.ofThread(db, atWork!)?.runId).toBe("run-2");
+});
+
+it("says a run it took failed, with why, when its agent does not start, and goes on to the next", async () => {
+  start.mockRejectedValueOnce(new Error("Codex is turned off."));
+  waiting = [item("run-1"), item("run-2", "Build", "task-2")];
+  await runner().check("org-1");
+  expect(failed.mock.calls).toEqual([["org-1", "run-1", "Codex is turned off."]]);
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+it("says a run failed when the card came back and its thread could not be told, and keeps no run on the thread", async () => {
+  waiting = [item("run-1")];
+  const team = runner();
+  await team.check("org-1");
+  const threadId = await startedThread();
+  team.finished(threadId);
+  await vi.waitFor(() => expect(teamTaskThreads.ofThread(db, threadId)?.runId).toBeNull());
+  queue.mockImplementationOnce(() => {
+    throw new Error("OpenOrc is closing.");
+  });
+  waiting = [item("run-2")];
+  await team.check("org-1");
+  expect(failed.mock.calls).toEqual([["org-1", "run-2", "OpenOrc is closing."]]);
+  expect(teamTaskThreads.ofThread(db, threadId)?.runId).toBeNull();
 });

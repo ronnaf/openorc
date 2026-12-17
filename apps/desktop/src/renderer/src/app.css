@@ -142,12 +142,14 @@
 :where([data-plane], .menu-popup, .floating-popover, .project-picker-popup, .composer-context-popup, .model-picker-popup, .composer-effort-popup, [role="dialog"]) {
   --current-row-fill: var(--surface-2);
   --control-fill: var(--surface-2);
-  /* A plane's fill is a carved piece's own in dark, so a piece on a plane always draws its edge, and the person's
-     bubble takes the fill. */
-  --well-ring: 0 0 0 1px var(--line);
   --bubble-fill: var(--surface-2);
+  /* A plane's fill is a carved piece's own in dark, so a piece on a plane always draws its edge. A plane that is
+     itself a piece on the ground, a change card or a question, keeps its palette's. */
+  & > * {
+    --well-ring: 0 0 0 1px var(--line);
+  }
 }
-:where(.composer-shell, .settings-group, .settings-card, .settings-disclosure, .memory-control) {
+:where(.composer-shell, .settings-group, .settings-card, .settings-disclosure, .memory-control, .change-card, .subagent-cards) {
   --current-row-fill: var(--surface-2);
   --control-fill: var(--key);
 }
@@ -849,11 +851,13 @@ body[data-resizing] .sidebar-shell {
 }
 
 /* CONTENT. A piece sits on the ground on the palette's --well, with its --well-ring.
-   The surfaces a thread grows for a task, a turn's file changes, a question or an MCP app are pieces, in the
-   transcript and the panel alike.
+   The surfaces a thread grows for a task, its plan, its agents, a turn's file changes, a question or an MCP app are
+   pieces, in the transcript and the panel alike.
    Unlayered on purpose, so the fill beats the components' own bg utilities. The loading
    skeleton carries .surface-card too, so a card cannot change depth as it loads. */
 .surface-card,
+.work-plan-items,
+.subagent-cards,
 .change-card,
 .question-card,
 .mcp-app-card {

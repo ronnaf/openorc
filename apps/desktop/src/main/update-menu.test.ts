@@ -52,7 +52,11 @@ function fixture() {
     downloadUpdate: vi.fn(async () => []),
     quitAndInstall: vi.fn(),
   });
-  const updates = new AppUpdates(updater, null, async () => null);
+  const updates = new AppUpdates(
+    async () => updater,
+    null,
+    async () => null,
+  );
   const off = installUpdateMenu(updates);
   cleanup.push(() => {
     off();

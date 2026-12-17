@@ -96,8 +96,9 @@ function tell(failure: Telling, line: string, at: RegExpExecArray | null, code: 
 /* ------------------------------------------------------------------ vitest */
 
 const VITEST_FILE = /^ ([✓❯×↓]) (?:\|[^|]+\| )?(\S+) \((\d+) tests?((?: \| \d+ \w+)*)\)(?: (\d+)ms)?/;
-/** One case on its own line, as the verbose reporter lists them. */
-const VITEST_CASE = /^ ([✓×↓]) (?:\|[^|]+\| )?(\S+) > .+$/;
+/** One case on its own line, as the verbose reporter lists them, and what it says under a case that failed. */
+const VITEST_CASE = /^ ([✓×↓]) (?:\|[^|]+\| )?(\S+) > (.+?)(?: \d+ms)?$/;
+const VITEST_SAID = /^ {3}→ (.+)$/;
 const VITEST_MARKS: Record<string, "passed" | "failed" | "skipped"> = { "✓": "passed", "×": "failed", "↓": "skipped" };
 /** A failure's head: the file and the case, or the file alone in brackets when it could not load. */
 const VITEST_FAIL = /^ FAIL {1,2}(?:\|[^|]+\| )?(\S+?)(?: > (.+)| \[ .+ \])?$/;
@@ -112,6 +113,12 @@ function vitestCounts(file: TestFile, total: number, parts: string) {
   file.passed = total - file.failed - file.skipped;
 }
 
+/** A file as its own line lists it: its counts, and how long it took where the line says. */
+function vitestListed(file: TestFile, listed: RegExpExecArray) {
+  vitestCounts(file, Number(listed[3]), listed[4] ?? "");
+  file.ms = listed[5] ? Number(listed[5]) : null;
+}
+
 function vitest(lines: string[]): TestFile[] {
   const files = new Files();
   let failure: (Telling & { file: TestFile }) | null = null;
@@ -119,16 +126,23 @@ function vitest(lines: string[]): TestFile[] {
     if (failure) failure.file.failures.push({ name: failure.name, ...told(failure.body), frames: failure.frames });
     failure = null;
   };
+  // Cases the verbose reporter marked failed, with the line it said under each: what a file's failures read as when
+  // the output ends before the runner's own account of them, as a run cut to its first lines does.
+  const marked: { file: TestFile; name: string; message: string }[] = [];
+  let last: (typeof marked)[number] | null = null;
   for (const line of lines) {
     const listed = VITEST_FILE.exec(line);
     const failed = VITEST_FAIL.exec(line);
     const one = VITEST_CASE.exec(line);
-    if (one) files.at(one[2]!)[VITEST_MARKS[one[1]!]!] += 1;
-    else if (listed) {
-      const file = files.at(listed[2]!);
-      vitestCounts(file, Number(listed[3]), listed[4] ?? "");
-      file.ms = listed[5] ? Number(listed[5]) : null;
-    } else if (failed) {
+    const said = last && !last.message ? VITEST_SAID.exec(line) : null;
+    if (said) last!.message = said[1]!;
+    last = null;
+    if (one) {
+      const file = files.at(one[2]!);
+      file[VITEST_MARKS[one[1]!]!] += 1;
+      if (one[1] === "×") marked.push((last = { file, name: lastPart(one[3]!, " > "), message: "" }));
+    } else if (listed) vitestListed(files.at(listed[2]!), listed);
+    else if (failed) {
       close();
       // A file that could not load has no case to name.
       failure = { file: files.at(failed[1]!), name: failed[2] ? lastPart(failed[2], " > ") : "The file did not load", body: [], frames: [] };
@@ -136,6 +150,9 @@ function vitest(lines: string[]): TestFile[] {
     else if (failure) tell(failure, line, VITEST_FRAME.exec(line), VITEST_CODE);
   }
   close();
+  for (const { file, name, message } of marked) {
+    if (!file.failures.some((each) => each.name === name)) file.failures.push({ name, message, detail: [], frames: [] });
+  }
   return files.all();
 }
 

@@ -1,12 +1,14 @@
 import { Menu } from "@base-ui/react/menu";
-import { READY_MADE_AUTOMATIONS, harnessShortName, type Automation, type BoardColumn, type Project, type ReadyMadeAutomation } from "@openorc/protocol";
+import { READY_MADE_AUTOMATIONS, type Automation, type BoardColumn, type Project, type ReadyMadeAutomation, type Schedule } from "@openorc/protocol";
+import { useState } from "react";
 import { HarnessLogo } from "../components/HarnessLogo";
 import { Automation as AutomationMark, CalendarClock, Columns2, Plus, ChevronRight } from "../components/icons";
 import { menuItem, menuPopup, submenuPosition } from "../components/menu";
 import { ProjectMenuItems } from "../components/ProjectMenuItems";
-import { Button, Switch } from "../components/ui";
+import { Button, StatusDot, Switch, TextButton } from "../components/ui";
 import { CoversPreview } from "../lib/browser-preview";
-import { useRpcMutation } from "../lib/client";
+import { useRpc, useRpcMutation } from "../lib/client";
+import { modelLabel } from "../lib/model-effort-label";
 import { useLayout } from "../lib/layout";
 import { useRouter } from "../lib/router";
 import { useTasksView } from "../lib/tasks-view";
@@ -28,21 +30,31 @@ export function openBoard(projectId: string, columnId: string | null = null): vo
 /** A column's agent among the automations: the column a card arrives in, the model it runs on, and its switch. It opens the board it belongs to. */
 export function ColumnJobRow({ column, projectName }: { column: BoardColumn; projectName?: string | undefined }) {
   const flip = useRpcMutation("board.switchJob");
-  const agent = column.job?.choice?.agent;
+  const models = useRpc("agents.models", {}, { staleTime: 5 * 60_000 }).data;
+  const choice = column.job?.choice;
   return (
-    <div data-job={column.id} className="schedule-row">
+    <div data-job={column.id} className="schedule-row" data-tone={column.jobEnabled ? undefined : "off"}>
       <div className="schedule-row-line">
         <button type="button" onClick={() => openBoard(column.projectId, column.id)} className="schedule-row-open">
           <span className="schedule-row-well" aria-hidden="true">
-            {agent ? <HarnessLogo id={agent} size={16} /> : <Columns2 size={16} />}
+            {choice ? <HarnessLogo id={choice.agent} size={16} /> : <Columns2 size={16} />}
           </span>
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="schedule-row-name truncate">{column.name}</span>
-            <span className="schedule-when truncate">{["When a card arrives", agent ? harnessShortName(agent) : null, projectName].filter(Boolean).join(" · ")}</span>
+            <span className="schedule-when truncate">
+              When a card arrives
+              <span className="automation-row-arrow"> → </span>
+              {choice ? modelLabel(choice, models) : "An agent"}
+              {projectName ? ` · ${projectName}` : null}
+            </span>
           </span>
         </button>
-        <span className="schedule-row-next tabular text-ink-3">{column.jobEnabled ? "" : "Paused"}</span>
+        <span className="automation-row-state tabular" data-tone={column.jobEnabled ? "ok" : "off"}>
+          {column.jobEnabled ? <StatusDot tone="ok" /> : null}
+          {column.jobEnabled ? "Watching" : "Paused"}
+        </span>
         <Switch
+          size="sm"
           aria-label={column.jobEnabled ? `Pause ${column.name}` : `Resume ${column.name}`}
           checked={column.jobEnabled}
           disabled={flip.isPending}
@@ -136,91 +148,81 @@ type Board = Extract<ReadyMadeAutomation, { kind: "board" }>;
 type Timed = Extract<ReadyMadeAutomation, { kind: "schedule" }>;
 type Rule = Extract<ReadyMadeAutomation, { kind: "rule" }>;
 
-type BoardActionProps = { made: Board; added: boolean; projectId: string | null; projects: readonly Project[]; onAdd: (projectId: string) => void; disabled: boolean };
-
-/** Add for one that goes on a board: at once on the project in scope, else on the project chosen from a menu. One the board already has says so. */
-function BoardAction({ made, added, projectId, projects, onAdd, disabled }: BoardActionProps) {
-  if (added) return <span className="text-xs text-ink-4">Added</span>;
-  if (projectId)
-    return (
-      <Button size="sm" disabled={disabled} onClick={() => onAdd(projectId)}>
-        Add
-      </Button>
-    );
-  return (
-    <Menu.Root>
-      <Menu.Trigger render={<Button size="sm" disabled={disabled || projects.length === 0} aria-label={`Add ${made.name} to a project`} />}>Add</Menu.Trigger>
-      <Menu.Portal>
-        <CoversPreview />
-        <Menu.Positioner sideOffset={6} align="end" className="z-40" collisionPadding={8}>
-          <Menu.Popup ref={floatingGround} className={menuPopup}>
-            <ProjectMenuItems projects={projects} onSelect={onAdd} />
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  );
-}
+/** The tray's order: what waits for something to happen, then a board's columns, then what runs on a timer. */
+const TRAY_ORDER: readonly ReadyMadeAutomation["kind"][] = ["rule", "board", "schedule"];
+const READY_MADE = [...READY_MADE_AUTOMATIONS].sort((a, b) => TRAY_ORDER.indexOf(a.kind) - TRAY_ORDER.indexOf(b.kind));
+/** How many the tray shows until all are asked for. */
+const TRAY_SHOWN = 3;
 
 /**
- * The automations the app offers ready to add, as cards of one size. One for the board adds its columns to a project's
- * board; a rule or one on a timer opens its form already filled in, for its project and model to be chosen.
+ * The automations the app offers ready to add, under the box, for the project the question names. It shows the first
+ * few that project has not added, and all of them when asked or while nothing is set up. A rule opens as a new
+ * automation, filled in; one on a timer opens its form, filled in; one for the board adds its columns at once.
  */
-export function ReadyMadeAutomations({
+export function ReadyMadeTray({
   projectId,
-  projects,
   jobs,
   rules,
-  onSchedule,
+  schedules,
+  open,
   onRule,
+  onSchedule,
 }: {
   projectId: string | null;
-  /** The projects a board automation can be added to: the ones with a folder on this Mac. */
-  projects: readonly Project[];
   /** The columns that start an agent, to say which ready-made ones a board already has. */
   jobs: readonly BoardColumn[];
-  /** The automations already kept, to say which ready-made rules the project in scope has. */
+  /** The automations and schedules already kept, to say which the project has. */
   rules: readonly Automation[];
-  onSchedule: (made: Timed) => void;
+  schedules: readonly Schedule[];
+  /** Whether every one shows from the start, as when nothing is set up yet. */
+  open: boolean;
   onRule: (made: Rule) => void;
+  onSchedule: (made: Timed) => void;
 }) {
   const add = useRpcMutation("board.addReadyMade");
-  const onBoard = (made: Board) => Boolean(projectId) && made.columns.every((column) => jobs.some((job) => job.projectId === projectId && job.name.toLowerCase() === column.name.toLowerCase()));
-  const kept = (made: Rule) => Boolean(projectId) && rules.some((rule) => rule.projectId === projectId && rule.name === made.name);
-  const action = (made: ReadyMadeAutomation) => {
-    if (made.kind === "board")
-      return <BoardAction made={made} added={onBoard(made)} projectId={projectId} projects={projects} disabled={add.isPending} onAdd={(id) => add.mutate({ projectId: id, id: made.id })} />;
-    if (made.kind === "rule" && kept(made)) return <span className="text-xs text-ink-4">Added</span>;
-    return (
-      <Button size="sm" onClick={() => (made.kind === "rule" ? onRule(made) : onSchedule(made))}>
-        Add
-      </Button>
-    );
+  const [all, setAll] = useState(false);
+  const onBoard = (made: Board) => made.columns.every((column) => jobs.some((job) => job.projectId === projectId && job.name.toLowerCase() === column.name.toLowerCase()));
+  const added = (made: ReadyMadeAutomation) => {
+    if (made.kind === "board") return onBoard(made);
+    if (made.kind === "rule") return rules.some((rule) => rule.projectId === projectId && rule.name === made.name);
+    return schedules.some((schedule) => schedule.projectId === projectId && schedule.title === made.name);
+  };
+  const expanded = open || all;
+  const shown = expanded ? READY_MADE : READY_MADE.filter((made) => !added(made)).slice(0, TRAY_SHOWN);
+  const choose = (made: ReadyMadeAutomation) => {
+    if (!projectId) return;
+    if (made.kind === "board") add.mutate({ projectId, id: made.id });
+    else if (made.kind === "rule") onRule(made);
+    else onSchedule(made);
   };
   return (
-    <section aria-labelledby="automation-ready-heading">
-      <h2 id="automation-ready-heading" className="automation-heading">
-        Ready-made
-      </h2>
-      <div className="automation-ready">
-        {READY_MADE_AUTOMATIONS.map((made) => (
-          <article key={made.id} className="automation-ready-card">
-            <div className="automation-ready-top">
-              <span className="schedule-row-well" aria-hidden="true">
-                <ReadyMadeMark made={made} />
-              </span>
-              {action(made)}
-            </div>
-            <h3 className="automation-ready-name">{made.name}</h3>
-            <p className="automation-ready-what">{made.what}</p>
-          </article>
-        ))}
+    <div className="automations-ready">
+      <div className="automations-ready-head">
+        <span>Ready-made</span>
+        {open ? null : (
+          <TextButton className="automations-ready-all" onClick={() => setAll(!all)}>
+            {all ? "Fewer" : `All ${READY_MADE.length}`}
+          </TextButton>
+        )}
       </div>
+      {shown.map((made) => {
+        const done = added(made);
+        return (
+          <button key={made.id} type="button" className="automations-ready-row" disabled={!projectId || done || add.isPending} onClick={() => choose(made)}>
+            <span className="automations-ready-mark" aria-hidden="true">
+              <ReadyMadeMark made={made} />
+            </span>
+            <span className="automations-ready-name">{made.name}</span>
+            <span className="automations-ready-what">{made.what}</span>
+            {done ? <span className="automations-ready-added">Added</span> : <Plus size={16} className="automations-ready-add" aria-hidden="true" />}
+          </button>
+        );
+      })}
       {add.error ? (
-        <p className="mt-2 text-sm text-bad" role="alert">
+        <p className="automations-describe-error px-2.5 pt-1" role="alert">
           {add.error.message}
         </p>
       ) : null}
-    </section>
+    </div>
   );
 }

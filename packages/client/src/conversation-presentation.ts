@@ -1,4 +1,4 @@
-import { defaultHarnessId, harnessCatalog, harnessShortName, isHarnessId, type AgentKind, type Run, type ThreadSummary } from "@openorc/protocol";
+import { DEFAULT_CLAUDE_ACCOUNT, defaultHarnessId, harnessCatalog, harnessShortName, isHarnessId, type AgentKind, type ClaudeAccount, type Run, type ThreadSummary } from "@openorc/protocol";
 import { isImageGeneration } from "./image-activity.js";
 import { sendsBlocked } from "./hosted-send.js";
 import { threadTogether } from "./thread-collaboration.js";
@@ -14,6 +14,9 @@ const CONVERSATION_REASONS = {
   loadingHistory: "Loading agent history",
   failedHistory: "Could not load agent history",
   missingModel: "Choose a model",
+  accountRemoved: "This conversation's Claude account was removed, so Claude can't continue it.",
+  accountRemovedMoves: "This conversation's Claude account was removed. Choose another account to continue.",
+  orclingAccountRemovedMoves: "This Orcling's Claude account was removed. Choose another account for it to continue.",
 } as const;
 
 /** Whether the harness can take a message during a running turn; otherwise the message waits in the queue. */
@@ -35,15 +38,43 @@ export function conversationSteerReason(input: { canSteer: boolean; compacting: 
   return CONVERSATION_REASONS.betweenTurns;
 }
 
-/** Why the composer cannot send now, from the thread's access and location through its saved settings. */
+/** This Mac's Claude accounts as a conversation checks its own against them, once they are listed. */
+export interface ConversationClaudeAccounts {
+  listed: readonly Pick<ClaudeAccount, "id">[];
+  separate: boolean;
+}
+
+type AccountThread = Partial<Pick<ThreadSummary, "owner" | "claudeAccountId" | "orclingId">>;
+
+/**
+ * Why a Claude message can't go to a conversation whose account was removed. While accounts are kept separate it
+ * stays on that account; otherwise another can be chosen for it, or for its Orcling, which carries its conversations.
+ */
+function removedAccountReason(agent: AgentKind | undefined, thread: AccountThread | null | undefined, accounts: ConversationClaudeAccounts | undefined): string | null {
+  if (agent !== "claude" || !thread || !conversationAccountRemoved(thread, accounts?.listed)) return null;
+  if (accounts?.separate) return CONVERSATION_REASONS.accountRemoved;
+  return thread.orclingId ? CONVERSATION_REASONS.orclingAccountRemovedMoves : CONVERSATION_REASONS.accountRemovedMoves;
+}
+
+/** Whether the Claude account a conversation on this Mac runs on was removed; false until its accounts are listed. */
+export function conversationAccountRemoved(thread: AccountThread | null | undefined, listed: ConversationClaudeAccounts["listed"] | undefined): boolean {
+  if (!thread || !listed || thread.owner?.brain === "hosted") return false;
+  const id = thread.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
+  return !listed.some((account) => account.id === id);
+}
+
+/** Why the composer cannot send now, from the thread's access and location through its account and saved settings. */
 export function conversationSendDisabledReason(input: {
   permissionReady: boolean;
   historyLoading: boolean;
   historyFailed: boolean;
   hasModel: boolean;
-  thread?: Pick<ThreadSummary, "owner"> | null | undefined;
+  thread?: AccountThread | null | undefined;
+  /** The agent the next message goes to. */
+  agent?: AgentKind | undefined;
+  claudeAccounts?: ConversationClaudeAccounts | undefined;
 }): string | null {
-  const blocked = sendsBlocked(input.thread ?? null);
+  const blocked = sendsBlocked(input.thread ?? null) ?? removedAccountReason(input.agent, input.thread, input.claudeAccounts);
   if (blocked) return blocked;
   if (!input.permissionReady) return CONVERSATION_REASONS.loadingPermissions;
   if (input.historyLoading) return CONVERSATION_REASONS.loadingHistory;

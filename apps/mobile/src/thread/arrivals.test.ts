@@ -16,45 +16,45 @@ const end = (id: string, live: boolean): Row => ({
   startedAt: 0,
   durationMs: live ? undefined : 9_000,
   outcome: live ? undefined : "success",
+  work: "working",
+  asking: null,
   text: live ? null : "",
 });
-/** The agent's presence, which ends every transcript with a turn in it. */
-const presence: Row = { kind: "presence", key: "presence", gap: 14, working: false };
 
 describe("newArrivals", () => {
   it("lets each row arrive once, after the rows already known", () => {
     const known = new Set<string>();
-    newArrivals([prompt("a"), piece("a", 0), presence], known);
-    const rows = [prompt("a"), piece("a", 0), prompt("b"), piece("b", 0), presence];
+    newArrivals([prompt("a"), piece("a", 0)], known);
+    const rows = [prompt("a"), piece("a", 0), prompt("b"), piece("b", 0)];
     expect(newArrivals(rows, known)).toEqual(["prompt:b", "reply:b:0"]);
     expect(newArrivals(rows, known)).toEqual([]);
   });
 
   it("never lets an older page arrive: it lands above the rows already known", () => {
     const known = new Set<string>();
-    newArrivals([prompt("b"), piece("b", 0), presence], known);
-    expect(newArrivals([prompt("a"), piece("a", 0), prompt("b"), piece("b", 0), presence], known)).toEqual([]);
+    newArrivals([prompt("b"), piece("b", 0)], known);
+    expect(newArrivals([prompt("a"), piece("a", 0), prompt("b"), piece("b", 0)], known)).toEqual([]);
   });
 
   it("carries a streaming reply on into its next piece without a second arrival", () => {
     const known = new Set<string>();
-    newArrivals([prompt("a"), piece("a", 0), presence], known);
-    expect(newArrivals([prompt("a"), piece("a", 0), piece("a", 1), presence], known)).toEqual([]);
+    newArrivals([prompt("a"), piece("a", 0)], known);
+    expect(newArrivals([prompt("a"), piece("a", 0), piece("a", 1)], known)).toEqual([]);
   });
 
   it("lets every piece of a reply that lands whole arrive, and leaves a finished turn's end still", () => {
     const known = new Set<string>();
-    newArrivals([prompt("a"), presence], known);
-    expect(newArrivals([prompt("a"), piece("a", 0), piece("a", 1), end("a", false), presence], known)).toEqual(["reply:a:0", "reply:a:1"]);
+    newArrivals([prompt("a")], known);
+    expect(newArrivals([prompt("a"), piece("a", 0), piece("a", 1), end("a", false)], known)).toEqual(["reply:a:0", "reply:a:1"]);
   });
 
   it("lets a turn's end rise in with a turn that starts here", () => {
     const known = new Set<string>();
-    newArrivals([prompt("a"), presence], known);
-    expect(newArrivals([prompt("a"), end("a", true), presence], known)).toEqual(["end:a"]);
+    newArrivals([prompt("a")], known);
+    expect(newArrivals([prompt("a"), end("a", true)], known)).toEqual(["end:a"]);
   });
 
-  it("lets a turn sent after the first page arrive, though the agent's presence stays below it", () => {
+  it("lets a turn sent after the first page arrive", () => {
     const { frame } = runStore();
     const memo = emptyRowMemo();
     const known = new Set<string>();

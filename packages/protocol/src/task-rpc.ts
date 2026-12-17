@@ -26,8 +26,11 @@ export const taskRpcParams = {
       title: z.string().min(1).optional(),
       spec: z.string().nullable().optional(),
       status: TaskStatus.optional(),
-      /** A board move: the task takes the column's stage as its status. */
-      columnId: z.string().optional(),
+      /**
+       * A board move: the task takes the column's stage as its status. Null is a move on a board the project's own
+       * columns are not on, as an organization's: the task takes the status named and sits in none of them.
+       */
+      columnId: z.string().nullable().optional(),
       priority: TaskPriority.optional(),
       labels: z.array(z.string()).optional(),
       workspaceMode: WorkspaceMode.optional(),

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { threads, type Db } from "@openorc/db";
-import { THREAD_EXISTS, ownerRoute, type RpcMethod, type RpcRequest } from "@openorc/protocol";
+import { runs, threads, type Db } from "@openorc/db";
+import { THREAD_EXISTS, ownerRoute, type RpcMethod, type RpcRequest, type Thread } from "@openorc/protocol";
 
 /**
  * Threads whose start named their id, from the moment the start reaches the Mac until it ends. The window or phone that
@@ -41,8 +41,16 @@ export class PendingThreads {
   }
 }
 
-/** The id a start's owner chose, unless a thread has it already, or a new one. */
-export function newThreadId(db: Db, chosen: string | undefined): string {
-  if (chosen && threads.get(db, chosen)) throw new Error(THREAD_EXISTS);
-  return chosen ?? randomUUID();
+/**
+ * The thread a start is of: the id its owner chose, or a new one. `leftover` is the thread an earlier try of the same
+ * start made and never started, cut off before its first turn as a quit while its worktree is set up cuts it off. The
+ * start takes that thread over, so its first message is sent once. A thread that has a turn, is being started now
+ * (`starting`), or is not the project's own bare thread refuses the start.
+ */
+export function startedThread(db: Db, chosen: string | undefined, projectId: string, starting: (threadId: string) => boolean): { id: string; leftover: Thread | null } {
+  const held = chosen ? threads.get(db, chosen) : null;
+  if (!held) return { id: chosen ?? randomUUID(), leftover: null };
+  const bare = held.projectId === projectId && !held.forkedFromId && !held.importedFrom && !held.archivedAt && runs.listForThread(db, held.id).length === 0;
+  if (!bare || starting(held.id)) throw new Error(THREAD_EXISTS);
+  return { id: held.id, leftover: held };
 }

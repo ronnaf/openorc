@@ -1,33 +1,64 @@
-import { actionWords, everyWords, relativeTime, stepsWords, triggerWords } from "@openorc/client";
-import { harnessShortName, type Automation } from "@openorc/protocol";
-import { useState } from "react";
+import { placeWords, triggerWords } from "@openorc/client";
+import { harnessShortName, isHarnessId, type Automation, type AutomationAction, type BoardColumn, type DescribedAutomation, type ModelOption } from "@openorc/protocol";
+import { HarnessLogo } from "../components/HarnessLogo";
 import { TriggerMark } from "../components/automations/TriggerMark";
-import { Trash2 } from "../components/icons";
-import { Button, IconButton, StatusDot, Switch, Tooltip } from "../components/ui";
+import { Automation as AutomationMark, Trash2, X } from "../components/icons";
+import { IconButton, Switch, Tooltip } from "../components/ui";
+import { automationGlance, draftingGlance } from "../lib/automation-state";
 import { useRpc, useRpcMutation } from "../lib/client";
-import { openThread } from "../lib/router";
-import "../components/automations/automations.css";
+import { cn } from "../lib/cn";
+import { modelLabel } from "../lib/model-effort-label";
+import { openThread, useRouter } from "../lib/router";
+import { GlanceMark } from "./automation-runs";
+import "./automations-page.css";
+
+/** Who acts and how, in a few words: an agent by its model, a review as the reviewer app that posts it, a task by where it goes. */
+function doerWords(action: AutomationAction, columns: readonly BoardColumn[], models: readonly ModelOption[] | undefined): string {
+  if (action.kind === "agent") return action.choice ? modelLabel(action.choice, models) : "An agent";
+  if (action.kind === "review") return "Review as your reviewer app";
+  return action.kind === "move" ? `Move to ${placeWords(action, columns)}` : `New task in ${placeWords(action, columns)}`;
+}
+
+/** The steps as one line, in order. A model keeps its own name's case; the words of the steps after the first start small. */
+function doersWords(automation: Automation, columns: readonly BoardColumn[], models: readonly ModelOption[] | undefined): string {
+  return automation.actions
+    .map((action, index) => {
+      const words = doerWords(action, columns, models);
+      return index === 0 || (action.kind === "agent" && action.choice) ? words : words.charAt(0).toLowerCase() + words.slice(1);
+    })
+    .join(", then ");
+}
 
 /**
- * An automation's row in the page's tile: what it waits for and does, when it last acted, and its switch. It opens its
- * form. What stopped it from looking, or switched it off, shows under it.
+ * An automation's row: what it waits for and who acts, where it stands, and its switch. It opens the automation's page.
+ * A draft an agent wrote has no switch: it is turned on from its page, once read. Why it can't look, or why the app
+ * switched it off, shows under it.
  */
-export function AutomationRow({ automation, projectName, onEdit }: { automation: Automation; projectName?: string | undefined; onEdit: () => void }) {
+export function AutomationRow({ automation, projectName }: { automation: Automation; projectName?: string | undefined }) {
   const flip = useRpcMutation("automations.switch");
   const remove = useRpcMutation("automations.remove");
   const columns = useRpc("board.columns", { projectId: automation.projectId }).data ?? [];
+  const models = useRpc("agents.models", {}, { staleTime: 5 * 60_000 }).data;
+  const lastThread = automation.lastRun?.threadId;
+  const thread = useRpc("threads.get", { id: lastThread ?? "" }, { enabled: Boolean(lastThread) && automation.enabled }).data;
+  const glance = automationGlance(automation, thread?.activity);
   const busy = flip.isPending || remove.isPending;
-  const problem = flip.error?.message ?? remove.error?.message ?? automation.problem;
+  const failed = flip.error?.message ?? remove.error?.message;
   return (
-    <div data-automation={automation.id} className="schedule-row">
+    <div data-automation={automation.id} className="schedule-row" data-tone={glance.tone === "off" ? "off" : undefined}>
       <div className="schedule-row-line">
-        <button type="button" onClick={onEdit} className="schedule-row-open">
+        <button type="button" onClick={() => useRouter.getState().navigate({ view: "automation", automationId: automation.id })} className="schedule-row-open">
           <span className="schedule-row-well" aria-hidden="true">
             <TriggerMark trigger={automation.trigger} />
           </span>
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="schedule-row-name truncate">{automation.name}</span>
-            <span className="schedule-when truncate">{[triggerWords(automation.trigger, Boolean(automation.taskId)), stepsWords(automation, columns), projectName].filter(Boolean).join(" · ")}</span>
+            <span className="schedule-when truncate">
+              {triggerWords(automation.trigger, Boolean(automation.taskId))}
+              <span className="automation-row-arrow"> → </span>
+              {doersWords(automation, columns, models)}
+              {projectName ? ` · ${projectName}` : null}
+            </span>
           </span>
         </button>
         <div className="schedule-tools">
@@ -37,118 +68,85 @@ export function AutomationRow({ automation, projectName, onEdit }: { automation:
             </IconButton>
           </Tooltip>
         </div>
-        <span className="schedule-row-last tabular text-ink-3">
-          {automation.lastFiredAt ? (
-            <>
-              <StatusDot tone="ok" />
-              Ran {relativeTime(automation.lastFiredAt)}
-            </>
-          ) : (
-            "Not run yet"
-          )}
+        <span className="automation-row-state tabular" data-tone={glance.tone}>
+          <GlanceMark glance={glance} />
+          {glance.words}
         </span>
-        <span className="schedule-row-move" />
-        <Switch
-          aria-label={automation.enabled ? `Pause ${automation.name}` : `Resume ${automation.name}`}
-          checked={automation.enabled}
-          disabled={busy}
-          onChange={() => flip.mutate({ id: automation.id, enabled: !automation.enabled })}
-        />
+        {automation.proposed ? (
+          <span className="automation-row-slot" />
+        ) : (
+          <Switch
+            size="sm"
+            aria-label={automation.enabled ? `Pause ${automation.name}` : `Resume ${automation.name}`}
+            checked={automation.enabled}
+            disabled={busy}
+            onChange={() => flip.mutate({ id: automation.id, enabled: !automation.enabled })}
+          />
+        )}
       </div>
-      {problem ? (
+      {automation.problem ? (
+        <p className={cn("schedule-row-note", automation.enabled && "text-attention", !automation.enabled && "text-bad")} role="status">
+          {automation.problem}
+        </p>
+      ) : null}
+      {failed ? (
         <p className="schedule-row-note text-bad" role="alert">
-          {problem}
+          {failed}
         </p>
       ) : null}
     </div>
   );
 }
 
-/** An automation an agent wrote, laid out to be read before it is turned on: what sets it off, what it then does, and who wrote it. */
-function ProposedAutomation({ automation, projectName }: { automation: Automation; projectName?: string | undefined }) {
-  const flip = useRpcMutation("automations.switch");
-  const remove = useRpcMutation("automations.remove");
-  const columns = useRpc("board.columns", { projectId: automation.projectId }).data ?? [];
-  const [shown, setShown] = useState(false);
-  const { trigger, madeBy } = automation;
-  const busy = flip.isPending || remove.isPending;
-  return (
-    <article data-automation={automation.id} className="automation-proposed">
-      <header className="automation-proposed-head">
-        <span className="schedule-row-well" aria-hidden="true">
-          <TriggerMark trigger={trigger} />
-        </span>
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <h3 className="schedule-row-name truncate">{automation.name}</h3>
-          {projectName ? <span className="schedule-when truncate">{projectName}</span> : null}
-        </span>
-      </header>
-      <dl className="automation-proposed-facts">
-        <dt>When</dt>
-        <dd>
-          {trigger.kind === "check" ? trigger.what : triggerWords(trigger).replace(/^When /, "")}
-          {trigger.kind === "check" ? <span className="text-ink-3"> Checked {everyWords(trigger.everyMinutes)}.</span> : null}
-        </dd>
-        <dt>Do</dt>
-        <dd>
-          {automation.actions.map((action, index) => (
-            <p key={index}>
-              {actionWords(action, columns)}
-              {action.kind === "agent" ? <span className="text-ink-2">: {action.prompt}</span> : null}
-            </p>
-          ))}
-        </dd>
-        {madeBy ? (
-          <>
-            <dt>Made by</dt>
-            <dd>
-              {harnessShortName(madeBy.agent)}
-              {madeBy.threadId ? (
-                <>
-                  , in{" "}
-                  <button type="button" className="automation-proposed-thread" onClick={() => openThread(madeBy.threadId!)}>
-                    {madeBy.threadTitle}
-                  </button>
-                </>
-              ) : null}
-            </dd>
-          </>
-        ) : null}
-      </dl>
-      {shown && trigger.kind === "check" ? <pre className="automation-proposed-check">{trigger.command}</pre> : null}
-      <div className="automation-proposed-foot">
-        <Button variant="primary" size="sm" disabled={busy} onClick={() => flip.mutate({ id: automation.id, enabled: true })}>
-          Turn on
-        </Button>
-        {trigger.kind === "check" ? (
-          <Button size="sm" aria-expanded={shown} onClick={() => setShown(!shown)}>
-            {shown ? "Hide the check" : "See the check"}
-          </Button>
-        ) : null}
-        <Button size="sm" className="ml-auto" disabled={busy} onClick={() => remove.mutate({ id: automation.id })}>
-          Dismiss
-        </Button>
-      </div>
-      {flip.error || remove.error ? (
-        <p className="schedule-row-note text-bad" role="alert">
-          {flip.error?.message ?? remove.error?.message}
-        </p>
-      ) : null}
-    </article>
-  );
+/** What the drafting thread is doing, in words under what the person wrote. */
+function draftingWords(agent: string, tone: ReturnType<typeof draftingGlance>["tone"], waiting: boolean): string {
+  if (tone === "live") return `${agent} is drafting it`;
+  if (tone === "bad") return `${agent} stopped`;
+  return waiting ? `${agent} is waiting for you` : `${agent} replied in its thread`;
 }
 
-/** The automations agents wrote that wait for the person, above the ones already theirs. Nothing shows while none waits. */
-export function ProposedAutomations({ automations, projectName }: { automations: readonly Automation[]; projectName: (projectId: string) => string | undefined }) {
-  if (automations.length === 0) return null;
+/**
+ * What a person described, while an agent drafts it in a thread of its own: their words and how the drafting goes. It
+ * opens that thread. Once the agent writes it, its draft takes this row's place; Dismiss lets it go and leaves the thread.
+ */
+export function DescribedRow({ described, projectName }: { described: DescribedAutomation; projectName?: string | undefined }) {
+  const forget = useRpcMutation("automations.forget");
+  const thread = useRpc("threads.get", { id: described.threadId }).data;
+  const glance = draftingGlance(thread);
+  const agent = thread ? harnessShortName(thread.agent) : "An agent";
   return (
-    <section aria-labelledby="automation-proposed-heading" className="automation-proposed-list">
-      <h2 id="automation-proposed-heading" className="automation-heading">
-        Proposed <span className="tabular text-attention">{automations.length}</span>
-      </h2>
-      {automations.map((automation) => (
-        <ProposedAutomation key={automation.id} automation={automation} projectName={projectName(automation.projectId)} />
-      ))}
-    </section>
+    <div data-described={described.threadId} className="schedule-row">
+      <div className="schedule-row-line">
+        <button type="button" onClick={() => openThread(described.threadId)} className="schedule-row-open">
+          <span className="schedule-row-well" aria-hidden="true">
+            {thread && isHarnessId(thread.agent) ? <HarnessLogo id={thread.agent} size={16} /> : <AutomationMark size={16} />}
+          </span>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="schedule-row-name truncate">{described.words}</span>
+            <span className="schedule-when truncate">
+              {draftingWords(agent, glance.tone, thread?.activity === "waiting")}
+              {projectName ? ` · ${projectName}` : null}
+            </span>
+          </span>
+        </button>
+        <div className="schedule-tools">
+          <Tooltip label="Dismiss">
+            <IconButton className="automation-row-dismiss" disabled={forget.isPending} aria-label="Dismiss" onClick={() => forget.mutate({ threadId: described.threadId })}>
+              <X size={15} />
+            </IconButton>
+          </Tooltip>
+        </div>
+        <span className="automation-row-state tabular" data-tone={glance.tone}>
+          <GlanceMark glance={glance} />
+          {glance.words}
+        </span>
+        <span className="automation-row-slot" />
+      </div>
+      {forget.error ? (
+        <p className="schedule-row-note text-bad" role="alert">
+          {forget.error.message}
+        </p>
+      ) : null}
+    </div>
   );
 }

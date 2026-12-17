@@ -214,9 +214,8 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-/* The agent's own reason for a request stands on its own line, over what it asks to run. */
+/* The agent's own reason for a request ends its own line, over what it asks to run. */
 .dash-reason {
-  display: block;
   color: var(--ink-2);
 }
 .dash-command {
@@ -226,6 +225,13 @@
 }
 .dash-row-line[data-bad] {
   color: var(--bad);
+}
+/* The project a row belongs to leads its line while the lists span several projects, quiet on a line that went wrong. */
+.dash-project {
+  color: var(--ink-3);
+}
+.dash-project::after {
+  content: "\a0·\a0";
 }
 .dash-row-end {
   display: inline-flex;
@@ -490,7 +496,26 @@ button.dash-evidence:hover {
 .dash-pull .dash-row-line {
   display: flex;
   align-items: center;
+}
+/* The project keeps its whole name; where the checks leave the pull request takes what is left. */
+.dash-pull .dash-project {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Check dots part the project from the rest by themselves: a dot between would read as one more check. */
+.dash-pull .dash-project:has(+ .dash-pull-standing > .dash-checks) {
+  margin-right: 10px;
+}
+.dash-pull .dash-project:has(+ .dash-pull-standing > .dash-checks)::after {
+  content: none;
+}
+.dash-pull-standing {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 .dash-pull-state {
   overflow: hidden;

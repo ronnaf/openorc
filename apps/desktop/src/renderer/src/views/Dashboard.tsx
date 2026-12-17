@@ -93,10 +93,10 @@ export function Dashboard() {
           <div className="dash-columns" data-quiet={quiet || undefined}>
             {quiet ? null : (
               <div className="dash-stack">
-                <WaitingSection threads={waiting} />
-                <WorkingSection threads={working} />
-                <PullsSection listed={pulls.listed} open={pulls.open} failure={pulls.failure} />
-                <NextSection suggestions={suggestions} />
+                <WaitingSection projectId={projectId} threads={waiting} />
+                <WorkingSection projectId={projectId} threads={working} />
+                <PullsSection projectId={projectId} listed={pulls.listed} open={pulls.open} failure={pulls.failure} />
+                <NextSection projectId={projectId} suggestions={suggestions} />
               </div>
             )}
             <div className="dash-stack">

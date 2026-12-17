@@ -67,13 +67,19 @@ export const taskEvents = {
       .get(taskId, columnId);
     return (row as { n: number }).n;
   },
-  /** What each task's newest update asks the person, for those that offered replies and have none yet. An update after it withdraws the ask. */
+  /**
+   * What each task's newest update asks the person, for those that offered replies and have none yet. An update after
+   * it withdraws the ask. An archived task asks nothing, and neither does a question whose thread is gone: nobody is
+   * left to read the reply.
+   */
   asking(db: Db): Map<string, string> {
     const rows = db
       .stmt(
         `SELECT e.task_id, json_extract(e.data, '$.message') AS message FROM task_events e
+         JOIN tasks t ON t.id = e.task_id AND t.status != 'archived'
          WHERE e.kind = 'update' AND json_extract(e.data, '$.replies') IS NOT NULL AND json_extract(e.data, '$.answer') IS NULL
-         AND e.id = (SELECT max(l.id) FROM task_events l WHERE l.task_id = e.task_id AND l.kind = 'update')`,
+         AND e.id = (SELECT max(l.id) FROM task_events l WHERE l.task_id = e.task_id AND l.kind = 'update')
+         AND EXISTS (SELECT 1 FROM threads WHERE id = coalesce(json_extract(e.data, '$.replyThreadId'), json_extract(e.actor, '$.threadId')))`,
       )
       .all() as unknown as { task_id: string; message: string }[];
     return new Map(rows.map((row) => [row.task_id, row.message]));

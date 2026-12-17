@@ -29,12 +29,15 @@ function resumedReplyAccount(db: Db, runId: string | undefined): string | null {
 
 /**
  * A task goes on with the account it is on while accounts are kept separate; else with the account of its last Claude
- * run, else of its conversation, else its project's default.
+ * run, else of its conversation, else its project's default. A run on an account removed since counts for nothing: its
+ * runs still name it, and nothing can start on it.
  */
 function taskAccount(db: Db, task: Task): string {
   const kept = keptTaskAccount(db, task);
   if (kept) return kept;
-  const previous = runs.listForTask(db, task.id).findLast((run) => run.agent === "claude");
-  if (previous) return previous.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT;
-  return taskOwnerAccount(db, task) ?? startingAccount(db, task.projectId, undefined);
+  const previous = runs
+    .listForTask(db, task.id)
+    .map((run) => (run.agent === "claude" ? (run.claudeAccountId ?? DEFAULT_CLAUDE_ACCOUNT) : null))
+    .findLast((account) => account !== null && claudeAccounts.has(db, account));
+  return previous ?? taskOwnerAccount(db, task) ?? startingAccount(db, task.projectId, undefined);
 }

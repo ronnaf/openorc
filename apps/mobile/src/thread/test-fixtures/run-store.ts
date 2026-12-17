@@ -36,8 +36,8 @@ export function runStore(delivery: CoreConnection["delivery"] = "all") {
   return { client, frame, interest: () => interest };
 }
 
-/** What the thread screen tells the transcript of a run: its newest turn may run while the run lives, and the thread works while a turn is open. */
-export const activity = (run: RunTranscript) => ({ live: run.live, working: run.turnOpen });
+/** What the thread screen tells the transcript of a run: its newest turn may run while the run lives. */
+export const activity = (run: RunTranscript) => ({ live: run.live });
 
 /** A turn that asked, listed a folder and answered. */
 export const finishedTurn: Draft[] = [

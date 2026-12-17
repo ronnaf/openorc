@@ -36,7 +36,6 @@ vi.mock("./Composer", async (original) => ({
     return props.notices;
   },
 }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 Object.assign(globalThis, {
   IntersectionObserver: class {
     constructor(seen: (entries: { target: Element; isIntersecting: boolean }[]) => void) {

@@ -291,6 +291,11 @@
   font-size: inherit;
   line-height: inherit;
 }
+/* A long line wraps inside the outline, as a diff's does, rather than running out of sight past its edge. */
+.tool-view-code[data-script] :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .tool-view-prose {
   max-height: 20rem;
   overflow: auto;

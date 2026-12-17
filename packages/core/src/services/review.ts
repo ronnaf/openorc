@@ -14,6 +14,7 @@ import {
   git,
   GitHubPulls,
   hasGh,
+  HEAD_MOVED,
   headCommit,
   log,
   markPullRequestReady,
@@ -311,18 +312,19 @@ export class ReviewService {
   }
 
   /**
-   * Merges the thread's pull request, once it is out of draft and every check has passed as GitHub has them now: a
-   * merge cannot be taken back, and the window's own read of the checks may be a minute old.
+   * Merges the thread's pull request at `headSha`, the head the person saw, once it is out of draft and every check has
+   * passed as GitHub has them now: a merge cannot be taken back, and the window's own read may be a minute old.
    */
-  async mergeThreadPr(thread: Thread, project: Project): Promise<void> {
+  async mergeThreadPr(thread: Thread, project: Project, headSha: string): Promise<void> {
     if (!thread.prUrl) throw new Error("This thread has no pull request.");
     const cwd = await this.threadCwd(thread, project);
     const pull = await pullRequestStatus(cwd, thread.prUrl);
     if (pull.state !== "open") throw new Error(`This pull request is already ${pull.state}.`);
+    if (pull.headSha !== headSha) throw new Error(HEAD_MOVED);
     if (pull.isDraft) throw new Error("This pull request is still a draft.");
     if (!checksPassed(pull.checks))
       throw new Error(pull.checks.failed.length > 0 ? "A check failed, so the pull request was not merged." : "Checks are still running, so the pull request was not merged.");
-    await mergePullRequest(cwd, thread.prUrl);
+    await mergePullRequest(cwd, thread.prUrl, headSha);
     audit.record(this.db, { actor: "user", action: "thread.pr.merge", resourceType: "thread", resourceId: thread.id, metadata: { url: thread.prUrl, ...phoneOrigin() } });
   }
 

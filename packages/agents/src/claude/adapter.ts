@@ -18,7 +18,9 @@ import type { AgentLaunchEnvironment } from "../launch-environment.js";
 import { definedEnv, launchPlace, type LaunchPlace } from "../agent-host.js";
 import { stripAnsi } from "../jsonrpc.js";
 import { connectorsOffSettings, sharedServersForRun } from "./shared-mcp.js";
-import { claudeCutPoint, claudeMessageUuid, type RewindCut, type RewindCutInput } from "./rewind.js";
+import { claudeCutPoint, claudeMessageUuid, claudeSentText, type RewindCut, type RewindCutInput, type SessionMessage } from "./rewind.js";
+import { claudeFilesBefore, type FileBefore, type FilesBeforeInput } from "./file-history.js";
+import { ClaudeTakeIns } from "./take-ins.js";
 
 export interface ClaudeAdapterOptions {
   /** Path or name of the Claude Code binary. Never modified, never bundled. */
@@ -164,6 +166,16 @@ export class ClaudeAdapter {
   cutPoint(input: RewindCutInput): Promise<RewindCut> {
     return claudeCutPoint(input);
   }
+
+  /** How the files Claude edited were before a message, from the backups it keeps of them. */
+  filesBefore(input: FilesBeforeInput): Promise<FileBefore[] | null> {
+    return claudeFilesBefore(input);
+  }
+
+  /** What Claude was sent as one of OpenOrc's messages, which OpenOrc's own record keeps with its secrets redacted. */
+  sentText(input: SessionMessage): Promise<string | null> {
+    return claudeSentText(input);
+  }
 }
 
 /**
@@ -206,6 +218,8 @@ function prepareClaudeLaunch(spec: RunSpec, launch: AgentLaunchEnvironment, opti
   const env = artifact.env;
   // Claude Code refuses to nest inside itself; the app is not a Claude session.
   delete env["CLAUDECODE"];
+  // Claude backs up each file its tools edit, wherever it is, which a rewind puts back.
+  env["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] ??= "true";
   const shared = env[SHARED_CLAUDE_CONFIG_DIR];
   delete env[SHARED_CLAUDE_CONFIG_DIR];
   // Claude keeps plan files in its own plans directory, as in its desktop app. The
@@ -328,6 +342,17 @@ class BackgroundSettling {
   }
 }
 
+/** Writes one line to Claude's input; refused once the process stopped taking input. */
+function writeLine(proc: ChildProcessWithoutNullStreams, line: string, closed: boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (closed || proc.stdin.destroyed) {
+      reject(new Error("The Claude process is no longer accepting input."));
+      return;
+    }
+    proc.stdin.write(`${line}\n`, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
 /** One session owns the child, pending writers and controls until the close barrier settles. */
 function startClaudeSession(spec: RunSpec, prepared: ReturnType<typeof prepareClaudeLaunch>, options: ClaudeAdapterOptions): RunHandle {
   const { binary, env, args, connection, place, registry } = prepared;
@@ -364,20 +389,15 @@ function startClaudeSession(spec: RunSpec, prepared: ReturnType<typeof prepareCl
   const exited = () => proc.exitCode !== null || proc.signalCode !== null;
   // A closed pipe must never throw into the host; the exit path reports what happened.
   proc.stdin.on("error", () => undefined);
-  const write = (line: string): Promise<void> =>
-    new Promise((resolve, reject) => {
-      if (ending || exited() || proc.stdin.destroyed) {
-        reject(new Error("The Claude process is no longer accepting input."));
-        return;
-      }
-      proc.stdin.write(`${line}\n`, (error) => (error ? reject(error) : resolve()));
-    });
+  const write = (line: string): Promise<void> => writeLine(proc, line, ending || exited());
   const stopTask = (taskId: string) => write(controlRequest({ subtype: "stop_task", task_id: taskId }));
   /** Attachments are files on this Mac; a host gets copies, and the line names those. */
   const userLine = async (text: string, attachments?: string[], id?: string) => userMessageLine(text, place.host && attachments?.length ? await place.host.upload(attachments) : attachments, id);
+  const takeIns = new ClaudeTakeIns(spec.runId, (event) => handle.emit("event", event));
   /** One user line, remembered as mid-turn input when a turn is running. */
   const writeUser = async (text: string, attachments?: string[], messageId?: string): Promise<void> => {
     const midTurn = activeTurn;
+    if (midTurn && messageId) takeIns.wrote(messageId);
     await write(await userLine(text, attachments, messageId));
     if (midTurn) midTurnWrites += 1;
   };
@@ -561,7 +581,10 @@ function startClaudeSession(spec: RunSpec, prepared: ReturnType<typeof prepareCl
       handle.emit("event", ev);
       return;
     }
-    if (ev.type === "raw") controlResponse(ev.payload as Record<string, unknown>);
+    if (ev.type === "raw") {
+      controlResponse(ev.payload as Record<string, unknown>);
+      takeIns.observe(ev.payload as Record<string, unknown>, ev.ts);
+    }
     if (ev.type === "activity.updated" && ev.activityId.startsWith("compaction-") && ev.status !== "running" && compaction) {
       const pending = compaction;
       compaction = null;

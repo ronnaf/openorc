@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { cn } from "../lib/cn";
-import { subagentStatusLabel, useTicking, workDuration, type Block, type SubagentCard } from "@openorc/client";
+import { subagentLine, subagentStatusLabel, threadMarkMotion, useTicking, workDuration, type Block, type SubagentCard } from "@openorc/client";
 import { openThread } from "../lib/router";
-import { ArrowUpRight, Check, ChevronRight, CircleDashed, X } from "./icons";
-import { WorkingMark } from "./StateMark";
+import { useVisited } from "../lib/use-visited";
+import { ChevronRight } from "./icons";
+import { DoneMark, StateMark, WorkingMark } from "./StateMark";
 import { IconButton, TextButton } from "./ui";
 import { ThreadRichText } from "./ThreadImages";
 import { useRpc, useRpcs } from "../lib/client";
@@ -23,16 +24,9 @@ function claudeName(id: string): string {
 /** A subagent type without the plugin that ships it: "poteto-agent" for "pstack:poteto-agent". */
 const kindName = (type: string | undefined) => type?.replace(/^[\w-]+:/, "");
 
-/** The first sentence of what an agent came back with, for the line under its lane. */
-const firstSentence = (text: string) =>
-  text
-    .trim()
-    .split(/(?<=[.!?])\s/)[0]
-    ?.replace(/[*_`#>]/g, "") ?? "";
-
 /**
- * The agents a turn started, each a lane off one trunk: its mark, title, kind and model, how long it ran, and under
- * it what it is doing now or the first sentence of what it found. A lane opens its thread; the chevron shows its
+ * The agents a turn started, a lane each: its mark, title, kind and model, how long it ran, and under it what it is
+ * doing now or the first sentence of what it found. A lane opens its thread; the chevron shows its
  * prompt and its whole result.
  */
 export function SubagentCards({ blocks }: { blocks: Extract<Block, { kind: "tool" }>[] }) {
@@ -47,14 +41,16 @@ export function SubagentCards({ blocks }: { blocks: Extract<Block, { kind: "tool
   const done = cards.filter(({ card }) => card.status === "completed").length;
   const now = useTicking(working > 0);
   if (!cards.length) return null;
-  const label = cards[0]!.card.group ?? (cards.length > 1 ? `${cards.length} agents` : null);
+  const group = cards[0]!.card.group;
   const tally = [done ? `${done} done` : "", working ? `${working} working` : ""].filter(Boolean).join(" · ");
   const modelName = (id: string | undefined) => (id ? (models.data?.find((model) => model.id === id)?.label ?? claudeName(id)) : "");
   return (
     <div className="subagent-cards" data-plane>
-      {label ? (
-        <div className="subagent-group-label">
-          <span>{label}</span>
+      {group || cards.length > 1 ? (
+        // While agents work the head counts them; once they are done their marks say it, so it folds away unless the
+        // group has a name of its own.
+        <div className="subagent-group-label motion-collapse" hidden={!group && !working}>
+          <span>{group ?? `${cards.length} agents`}</span>
           {cards.length > 1 && tally ? (
             <span className="subagent-tally motion-swap">
               <span key={tally} className="motion-arrive">
@@ -64,7 +60,7 @@ export function SubagentCards({ blocks }: { blocks: Extract<Block, { kind: "tool
           ) : null}
         </div>
       ) : null}
-      <ol className="subagent-lanes" data-trunk={cards.length > 1 || undefined}>
+      <ol className="subagent-lanes">
         {cards.map(({ id, card }) => (
           <SubagentLane key={id} card={card} model={modelName(card.model)} now={now} open={detail === id} toggle={() => setDetail(detail === id ? null : id)} />
         ))}
@@ -73,23 +69,18 @@ export function SubagentCards({ blocks }: { blocks: Extract<Block, { kind: "tool
   );
 }
 
+/** An agent's mark: the cube at work while it runs, whole once done, out on a failure, and at rest otherwise. */
 function SubagentMark({ status }: { status: SubagentCard["status"] }) {
-  if (status === "running") return <WorkingMark size={15} />;
-  if (status === "no_updates") return <CircleDashed size={15} />;
-  if (status === "completed")
-    return (
-      <span className="step-check subagent-check">
-        <Check size={10} strokeWidth={2.25} />
-      </span>
-    );
-  return <X size={15} data-tone="bad" />;
+  if (status === "running") return <WorkingMark kind="delegating" />;
+  if (status === "completed") return <DoneMark />;
+  return <StateMark motion={threadMarkMotion(status === "failed" ? "failed" : "resting")} />;
 }
 
 /**
  * A lane's way into its thread: the mark, title, kind and model and how long it ran, and under them the lane's line,
  * so the title and its line are one thing to point at and to read.
  */
-function LaneHead({ card, model, now, line }: { card: SubagentCard; model: string; now: number; line: string | undefined }) {
+function LaneHead({ card, model, now, line, open }: { card: SubagentCard; model: string; now: number; line: string | undefined; open: boolean }) {
   const quiet = card.status === "completed" || card.status === "running";
   const working = card.status === "running";
   return (
@@ -104,10 +95,10 @@ function LaneHead({ card, model, now, line }: { card: SubagentCard; model: strin
         </span>
         {quiet ? null : <span className="subagent-card-meta">{subagentStatusLabel[card.status]}</span>}
         <span className="subagent-card-meta tabular">{workDuration((card.endedAt ?? now) - card.startedAt)}</span>
-        <ArrowUpRight size={13} className="subagent-card-open" />
       </span>
+      {/* Opened, the whole report says what its line would, so the line folds away as the report opens. */}
       {line ? (
-        <span className="subagent-card-progress motion-swap" data-live={working || undefined}>
+        <span hidden={open} className="subagent-card-progress motion-swap motion-collapse" data-live={working || undefined}>
           <span key={line} className={working ? "motion-arrive" : undefined}>
             {line}
           </span>
@@ -118,19 +109,24 @@ function LaneHead({ card, model, now, line }: { card: SubagentCard; model: strin
 }
 
 function SubagentLane({ card, model, now, open, toggle }: { card: SubagentCard; model: string; now: number; open: boolean; toggle(): void }) {
-  const result = card.result ? firstSentence(card.result) : undefined;
-  const line = card.status === "running" ? card.progress : result;
+  const line = subagentLine(card);
+  // Drawn from its first opening on, so it folds away as it opened.
+  const seen = useVisited(open);
   return (
     <li className="subagent-card" data-status={card.status}>
       <div className="subagent-card-heading">
-        <LaneHead card={card} model={model} now={now} line={open ? undefined : line} />
+        <LaneHead card={card} model={model} now={now} line={line} open={open} />
         <span className="subagent-card-toggle">
           <IconButton size="xs" aria-label={`Details for ${card.title}`} aria-expanded={open} onClick={toggle}>
-            <ChevronRight size={13} className={open ? "work-chevron rotate-90" : "work-chevron"} />
+            <ChevronRight size={12} className={open ? "work-chevron rotate-90" : "work-chevron"} />
           </IconButton>
         </span>
       </div>
-      {open ? <LaneDetail card={card} /> : null}
+      {seen ? (
+        <div hidden={!open} className="motion-collapse">
+          <LaneDetail card={card} />
+        </div>
+      ) : null}
     </li>
   );
 }

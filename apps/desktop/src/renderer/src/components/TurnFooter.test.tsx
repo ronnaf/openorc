@@ -19,7 +19,6 @@ vi.mock("../lib/client", async (original) => ({
   invalidateTags: () => undefined,
 }));
 vi.mock("./Composer", async (original) => ({ ...(await original<object>()), Composer: () => null }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 
 class Near {
   constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}

@@ -10,7 +10,7 @@ import { serverFolders, type ThreadServers } from "./thread-servers.js";
  * told twice. A thread's share of the processor is told as a server's is: of every core.
  */
 export async function readComputerLoad(db: Db, servers: ThreadServers, agents: readonly ThreadProcess[]): Promise<ComputerLoad> {
-  const { servers: listed, beside } = await servers.readAcross(serverFolders(db));
+  const { servers: listed, beside } = await servers.readAcross(serverFolders(db), { sharesNow: true });
   const loads: LocalThread[] = [];
   for (const [threadId, cost] of threadCosts(beside, agents)) {
     const thread = threads.get(db, threadId);

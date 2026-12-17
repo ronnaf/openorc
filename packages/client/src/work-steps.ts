@@ -63,7 +63,9 @@ export function foldable(block: Block, taskCards: boolean): boolean {
       if (visualizationFromTool(block) || /(?:spawn_agent|thread_send|send_message)$/.test(block.name)) return false;
       return (!block.status || ["running", "success", "error"].includes(block.status)) && !(taskCards && toolShowsCard(block));
     case "activity":
-      return ["running", "success"].includes(block.status) && !/finished|completed/i.test(block.label) && !isImageGeneration(block) && !isImageView(block);
+      // A picture the agent looked at is a thing it did, however the look came out.
+      if (isImageView(block)) return true;
+      return ["running", "success"].includes(block.status) && !/finished|completed/i.test(block.label) && !isImageGeneration(block);
     default:
       return false;
   }
@@ -93,10 +95,16 @@ export function isSignal(block: Block): boolean {
   return block.kind === "activity" && block.status !== "error" && (block.id.startsWith("activity-request-") || /^Starting /.test(block.label));
 }
 
-/** A hook that ran clean, or the turn's own diff: routine, read with a step's calls and not as a row of its own. */
+/**
+ * A hook that ran clean, the turn's own diff, or a pause the agent took and finished: routine, read with a step's
+ * calls and not as a row of its own.
+ */
 export function isRoutine(block: Block): boolean {
-  return block.kind === "activity" && block.status === "success" && /^activity-(hook|diff)-/.test(block.id);
+  return block.kind === "activity" && block.status === "success" && (/^activity-(hook|diff)-/.test(block.id) || isPause(block));
 }
+
+/** Codex sleeping between calls, as it does while it waits on a process or another thread. */
+const isPause = (block: Extract<Block, { kind: "activity" }>) => (block.detail as { type?: unknown } | undefined)?.type === "sleep";
 
 /** "**Inspecting the status row**\n\nI need to…": a titled section per bold heading, in Codex's summary format. */
 export function reasoningSections(text: string): { title: string; body: string }[] {
@@ -230,6 +238,9 @@ function classify(block: Block, taskCards: boolean, pinned: string | undefined):
 /** Untitled reasoning with something to read stays reachable on its own; empty reasoning has nothing to show. */
 const readable = (blocks: Block[]) => blocks.filter((block) => block.kind === "thinking" && block.text.trim());
 
+/** What a phase of activities alone still shows as rows: the activities that are not routine, and reasoning with words. */
+const showsAlone = (block: Block) => (block.kind === "activity" ? !isRoutine(block) : readable([block]).length > 0);
+
 /** Activities alone, such as compacting or a hook, already have their own rows; a phase around them would only repeat them. */
 function bare(phase: WorkPhase): boolean {
   return !phase.extras.length && phase.sections.every((section) => !section.chips.length) && phase.blocks.every((block) => block.kind === "activity" || block.kind === "thinking");
@@ -318,13 +329,13 @@ class EntryBuilder {
     this.flushLead();
     this.entries.forEach((entry, index) => {
       if (entry.kind !== "phase" || entry.phase.origin !== "summary") return;
-      if (bare(entry.phase))
-        this.entries[index] = { kind: "blocks", id: `blocks-${entry.phase.id}`, blocks: entry.phase.blocks.filter((block) => block.kind === "activity" || readable([block]).length) };
+      if (bare(entry.phase)) this.entries[index] = { kind: "blocks", id: `blocks-${entry.phase.id}`, blocks: entry.phase.blocks.filter(showsAlone) };
       else entry.phase.title = summaryTitle(entry.phase);
     });
     // A turn that only started, or only thought, still says so once it has.
     if (!this.entries.length) this.standalone(blocks.filter((block) => (isSignal(block) || block.kind === "thinking") && !isLive(block)));
-    return this.entries;
+    // Activities that were all routine leave nothing to show.
+    return this.entries.filter((entry) => entry.kind !== "blocks" || entry.blocks.length > 0);
   }
 }
 
@@ -369,6 +380,9 @@ const progressive: Record<string, string> = {
   "Searched the web": "Searching the web",
   "Searched memory": "Searching memory",
   "Asked for room to run": "Waiting for room to run",
+  Loaded: "Loading",
+  Viewed: "Viewing",
+  "Searched tools for": "Searching tools for",
 };
 
 /** A section's label while one of its calls runs: "Reading", "Using Figma". */

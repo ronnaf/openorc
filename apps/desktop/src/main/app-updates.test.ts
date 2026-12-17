@@ -20,9 +20,10 @@ function fixture(disabled: string | null = null) {
   const updater = new FakeUpdater();
   updater.checkForUpdates.mockResolvedValue(available);
   const prepare = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
-  const updates = new AppUpdates(updater, disabled, prepare);
+  const load = vi.fn(async () => updater);
+  const updates = new AppUpdates(load, disabled, prepare);
   instances.push(updates);
-  return { updater, prepare, updates };
+  return { updater, load, prepare, updates };
 }
 afterEach(() => {
   for (const updates of instances.splice(0)) updates.dispose();
@@ -32,12 +33,13 @@ afterEach(() => {
 describe("desktop update policy", () => {
   it("never contacts a feed for development or unconfigured builds", async () => {
     vi.useFakeTimers();
-    const { updater, updates } = fixture("No release feed");
+    const { updater, load, updates } = fixture("No release feed");
     updates.setAutomaticChecks(true);
     await updates.check();
     await updates.download();
     await updates.install();
     await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    expect(load).not.toHaveBeenCalled();
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
     expect(updater.downloadUpdate).not.toHaveBeenCalled();
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
@@ -45,12 +47,14 @@ describe("desktop update policy", () => {
 
   it("checks quietly on a schedule without downloading or installing", async () => {
     vi.useFakeTimers();
-    const { updater, updates } = fixture();
-    expect(updater).toMatchObject({ autoDownload: false, autoInstallOnAppQuit: false, allowPrerelease: true, allowDowngrade: false });
+    const { updater, load, updates } = fixture();
     updater.checkForUpdates.mockResolvedValue({ ...available, isUpdateAvailable: false });
     updates.setAutomaticChecks(true);
     updates.setAutomaticChecks(true);
+    expect(load).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(updater).toMatchObject({ autoDownload: false, autoInstallOnAppQuit: false, allowPrerelease: true, allowDowngrade: false });
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
     expect(updates.state.phase).toBe("current");
     expect(updater.downloadUpdate).not.toHaveBeenCalled();
@@ -68,9 +72,40 @@ describe("desktop update policy", () => {
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
   });
 
-  it("sends no install identifier with update requests", () => {
-    const { updater } = fixture();
+  it("sends no install identifier with update requests", async () => {
+    const { updater, updates } = fixture();
+    await updates.check();
     expect(updater.requestHeaders).toEqual({ "user-agent": "fixture", "x-user-staging-id": "" });
+  });
+
+  it("sets the policy when main loads the updater, without contacting the feed, and loads it once", async () => {
+    const { updater, load, updates } = fixture();
+    await Promise.all([updates.load(), updates.load()]);
+    expect(updater).toMatchObject({ autoDownload: false, autoInstallOnAppQuit: false, allowPrerelease: true, allowDowngrade: false });
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    await updates.check();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the updater again at the next check after a load that failed", async () => {
+    const { updater, load, updates } = fixture();
+    load.mockRejectedValueOnce(new Error("EBUSY: app-update.yml"));
+    await expect(updates.load()).rejects.toThrow("EBUSY");
+    await updates.check();
+    expect(updates.state).toEqual({ phase: "available", version: "0.2.0" });
+    expect(updater).toMatchObject({ autoDownload: false, autoInstallOnAppQuit: false });
+    await updates.check();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a check whose load failed, and checks for real once the updater loads", async () => {
+    const { updater, load, updates } = fixture();
+    load.mockRejectedValueOnce(new Error("EBUSY: app-update.yml"));
+    await updates.check();
+    expect(updates.state).toEqual({ phase: "error", message: "EBUSY: app-update.yml" });
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    await updates.check();
+    expect(updates.state).toEqual({ phase: "available", version: "0.2.0" });
   });
 
   it("coalesces checks and downloads, retains progress, and waits for a safe explicit restart", async () => {

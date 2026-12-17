@@ -16,7 +16,6 @@ vi.mock("../lib/client", async (original) => ({
   ...(await original<object>()),
   useRpc: (method: string) => ({ data: queries.get(method), isLoading: false, isPending: false, isError: false, error: null, refetch: () => undefined }),
 }));
-vi.mock("./AgentOrb", () => ({ AgentOrb: () => null }));
 Object.assign(globalThis, {
   IntersectionObserver: class {
     observe() {}
@@ -98,7 +97,7 @@ it("keeps Undo in a conversation rewound to its first message, which shows nothi
 
 it("shows the rewound message in the composer of the conversation opened again before the rewind answered, and keeps it as one types", async () => {
   let answer!: (value: unknown) => void;
-  queries.set("threads.rewindPreview", { message: { text: "First", attachments: [] }, files: [], filesBlocked: null, commands: [] });
+  queries.set("threads.rewindPreview", { message: { text: "First", attachments: [] }, files: [], outside: [], outsideStays: [], filesBlocked: null, commands: [] });
   vi.mocked(core.call).mockImplementation((async (method: string, params: { runId: string }) => {
     if (method === "events.page") return { events: turn(params.runId), fromTurn: 0, live: false };
     if (method === "threads.rewind") return new Promise((resolve) => (answer = resolve));

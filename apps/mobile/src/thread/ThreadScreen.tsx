@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, t
 import { Pressable, View } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { client, useLinkState, useRpc } from "../client";
-import { useThreadClaudeAccount } from "../composer/claude-account";
+import { useConversationClaudeAccounts, useThreadClaudeAccount } from "../composer/claude-account";
 import { useThreadCloudAccount } from "../composer/cloud-account";
 import { Composer } from "../composer/Composer";
 import { outbox, OutboxKey, forgetUnownedPhoneDraft, currentPhoneScope, starts, usePhoneConversationKey } from "../composer/outbox";
@@ -111,7 +111,6 @@ function TranscriptPane({ threadId, thread, runs, loading, failed, retry, onActi
     <Transcript
       blocks={blocks}
       live={Boolean(working || sent || merged.turnOpen)}
-      working={working || sent}
       runId={merged.runId}
       hasOlder={hasOlder}
       loadOlder={loadOlder}
@@ -156,7 +155,7 @@ function ConversationPane({ chat, ...props }: PaneProps & { chat: OrclingChatSum
 function useOpenThread(id: string) {
   const threadQuery = useRpc("threads.get", { id });
   const held = threadQuery.data?.teamInstanceId ? null : (threadQuery.data ?? null);
-  const start = useThreadStart(starts, id);
+  const start = useThreadStart(starts, id, Boolean(threadQuery.data?.hasStarted));
   const starting = held ? null : start;
   const thread = held ?? starting?.thread ?? null;
   const runsQuery = useRpc("runs.listForThread", { threadId: id }, { enabled: !starting?.failed });
@@ -261,6 +260,11 @@ function ThreadProviders({ contexts, children }: { contexts: ThreadContexts; chi
   );
 }
 
+/** Where the conversation would be, with no thread to show: still being read, or not there. */
+function NoThread({ loading }: { loading: boolean }) {
+  return <View className="flex-1 items-center justify-center">{loading ? <WorkingMark /> : <Text className="text-ink-4">Thread not found</Text>}</View>;
+}
+
 /** What the header offers on its thread: nothing on one whose start the Mac refused, as nothing acts on a thread the Mac lacks. */
 function headerActions(starting: ThreadStart | null, menu: ReactElement | null, rename: () => void) {
   return starting?.failed ? { menu: null, rename: undefined } : { menu, rename };
@@ -293,6 +297,7 @@ export function ThreadScreen() {
 function ThreadContents({ id, opened, canCompose }: { id: string; opened: ReturnType<typeof useOpenThread>; canCompose: boolean }) {
   const { threadQuery, thread, starting, runsQuery, runs, activeRun } = opened;
   const { settings, cloud } = useThreadSettings(id, thread, activeRun);
+  const claudeAccounts = useConversationClaudeAccounts(settings.choice?.agent === "claude" && !cloud);
   const contexts = useThreadContexts(id, thread, runs, cloud);
   const { together, noteReply, files } = contexts;
   useMarkSeen(thread);
@@ -329,7 +334,7 @@ function ThreadContents({ id, opened, canCompose }: { id: string; opened: Return
             followKey={room.sends}
           />
         ) : (
-          <View className="flex-1 items-center justify-center">{threadQuery.isLoading ? <WorkingMark /> : <Text className="text-ink-4">Thread not found</Text>}</View>
+          <NoThread loading={threadQuery.isLoading} />
         )}
       </ThreadProviders>
       {perfEnabled() ? <PerfProbe /> : null}
@@ -345,12 +350,13 @@ function ThreadContents({ id, opened, canCompose }: { id: string; opened: Return
               thread={thread}
               queued={thread.queued}
               settings={settings}
+              claudeAccounts={claudeAccounts}
               request={submitRequest({ id, runs, activeRun, settings, activity: { working, live }, together })}
               live={live && activeRun ? { runId: activeRun.id } : null}
               working={working}
               generatingImage={generatingImage}
               canSteer={canSteer}
-              disabledReason={startSendBlock(starting) ?? sendBlocked(linkState, settings, runsQuery, thread, ownCloud) ?? threadWriteBlock(thread)}
+              disabledReason={startSendBlock(starting) ?? sendBlocked(linkState, settings, runsQuery, thread, ownCloud, claudeAccounts) ?? threadWriteBlock(thread)}
               onLayout={room.onComposerLayout}
               onSent={room.follow}
               to={chat?.name}

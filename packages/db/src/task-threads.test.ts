@@ -38,3 +38,50 @@ it("lists a task's linked threads newest first, keeps a thread's first label, li
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("gives a task back the thread it continued from when its current thread is deleted, and no thread once none is left", () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-threads-"));
+  const db = Db.open(join(dir, "test.sqlite"));
+  try {
+    const project = projects.insert(db, { name: "Test", rootPath: dir, gitRemote: null, defaultBranch: "main", settings: {} });
+    const task = tasks.insert(db, {
+      projectId: project.id,
+      title: "Task",
+      spec: null,
+      priority: "none",
+      labels: [],
+      workspaceMode: "worktree",
+      baseRef: "main",
+      parentTaskId: null,
+      threadId: null,
+      origin: "user",
+    });
+    const thread = (title: string) => threads.insert(db, { projectId: project.id, title, agent: "codex", model: null, mode: "act", permissionMode: "review" });
+    const current = () => tasks.get(db, task.id)?.executionThreadId;
+    /** Continue in a new thread: both are listed with the task, and the new one is its current thread. */
+    const continueIn = (from: string, title: string) => {
+      const next = thread(title);
+      taskThreads.link(db, { taskId: task.id, threadId: from, label: null });
+      taskThreads.link(db, { taskId: task.id, threadId: next.id, label: null });
+      tasks.update(db, task.id, { executionThreadId: next.id });
+      return next;
+    };
+    const first = thread("First");
+    tasks.update(db, task.id, { executionThreadId: first.id });
+    const second = continueIn(first.id, "Second");
+    const third = continueIn(second.id, "Third");
+    // A button's thread is listed with the task and never was its working thread.
+    const review = thread("Review");
+    taskThreads.link(db, { taskId: task.id, threadId: review.id, label: "Review" });
+
+    threads.delete(db, first.id);
+    expect(current()).toBe(third.id);
+    threads.delete(db, third.id);
+    expect(current()).toBe(second.id);
+    threads.delete(db, second.id);
+    expect(current()).toBeNull();
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

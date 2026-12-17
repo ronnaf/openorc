@@ -36,10 +36,10 @@ export const leave = {
   animationFillMode: "forwards",
 } as const;
 
-/** A disclosure's chevron turning as what it holds opens or folds, over the resize time. */
-export const turn = (open: boolean, still: boolean) =>
+/** A disclosure's chevron turning as what it holds opens or folds, over the resize time: a half turn, or `degrees`. */
+export const turn = (open: boolean, still: boolean, degrees = 180) =>
   ({
-    transform: [{ rotate: open ? "180deg" : "0deg" }],
+    transform: [{ rotate: open ? `${degrees}deg` : "0deg" }],
     transitionProperty: "transform",
     transitionDuration: still ? 0 : motion.duration.resize,
     transitionTimingFunction: ease.out,

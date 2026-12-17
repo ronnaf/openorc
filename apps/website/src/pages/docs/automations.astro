@@ -97,6 +97,10 @@ const issueCheck = String.raw`gh issue list --json number,title \
             <td>An agent is told what you wrote, with what happened. For a task it works in a thread of its own on that task, and is told again there when more happens. With no task, it starts a new thread in the project.</td>
           </tr>
           <tr>
+            <td><strong>Review the pull request</strong></td>
+            <td>A model reviews the pull request in a thread of its own, as a <a href={docHref("pull-requests") + "#model"}>review you start</a> does, and gives a verdict. When it finishes, the review posts to GitHub by itself, as you or as your reviewer app. A verdict the poster can't give, such as approving your own pull request, posts as a comment. Only for a pull request that opens or fails its checks.</td>
+          </tr>
+          <tr>
             <td><strong>Move the task</strong></td>
             <td>The task goes to the column or status you chose. A <a href={docHref("board") + "#agents"}>column's own agent</a> starts, as it does for a card you drop there.</td>
           </tr>
@@ -121,7 +125,7 @@ const issueCheck = String.raw`gh issue list --json number,title \
     <p>Under your own automations, <strong>Ready-made</strong> offers ones you can add as they are or change first:</p>
     <ul>
       <li><strong>Fix failed checks</strong>: when checks fail on a pull request from your threads, an agent finds the cause and pushes a fix.</li>
-      <li><strong>Review new pull requests</strong>: when a pull request opens in the repository, an agent reviews it.</li>
+      <li><strong>Review new pull requests</strong>: when a pull request opens in the repository, an agent reviews it and posts the review on GitHub as your reviewer app. Pick <strong>You</strong> instead to post as yourself.</li>
       <li><strong>Triage new tasks</strong>: when a task is created, an agent reads the code and fills in its spec.</li>
       <li><strong>Close merged work</strong>: when a task's pull request merges, its card moves to Done.</li>
       <li><strong>Plan first</strong> and <strong>Build, then review</strong>: columns for your board whose agents plan, build and review each card. See <a href={docHref("board") + "#ready-made"}>Ready-made columns</a>.</li>

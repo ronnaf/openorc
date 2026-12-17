@@ -4,7 +4,7 @@ import { memo, useCallback, useContext, useEffect, useMemo } from "react";
 import { Linking, StyleSheet } from "react-native";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import remend from "remend";
-import { fonts } from "../generated/tokens";
+import { fonts, text } from "../generated/tokens";
 import { haptic } from "../ui/haptics";
 import { openInApp } from "../ui/web";
 import { useColors, useMode } from "../ui/mode";
@@ -29,6 +29,9 @@ export interface MarkdownProofs {
   list: ReplyProof[];
   open: (proof: ReplyProof) => void;
 }
+
+/** A proof's words: a step smaller than the reply they back, as the desktop's. */
+const PROOF_SIZE = text.xs.size;
 
 /** Quote on selected words: the passage goes to the composer, with the light tap a copy gives. */
 function quoted(quote: (text: string) => void, passage: string) {
@@ -58,14 +61,17 @@ export const Markdown = memo(function Markdown({ text, streaming, tone = "reply"
     return {
       ...base,
       linkVariants: {
-        // A proof reads as a quiet pill, as the desktop's: its words in green where it holds, all in red where it failed.
-        [PROOF_LINKS.ok]: { color: palette.ok, underline: false, backgroundColor: palette["content-soft"] },
-        [PROOF_LINKS.bad]: { color: palette.bad, underline: false, backgroundColor: palette["bad-soft"] },
-        [PROOF_LINKS.none]: { color: palette["ink-3"], underline: false, backgroundColor: palette["content-soft"] },
+        // A proof reads as a quiet pill, as the desktop's: on the fill of the turn's own pill rather than code's, its
+        // words in green where it holds, in red where it failed.
+        [PROOF_LINKS.ok]: { fontSize: PROOF_SIZE, color: palette.ok, underline: false, backgroundColor: palette.surface },
+        [PROOF_LINKS.bad]: { fontSize: PROOF_SIZE, color: palette.bad, underline: false, backgroundColor: palette.surface },
+        [PROOF_LINKS.none]: { fontSize: PROOF_SIZE, color: palette["ink-3"], underline: false, backgroundColor: palette.surface },
+        // A check the turn never ran is no pill and opens nothing: quiet words, as the desktop's.
+        [PROOF_LINKS.missing]: { fontSize: PROOF_SIZE, color: palette["ink-4"], underline: false },
         // A commit's id keeps the code's face and ground, underlined as the way to the commit.
         [COMMIT_LINKS]: { fontFamily: fonts.mono, color: palette["content-ink"], underline: true },
-        // A file the agent cites reads as code, not as a link to follow.
-        "^(?!https?:|mailto:|proof:|commit:)": { color: palette["content-ink"], underline: false, backgroundColor: palette["content-soft"] },
+        // A file the agent cites reads as its words, in ink: there is no link to follow, and a fill would read as a proof.
+        "^(?!https?:|mailto:|proof:|commit:)": { color: palette["content-ink"], underline: false },
       },
     };
   }, [palette, mode, tone, split]);

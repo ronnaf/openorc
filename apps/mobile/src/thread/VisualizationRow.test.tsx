@@ -28,7 +28,7 @@ afterEach(() => {
 const input = { title: "How a queue works", description: "Items leave in the order they arrive.", html: '<button id="next">Next item</button>' };
 const tool = { id: "viz", kind: "tool", name: "openorc.visualize", input, done: true, runId: "r", turnKey: "t1" } as const;
 type VisualizationRowData = Extract<Row, { kind: "visualization" }>;
-const row = transcriptRows([tool], { live: false, working: false }, "r", emptyRowMemo()).find((candidate): candidate is VisualizationRowData => candidate.kind === "visualization")!;
+const row = transcriptRows([tool], { live: false }, "r", emptyRowMemo()).find((candidate): candidate is VisualizationRowData => candidate.kind === "visualization")!;
 
 /** The row as the list shows it, once it has settled in its view and started its web view; every frame live unless the test's window says. */
 function show(frames = createFrameWindow(true)) {

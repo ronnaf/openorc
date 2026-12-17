@@ -7,7 +7,10 @@ import { createOutbox, queuedWithOutgoing, useOutbox, useOutgoing, withOutgoing,
 import { emptyRun, type Block, type RunTranscript } from "./transcript.js";
 import { workTurns } from "./work-transcript.js";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const request: Omit<SubmitRequest, "now"> = {
   target: { kind: "thread", threadId: "home" },
@@ -23,9 +26,13 @@ const request: Omit<SubmitRequest, "now"> = {
   waitForSave: async () => undefined,
 };
 
+const MAC_AWAY = "Your Mac did not answer in time.";
+/** As a phone reads a call its link lost: no answer came. */
+const macAway = (error: unknown) => error instanceof Error && error.message === MAC_AWAY;
+
 type Call = { request: SubmitRequest; message: OutgoingMessage; reply: { resolve(kind: SubmitPlan["kind"]): void; reject(error: Error): void } };
 
-function setup(queued: QueuedMessage[] = [], outbox = createOutbox<string>(), status = vi.fn(async (_request: Omit<SubmitRequest, "now">, _id: string) => false)) {
+function setup(queued: QueuedMessage[] = [], outbox = createOutbox<string>(), status = vi.fn(async (_request: Omit<SubmitRequest, "now">, _id: string): Promise<boolean | null> => false)) {
   const calls: Call[] = [];
   const giveBack = vi.fn();
   const submitter = {
@@ -101,6 +108,79 @@ it("shows a message that waits for the running turn in the queue until the Mac's
   await act(async () => calls[0]!.reply.reject(new Error("Queue is full")));
   expect(hook.result.current.queue.map((entry) => entry.text)).toEqual(["first"]);
   expect(giveBack).toHaveBeenCalledWith("after this", "Queue is full");
+});
+
+it("keeps a queued message whose answer was lost under its id until the Mac says, rather than giving it back to be sent under a new one", async () => {
+  vi.useFakeTimers();
+  const store = textStore();
+  let reachable = false;
+  const status = vi.fn(async (_request: Omit<SubmitRequest, "now">, _id: string) => {
+    if (!reachable) throw new Error(MAC_AWAY);
+    return true;
+  });
+  const { calls, giveBack, hook } = setup([], createOutbox(store, macAway), status);
+  const working = { ...request, working: true };
+  hook.rerender({ current: working, run: null });
+  act(() => hook.result.current.send({ ...working, now: false }, { text: "after this", attachments: [] }, "after this"));
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  await act(async () => calls[0]!.reply.reject(new Error("The connection to your Mac dropped before it answered.")));
+  await vi.waitFor(() => expect(status).toHaveBeenCalledWith(expect.anything(), "user-id-1"));
+  expect(giveBack, "the Mac may hold it: words sent again would queue it twice").not.toHaveBeenCalled();
+  expect(
+    hook.result.current.queue.map((entry) => entry.text),
+    "still on its way",
+  ).toEqual(["after this"]);
+  expect(store.kept.has("home/user-id-1"), "kept through a quit").toBe(true);
+
+  reachable = true;
+  await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+  expect(store.kept.size).toBe(0);
+  expect(hook.result.current.queue).toEqual([]);
+  expect(giveBack).not.toHaveBeenCalled();
+  expect(calls, "never sent again").toHaveLength(1);
+  vi.useRealTimers();
+});
+
+it("counts a send whose answer was lost as landed when the Mac holds it", async () => {
+  const store = textStore();
+  const status = vi.fn(async () => true);
+  const { calls, outbox, giveBack, hook } = setup([], createOutbox(store, macAway), status);
+  act(() => hook.result.current.send({ ...request, now: true }, { text: "see this", attachments: [] }, "see this"));
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  await act(async () => calls[0]!.reply.reject(new Error(MAC_AWAY)));
+  await vi.waitFor(() => expect(outbox.read("home")).toMatchObject([{ id: "user-id-1", landedAt: expect.any(Number) }]));
+  expect(hook.result.current.shown!.blocks[0]).not.toHaveProperty("failed");
+  expect(store.kept.size, "nothing left to ask the Mac about").toBe(0);
+  expect(giveBack).not.toHaveBeenCalled();
+});
+
+it("settles a send as not taken when the Mac refuses the question, rather than leaving it on its way", async () => {
+  const status = vi.fn(async () => {
+    throw new Error("The sending account changed.");
+  });
+  const { calls, outbox, hook } = setup([], createOutbox(textStore(), macAway), status);
+  act(() => hook.result.current.send({ ...request, now: true }, { text: "see this", attachments: [] }, "see this"));
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  await act(async () => calls[0]!.reply.reject(new Error("offline")));
+  await vi.waitFor(() => expect(hook.result.current.shown!.blocks).toMatchObject([{ id: "user-id-1", failed: "offline" }]));
+  act(() => outbox.retry("home", "user-id-1"));
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]!.message.messageId).toBe("user-id-1");
+});
+
+it("offers Retry and Edit on a send cut off by a quit once its Mac refuses to say whether it arrived", async () => {
+  vi.useFakeTimers();
+  const store = textStore();
+  store.put("home", sent("user-cut-off", 5));
+  const status = vi.fn(async () => {
+    throw new Error("The sending account changed.");
+  });
+  const { hook } = setup([], createOutbox(store, macAway), status);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(hook.result.current.shown?.blocks).toMatchObject([{ id: "user-cut-off", failed: "The message wasn’t received." }]);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+  expect(status).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
 });
 
 it("records a cloud message under its own request id, and a task's send keeps the task it was sent with", async () => {
@@ -322,13 +402,28 @@ it.each([true, false])("withholds Edit and Retry in another renderer until the c
   }
 });
 
+it("offers Retry and Edit on a send cut off by a quit once its Mac says it keeps no record to ask, rather than asking for good", async () => {
+  vi.useFakeTimers();
+  const store = textStore();
+  store.put("home", sent("user-cut-off", 5));
+  const status = vi.fn(async () => null);
+  const { outbox, giveBack, hook } = setup([], createOutbox(store), status);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(hook.result.current.shown?.blocks).toMatchObject([{ id: "user-cut-off", failed: "Couldn’t confirm this message arrived." }]);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+  expect(status).toHaveBeenCalledTimes(1);
+  act(() => outbox.edit("home", "user-cut-off"));
+  expect(giveBack).toHaveBeenCalledWith("user-cut-off", null);
+  vi.useRealTimers();
+});
+
 it("keeps a previous build’s unconfirmed send pending when its Mac cannot answer", async () => {
   const store = textStore();
   store.put("home", { ...sent("user-legacy", 5), error: "Delivery hasn’t been confirmed." });
   const offline = vi.fn(async () => {
-    throw new Error("Mac offline");
+    throw new Error(MAC_AWAY);
   });
-  const first = setup([], createOutbox(store), offline);
+  const first = setup([], createOutbox(store, macAway), offline);
   await vi.waitFor(() => expect(offline).toHaveBeenCalled());
   expect(first.hook.result.current.shown?.blocks[0]).not.toHaveProperty("failed");
   act(() => first.outbox.edit("home", "user-legacy"));
